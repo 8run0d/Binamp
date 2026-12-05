@@ -1,6 +1,10 @@
 //! Application desktop BVue `Binamp` : fenêtre mère modulaire, fenêtres filles détachables,
 //! variante légère/compacte, raccourcis clavier, IPC et MPRIS2.
 
+use crate::assignations::{
+    canonique_nommee, canonique_texte, ActionRaccourci, BoutonSourisAssign, CibleApprentissage,
+    CibleContinueMidi, Declencheur, SourceContinueMidi,
+};
 use crate::ipc::{self, MessageIpc};
 use crate::maj::{
     horodatage_unix_sec, ouvrir_url_navigateur, telecharger_et_lancer_maj_windows,
@@ -14,6 +18,7 @@ use crate::menus_contextuels::{
     clic_menu_contextuel, peindre_menu_contextuel, ActionMenuContextuel, GeometrieMenuContextuel,
     MenuContextuel,
 };
+use crate::midi::{EvenementMidi, ServiceMidi};
 use crate::modale_export::{
     clic_modale_export, peindre_modale_export, ActionModaleExport, EtatModaleExport,
     GeometrieModaleExport, PorteeExport, ProgresExport,
@@ -22,9 +27,12 @@ use crate::modale_tags::{
     peindre_modale_aide, peindre_modale_tags, EtatModaleTags, GeometrieModaleTags,
 };
 use crate::mpris::{self, CommandeMpris, EtatMpris};
-use crate::panneau_parametres::{budget_depuis_x, peindre_parametres, GeometrieParametres};
+use crate::panneau_parametres::{
+    budget_depuis_x, peindre_parametres, EtatUiParametres, GeometrieParametres, OngletParametres,
+};
 use crate::panneau_playlist::{peindre_playlist, EtatPlaylistUi, GeometriePlaylist};
 use crate::reglages::{
+    dossier_themes, exporter_fichier_theme, importer_fichier_theme, lister_themes_utilisateur,
     EtatPanneau, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee,
 };
 use binamp_audio::{
@@ -38,13 +46,14 @@ use binamp_visuel::{
     clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur,
     glisser_potard_effet, grip_perfore, ligne, lueur_rect, molette_egaliseur, molette_rack_effets,
     ombre_portee_theme, onglet_minimal, peindre_barre_legere, peindre_logo_binamp,
-    peindre_module_visu, peindre_panneau_fx, peindre_rack_fx_seul, peindre_transport,
-    poignet_redim_perfore, rect, rect_theme, texte, texte_centre, valeur_norm_effet, ActionEq,
-    ActionPanneauFx, AffichageRackFx, BudgetGraphique, CurseurEffetActif, CurseurEqActif,
-    DonneesTransport, EtatDisque, EtatRacksFx, EtatVisualiseur, GeometrieLegere,
-    GeometriePanneauFx, GeometrieRackSeul, GeometrieTransport, GeometrieVisu, ModeFormeOnde,
-    ModeRotationVisu, ModeTheme, ModeVisualiseur, OptionsDisque, PaletteVisu, RackFxId, StyleTheme,
-    ThemeBinamp, Zone,
+    peindre_module_visu, peindre_panneau_fx, peindre_popover_vitesse, peindre_rack_fx_seul,
+    peindre_transport, poignet_redim_perfore, rect, rect_theme, texte, texte_centre,
+    valeur_norm_effet, vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx,
+    BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
+    EtatVisualiseur, GeometrieLegere, GeometriePanneauFx, GeometriePopoverVitesse,
+    GeometrieRackSeul, GeometrieTransport, GeometrieVisu, ModeFormeOnde, ModeRotationVisu,
+    ModeTheme, ModeVisualiseur, OptionsDisque, PaletteVisu, RackFxId, StyleTheme, ThemeBinamp,
+    Zone, EXTENSION_THEME,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -68,6 +77,9 @@ pub struct OptionsApp {
     pub forcer_leger: bool,
     pub mode_demo: bool,
     pub ouvrir_parametres: bool,
+    pub onglet_params_initial: u8,
+    pub ouvrir_popover_vitesse: bool,
+    pub vitesse_initiale: Option<f32>,
     pub simuler_maj_dispo: bool,
     pub ouvrir_menu_visu: bool,
     pub ouvrir_plein_ecran: bool,
@@ -100,6 +112,8 @@ enum ResultatDialogue {
     SauverPlaylist(PathBuf),
     ExporterPiste(PathBuf),
     ExporterPlaylist(PathBuf),
+    ImporterTheme(PathBuf),
+    ExporterTheme(PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +122,7 @@ enum GlisserActif {
     FormeOnde,
     Volume,
     Balance,
+    Vitesse,
     Budget,
     Teinte,
     Glow,
@@ -210,9 +225,16 @@ pub struct BinampApp {
     geo_fx: GeometriePanneauFx,
     geo_playlist: GeometriePlaylist,
     geo_params: GeometrieParametres,
+    params_ui: EtatUiParametres,
     geo_boite_params: Zone,
     geo_entete_params: Zone,
     decalage_params: [f32; 2],
+    vitesse_lecture: f32,
+    popover_vitesse: bool,
+    geo_vitesse: GeometriePopoverVitesse,
+    appui_play_debut: Option<Instant>,
+    play_clic_long_declenche: bool,
+    midi: ServiceMidi,
     geo_tags: GeometrieModaleTags,
     geo_export: GeometrieModaleExport,
     geo_menu_visu: GeometrieMenuVisu,
@@ -529,9 +551,28 @@ impl BinampApp {
             geo_fx: GeometriePanneauFx::default(),
             geo_playlist: GeometriePlaylist::default(),
             geo_params: GeometrieParametres::default(),
+            params_ui: EtatUiParametres {
+                onglet: match opts.onglet_params_initial {
+                    1 => OngletParametres::ControlesMidi,
+                    2 => OngletParametres::Systeme,
+                    _ => OngletParametres::Apparence,
+                },
+                themes_utilisateur: if opts.sans_services {
+                    Vec::new()
+                } else {
+                    lister_themes_utilisateur()
+                },
+                ..Default::default()
+            },
             geo_boite_params: Zone::default(),
             geo_entete_params: Zone::default(),
             decalage_params: [0.0, 0.0],
+            vitesse_lecture: opts.vitesse_initiale.unwrap_or(1.0),
+            popover_vitesse: opts.ouvrir_popover_vitesse,
+            geo_vitesse: GeometriePopoverVitesse::default(),
+            appui_play_debut: None,
+            play_clic_long_declenche: false,
+            midi: ServiceMidi::demarrer(false, None),
             geo_tags: GeometrieModaleTags::default(),
             geo_export: GeometrieModaleExport::default(),
             geo_menu_visu: GeometrieMenuVisu::default(),
@@ -954,6 +995,19 @@ impl BinampApp {
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase())
             .unwrap_or_default();
+        if ext.eq_ignore_ascii_case(EXTENSION_THEME) {
+            match importer_fichier_theme(&chemin) {
+                Ok((_, theme)) => {
+                    let nom = theme.nom.clone();
+                    self.reglages.appliquer_fichier_theme(theme);
+                    self.params_ui.themes_utilisateur = lister_themes_utilisateur();
+                    self.rafraichir_theme();
+                    self.notifier_statut(format!("THÈME IMPORTÉ : {nom}"));
+                }
+                Err(e) => self.notifier_statut(format!("THÈME INVALIDE : {e}")),
+            }
+            return;
+        }
         if matches!(ext.as_str(), "playlist" | "m3u" | "m3u8" | "pls") {
             self.charger_collection_playlist(&chemin);
             return;
@@ -1037,6 +1091,303 @@ impl BinampApp {
                     }
                 }
             });
+    }
+
+    fn ouvrir_selecteur_importer_theme(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let _ = thread::Builder::new()
+            .name("binamp-import-theme".into())
+            .spawn(move || {
+                if let Some(chemin) = lancer_dialogue_importer_theme() {
+                    let _ = tx.send(ResultatDialogue::ImporterTheme(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn ouvrir_selecteur_exporter_theme(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let nom_base = self
+            .reglages
+            .theme_perso
+            .as_ref()
+            .map(|p| p.nom.clone())
+            .unwrap_or_else(|| self.reglages.style_theme.nom().to_string());
+        let slug: String = nom_base
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let nom_defaut = format!("{}.{EXTENSION_THEME}", slug.trim_matches('-'));
+        let _ = thread::Builder::new()
+            .name("binamp-export-theme".into())
+            .spawn(move || {
+                if let Some(chemin) = lancer_dialogue_exporter_theme(&nom_defaut) {
+                    let _ = tx.send(ResultatDialogue::ExporterTheme(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn regler_vitesse_lecture(&mut self, v: f32) {
+        let v = v.clamp(0.25, 2.0);
+        let v = if (v - 1.0).abs() < 0.015 { 1.0 } else { v };
+        self.vitesse_lecture = v;
+        self.moteur.regler_vitesse_lecture(v);
+        self.notifier_statut(format!("VITESSE DE LECTURE : {:.2}×", v));
+    }
+
+    fn executer_action_raccourci(&mut self, act: ActionRaccourci) {
+        match act {
+            ActionRaccourci::PlayPause => {
+                if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
+                    self.jouer_index(self.playlist.index_courant.unwrap_or(0));
+                } else {
+                    self.moteur.basculer_lecture();
+                }
+            }
+            ActionRaccourci::Stop => self.moteur.stop(),
+            ActionRaccourci::Suivant => self.piste_suivante(false),
+            ActionRaccourci::Precedent => self.piste_precedente(),
+            ActionRaccourci::Avancer5s => {
+                let pos = self.moteur.etat().position_sec + 5.0;
+                self.moteur.aller_a(pos);
+            }
+            ActionRaccourci::Reculer5s => {
+                let pos = (self.moteur.etat().position_sec - 5.0).max(0.0);
+                self.moteur.aller_a(pos);
+            }
+            ActionRaccourci::VolumePlus => {
+                self.reglages.volume = (self.reglages.volume + 0.05).clamp(0.0, 1.0);
+                self.moteur.regler_volume(self.reglages.volume);
+            }
+            ActionRaccourci::VolumeMoins => {
+                self.reglages.volume = (self.reglages.volume - 0.05).clamp(0.0, 1.0);
+                self.moteur.regler_volume(self.reglages.volume);
+            }
+            ActionRaccourci::Muet => {
+                let m = !self.moteur.etat().muet;
+                self.moteur.regler_muet(m);
+            }
+            ActionRaccourci::VitessePlus => {
+                let nv = ((self.vitesse_lecture + 0.10) * 20.0).round() / 20.0;
+                self.regler_vitesse_lecture(nv);
+            }
+            ActionRaccourci::VitesseMoins => {
+                let nv = ((self.vitesse_lecture - 0.10) * 20.0).round() / 20.0;
+                self.regler_vitesse_lecture(nv);
+            }
+            ActionRaccourci::VitesseNormale => self.regler_vitesse_lecture(1.0),
+            ActionRaccourci::BasculerCurseurVitesse => {
+                self.popover_vitesse = !self.popover_vitesse;
+            }
+            ActionRaccourci::Aleatoire => {
+                self.playlist.aleatoire = !self.playlist.aleatoire;
+            }
+            ActionRaccourci::Repetition => {
+                self.playlist.repetition = self.playlist.repetition.suivant();
+            }
+            ActionRaccourci::ModeLeger => {
+                self.reglages.mode_leger = !self.reglages.mode_leger;
+                self.planifier_sauvegarde(false);
+            }
+            ActionRaccourci::VisuSuivante => {
+                let cible = self.reglages.mode_visu.suivant();
+                self.visu_mere.declencher_transition(cible);
+                self.visu_fille.declencher_transition(cible);
+                if self.reglages.showcase.mode_rotation == ModeRotationVisu::Fixe {
+                    self.reglages.mode_visu = cible;
+                }
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("VISUALISATION : {}", cible.etiquette()));
+            }
+            ActionRaccourci::PaletteVisuSuivante => {
+                self.reglages.palette_visu = self.reglages.palette_visu.suivante();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("PALETTE VISU : {}", self.reglages.palette_visu.etiquette()));
+            }
+            ActionRaccourci::PleinEcranVisu => self.basculer_plein_ecran_visu(),
+            ActionRaccourci::PanneauVisu => {
+                self.reglages.panneaux.basculer_visibilite(PanneauId::Visu);
+                self.planifier_sauvegarde(false);
+            }
+            ActionRaccourci::PanneauFx => {
+                self.reglages.panneaux.basculer_visibilite(PanneauId::Fx);
+                self.planifier_sauvegarde(false);
+            }
+            ActionRaccourci::PanneauPlaylist => {
+                self.reglages.panneaux.basculer_visibilite(PanneauId::Playlist);
+                self.planifier_sauvegarde(false);
+            }
+            ActionRaccourci::PanneauParametres => {
+                self.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
+                if self.reglages.panneaux.parametres != EtatPanneau::Masque && !self.sans_services {
+                    self.params_ui.themes_utilisateur = lister_themes_utilisateur();
+                }
+                self.planifier_sauvegarde(false);
+            }
+            ActionRaccourci::BasculerEq => self.basculer_audio_rack(RackFxId::Egaliseur),
+            ActionRaccourci::BasculerCompresseur => self.basculer_audio_rack(RackFxId::Compresseur),
+            ActionRaccourci::BasculerSpatial => self.basculer_audio_rack(RackFxId::Spatial),
+        }
+    }
+
+    fn appliquer_midi_continu(&mut self, cible: CibleContinueMidi, norm: f32) {
+        let t = norm.clamp(0.0, 1.0);
+        match cible {
+            CibleContinueMidi::Volume => {
+                self.reglages.volume = t;
+                self.moteur.regler_volume(t);
+            }
+            CibleContinueMidi::Balance => {
+                let mut b = t * 2.0 - 1.0;
+                if b.abs() < 0.04 {
+                    b = 0.0;
+                }
+                self.reglages.balance = b;
+                self.moteur.regler_balance(b);
+            }
+            CibleContinueMidi::VitesseLecture => {
+                let v = 0.25 + t * 1.75;
+                let v = if (v - 1.0).abs() < 0.03 { 1.0 } else { v };
+                self.vitesse_lecture = v;
+                self.moteur.regler_vitesse_lecture(v);
+            }
+            CibleContinueMidi::PositionPiste => {
+                let etat = self.moteur.etat();
+                let (_, _, _, duree) = self.infos_piste_courante(&etat);
+                if duree > 0.1 {
+                    self.moteur.aller_a(t as f64 * duree);
+                }
+            }
+            CibleContinueMidi::EqPreampli => {
+                self.reglages.eq.preampli_db = -12.0 + t * 24.0;
+                self.reglages.eq.actif = true;
+                self.moteur.regler_eq(self.reglages.eq.clone());
+            }
+            CibleContinueMidi::CompSeuil => {
+                self.reglages.effets.compresseur.seuil_db = -40.0 + t * 40.0;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::CompRatio => {
+                self.reglages.effets.compresseur.ratio = 1.0 + t * 19.0;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::CompAttaque => {
+                self.reglages.effets.compresseur.attaque_ms = 0.2 + t * 99.8;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::CompRelachement => {
+                self.reglages.effets.compresseur.relachement_ms = 10.0 + t * 990.0;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::CompGain => {
+                self.reglages.effets.compresseur.gain_db = -6.0 + t * 24.0;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::CompMix => {
+                self.reglages.effets.compresseur.mix = t;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::SpatialLargeur => {
+                self.reglages.effets.spatial.largeur = t * 2.0;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::SpatialMonoGraves => {
+                self.reglages.effets.spatial.mono_basses_hz = t * 300.0;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+            CibleContinueMidi::SpatialEspace => {
+                self.reglages.effets.spatial.espace = t;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+            }
+        }
+    }
+
+    fn traiter_evenements_midi(&mut self) {
+        let mut evs = Vec::new();
+        self.midi.drainer(&mut evs);
+        for ev in evs {
+            if let Some(cible_app) = self.params_ui.apprentissage {
+                match (cible_app, ev) {
+                    (
+                        CibleApprentissage::Action(act),
+                        EvenementMidi::NoteOn { canal, note, .. },
+                    ) => {
+                        let d = Declencheur::MidiNote {
+                            canal: Some(canal),
+                            note,
+                        };
+                        let etiq = d.etiquette();
+                        self.reglages.assignations.assigner_action(act, d);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                        continue;
+                    }
+                    (
+                        CibleApprentissage::Action(act),
+                        EvenementMidi::ControlChange { canal, cc, valeur },
+                    ) if valeur >= 64 => {
+                        let d = Declencheur::MidiCcBouton {
+                            canal: Some(canal),
+                            cc,
+                        };
+                        let etiq = d.etiquette();
+                        self.reglages.assignations.assigner_action(act, d);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                        continue;
+                    }
+                    (
+                        CibleApprentissage::ContinuMidi(cible),
+                        EvenementMidi::ControlChange { canal, cc, .. },
+                    ) => {
+                        let src = SourceContinueMidi::Cc {
+                            canal: Some(canal),
+                            cc,
+                        };
+                        self.reglages.assignations.assigner_continu(cible, src);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {}", cible.libelle(), src.etiquette()));
+                        continue;
+                    }
+                    (
+                        CibleApprentissage::ContinuMidi(cible),
+                        EvenementMidi::PitchBend { canal, .. },
+                    ) => {
+                        let src = SourceContinueMidi::PitchBend { canal: Some(canal) };
+                        self.reglages.assignations.assigner_continu(cible, src);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {}", cible.libelle(), src.etiquette()));
+                        continue;
+                    }
+                    _ => continue,
+                }
+            }
+
+            if let Some(act) = self.reglages.assignations.trouver_midi(ev) {
+                self.executer_action_raccourci(act);
+            }
+            let cibles = self.reglages.assignations.cibles_continues(ev);
+            for (cible, norm) in cibles {
+                self.appliquer_midi_continu(cible, norm);
+            }
+        }
     }
 
     fn ouvrir_selecteur_sauver_playlist(&self) {
@@ -1657,6 +2008,14 @@ impl BinampApp {
     }
 
     fn fermer_modale_active(&mut self) -> bool {
+        if self.params_ui.apprentissage.is_some() {
+            self.params_ui.apprentissage = None;
+            return true;
+        }
+        if self.popover_vitesse {
+            self.popover_vitesse = false;
+            return true;
+        }
         if self.menu_ctx.est_ouvert() {
             self.menu_ctx.fermer();
             return true;
@@ -1851,6 +2210,31 @@ impl BinampApp {
                 }
                 ResultatDialogue::SauverPlaylist(chemin) => {
                     self.enregistrer_playlist_vers(chemin);
+                }
+                ResultatDialogue::ImporterTheme(chemin) => {
+                    match importer_fichier_theme(&chemin) {
+                        Ok((_, theme)) => {
+                            let nom = theme.nom.clone();
+                            self.reglages.appliquer_fichier_theme(theme);
+                            self.params_ui.themes_utilisateur = lister_themes_utilisateur();
+                            self.rafraichir_theme();
+                            self.notifier_statut(format!("THÈME IMPORTÉ : {nom}"));
+                        }
+                        Err(e) => self.notifier_statut(format!("IMPORT THÈME : {e}")),
+                    }
+                }
+                ResultatDialogue::ExporterTheme(chemin) => {
+                    let f = self.reglages.fichier_theme_courant();
+                    match exporter_fichier_theme(&f, &chemin) {
+                        Ok(cible) => {
+                            let nom = cible
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "theme.binamptheme".into());
+                            self.notifier_statut(format!("THÈME EXPORTÉ : {nom}"));
+                        }
+                        Err(e) => self.notifier_statut(format!("EXPORT THÈME : {e}")),
+                    }
                 }
                 ResultatDialogue::ExporterPiste(mut dest) => {
                     let fmt = self.modale_export.format;
@@ -2439,9 +2823,9 @@ impl BinampApp {
             z_ecran,
             Couleur([0, 0, 0, if clair { 44 } else { 108 }]),
         );
-        let mw = 480.0_f32.min((w - 32.0).max(260.0));
-        let h_cible = if self.reglages.reseau_autorise { 446.0_f32 } else { 416.0_f32 };
-        let mh = h_cible.min((h - 32.0).max(220.0));
+        let mw = 540.0_f32.min((w - 32.0).max(280.0));
+        let h_cible = 472.0_f32;
+        let mh = h_cible.min((h - 32.0).max(260.0));
         let base_x = (w - mw) * 0.5;
         let base_y = (h - mh) * 0.5;
         let px = (base_x + self.decalage_params[0]).clamp(12.0, (w - mw - 12.0).max(12.0));
@@ -2478,13 +2862,14 @@ impl BinampApp {
             &self.theme,
             z_ent,
             "05",
-            "[ PARAMÈTRES & THÈME ]",
+            "[ PARAMÈTRES ]",
             self.survol,
             d,
         );
         self.geo_entete_params = z_ent;
         let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 30.0).max(40.0));
         let etat_maj = self.etat_maj_courant();
+        let etat_midi = self.midi.etat();
         self.geo_params = peindre_parametres(
             toile,
             image,
@@ -2492,7 +2877,9 @@ impl BinampApp {
             &self.theme,
             z_corps,
             &self.reglages,
+            &mut self.params_ui,
             &etat_maj,
+            &etat_midi,
             self.survol,
             d,
         );
@@ -2563,6 +2950,16 @@ impl BinampApp {
     }
 
     fn traiter_clic_parametres(&mut self, geo: &GeometrieParametres, x: f32, y: f32) -> bool {
+        for (zo, ong) in geo.onglets {
+            if zo.contient(x, y) {
+                self.params_ui.onglet = ong;
+                self.params_ui.apprentissage = None;
+                if ong == OngletParametres::Apparence && !self.sans_services {
+                    self.params_ui.themes_utilisateur = lister_themes_utilisateur();
+                }
+                return true;
+            }
+        }
         for (zb, st) in geo.boutons_style {
             if zb.contient(x, y) {
                 self.reglages.appliquer_style_theme(st);
@@ -2571,6 +2968,25 @@ impl BinampApp {
                 return true;
             }
         }
+        for (zt, idx) in &geo.boutons_themes_perso {
+            if zt.contient(x, y) {
+                if let Some((_, ft)) = self.params_ui.themes_utilisateur.get(*idx).cloned() {
+                    let nom = ft.nom.clone();
+                    self.reglages.appliquer_fichier_theme(ft);
+                    self.rafraichir_theme();
+                    self.notifier_statut(format!("THÈME : {nom}"));
+                }
+                return true;
+            }
+        }
+        if geo.bouton_importer_theme.l > 0.0 && geo.bouton_importer_theme.contient(x, y) {
+            self.ouvrir_selecteur_importer_theme();
+            return true;
+        }
+        if geo.bouton_exporter_theme.l > 0.0 && geo.bouton_exporter_theme.contient(x, y) {
+            self.ouvrir_selecteur_exporter_theme();
+            return true;
+        }
         for (zb, m) in geo.boutons_mode {
             if zb.contient(x, y) {
                 self.reglages.mode_theme = m;
@@ -2578,37 +2994,99 @@ impl BinampApp {
                 return true;
             }
         }
-        if geo.barre_budget.contient(x, y) {
+        if geo.barre_budget.l > 0.0 && geo.barre_budget.contient(x, y) {
             self.reglages.budget = budget_depuis_x(geo.barre_budget, x);
             self.rafraichir_theme();
             return true;
         }
         for (zp, idx) in &geo.pastilles_accent {
             if zp.contient(x, y) {
-                let accents = self.reglages.style_theme.accents();
-                let p = accents[*idx % accents.len()];
-                self.reglages.accent_sombre = p.sombre;
-                self.reglages.accent_clair = p.clair;
-                self.reglages.teinte_libre = None;
-                self.rafraichir_theme();
+                let accents = self.reglages.accents_actifs();
+                if let Some((_, sombre, clair)) = accents.get(*idx) {
+                    self.reglages.accent_sombre = *sombre;
+                    self.reglages.accent_clair = *clair;
+                    self.reglages.teinte_libre = None;
+                    self.rafraichir_theme();
+                }
                 return true;
             }
         }
-        if geo.barre_teinte.contient(x, y) {
+        if geo.barre_teinte.l > 0.0 && geo.barre_teinte.contient(x, y) {
             let part = ((x - geo.barre_teinte.x) / geo.barre_teinte.l).clamp(0.0, 1.0);
             self.reglages.appliquer_teinte_libre(part * 360.0);
             self.rafraichir_theme();
             return true;
         }
-        if geo.bouton_glow_off.contient(x, y) {
+        if geo.bouton_glow_off.l > 0.0 && geo.bouton_glow_off.contient(x, y) {
             self.reglages.glow_accent = 0.0;
             self.rafraichir_theme();
             return true;
         }
-        if geo.barre_glow.contient(x, y) {
+        if geo.barre_glow.l > 0.0 && geo.barre_glow.contient(x, y) {
             let part = ((x - geo.barre_glow.x) / geo.barre_glow.l).clamp(0.0, 1.0);
             self.reglages.glow_accent = part;
             self.rafraichir_theme();
+            return true;
+        }
+        // Onglet Contrôles & MIDI
+        if geo.bouton_scanner_midi.l > 0.0 && geo.bouton_scanner_midi.contient(x, y) {
+            self.midi.demander_rescan();
+            self.notifier_statut("SCAN DES PORTS MIDI…");
+            return true;
+        }
+        for (zs, sv) in geo.boutons_sous_vue {
+            if zs.l > 0.0 && zs.contient(x, y) {
+                self.params_ui.sous_vue = sv;
+                self.params_ui.defilement_controles = 0.0;
+                self.params_ui.apprentissage = None;
+                return true;
+            }
+        }
+        if geo.zone_liste_controles.l > 0.0 && geo.zone_liste_controles.contient(x, y) {
+            for (zb, act) in &geo.boutons_apprendre_action {
+                if zb.contient(x, y) {
+                    let cible = CibleApprentissage::Action(*act);
+                    self.params_ui.apprentissage = if self.params_ui.apprentissage == Some(cible) {
+                        None
+                    } else {
+                        Some(cible)
+                    };
+                    return true;
+                }
+            }
+            for (zb, act) in &geo.boutons_effacer_action {
+                if zb.contient(x, y) {
+                    self.reglages.assignations.effacer_action(*act);
+                    self.params_ui.apprentissage = None;
+                    self.planifier_sauvegarde(false);
+                    return true;
+                }
+            }
+            for (zb, cible) in &geo.boutons_apprendre_continu {
+                if zb.contient(x, y) {
+                    let c = CibleApprentissage::ContinuMidi(*cible);
+                    self.params_ui.apprentissage = if self.params_ui.apprentissage == Some(c) {
+                        None
+                    } else {
+                        Some(c)
+                    };
+                    return true;
+                }
+            }
+            for (zb, cible) in &geo.boutons_effacer_continu {
+                if zb.contient(x, y) {
+                    self.reglages.assignations.effacer_continu(*cible);
+                    self.params_ui.apprentissage = None;
+                    self.planifier_sauvegarde(false);
+                    return true;
+                }
+            }
+        }
+        if geo.bouton_raz_controles.l > 0.0 && geo.bouton_raz_controles.contient(x, y) {
+            self.reglages.assignations = Default::default();
+            self.params_ui.apprentissage = None;
+            self.planifier_sauvegarde(false);
+            self.notifier_statut("RACCOURCIS & MIDI RÉINITIALISÉS");
             return true;
         }
         for (zb, conserver) in geo.boutons_playlist_demarrage {
@@ -2840,8 +3318,9 @@ impl Application for BinampApp {
                 ipc::demarrer_serveur(tx_ipc, Arc::clone(&fn_reveil));
             }
             if let Some(tx_mpris) = self.tx_mpris_srv.take() {
-                mpris::demarrer_mpris(Arc::clone(&self.etat_mpris), tx_mpris, fn_reveil);
+                mpris::demarrer_mpris(Arc::clone(&self.etat_mpris), tx_mpris, Arc::clone(&fn_reveil));
             }
+            self.midi = ServiceMidi::demarrer(true, Some(fn_reveil));
         }
     }
 
@@ -2912,6 +3391,15 @@ impl Application for BinampApp {
     }
 
     fn image(&mut self, toile: &mut Toile, image: &mut Image, taille: Taille, dt: f32) -> bool {
+        // Clic long (>= 300 ms) sur le bouton Play/Pause → déploie le curseur de vitesse de lecture
+        if let Some(debut) = self.appui_play_debut {
+            if !self.play_clic_long_declenche && debut.elapsed().as_millis() >= 300 {
+                self.play_clic_long_declenche = true;
+                self.appui_play_debut = None;
+                self.popover_vitesse = true;
+            }
+        }
+        self.traiter_evenements_midi();
         let etat = self.moteur.etat();
         self.traiter_messages_fond(&etat);
         self.synchroniser_analyse_moteur();
@@ -2962,6 +3450,7 @@ impl Application for BinampApp {
             mode_forme_onde: self.reglages.mode_forme_onde,
             minutage_restant: self.reglages.minutage_restant,
             minutage_millisecondes: self.reglages.minutage_millisecondes,
+            vitesse_lecture: self.vitesse_lecture,
         };
 
         // Mode plein écran immersif de la visualisation (double-clic ou menu clic droit)
@@ -3504,6 +3993,22 @@ impl Application for BinampApp {
             GeometrieMenuContextuel::default()
         };
 
+        self.geo_vitesse = if self.popover_vitesse && !self.reglages.mode_leger && !self.visu_plein_ecran {
+            peindre_popover_vitesse(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ecran,
+                self.geo_transport.lecture,
+                self.vitesse_lecture,
+                self.survol,
+                d,
+            )
+        } else {
+            GeometriePopoverVitesse::default()
+        };
+
         self.geo_entetes = entetes;
 
         // Cadence stricte via `prochaine_image()` + `reprendre()` (sauf si fenêtre fille Visu détachée)
@@ -3517,8 +4022,11 @@ impl Application for BinampApp {
         if !self.visible {
             return None;
         }
-        if self.export_en_cours() || self.etat_maj_courant().est_occupe() {
-            return Some(1.0 / 20.0);
+        if self.export_en_cours()
+            || self.etat_maj_courant().est_occupe()
+            || self.appui_play_debut.is_some()
+        {
+            return Some(1.0 / 30.0);
         }
         let en_lecture = self.demo || self.moteur.est_en_lecture();
         let disque_actif = self.disque.saisi || self.disque.vitesse_courante.abs() > 0.005;
@@ -3590,6 +4098,13 @@ impl Application for BinampApp {
                                 self.moteur.regler_balance(b);
                             }
                         }
+                        GlisserActif::Vitesse => {
+                            let zv = self.geo_vitesse.barre;
+                            if zv.l > 1.0 {
+                                let v = vitesse_depuis_x(zv, *x);
+                                self.regler_vitesse_lecture(v);
+                            }
+                        }
                         GlisserActif::Budget => {
                             let zb = self.geo_params.barre_budget;
                             if zb.l > 1.0 {
@@ -3659,6 +4174,16 @@ impl Application for BinampApp {
                 self.deposer_chemin(chemin.clone());
             }
             Evenement::Relache { bouton: Bouton::Gauche, .. } => {
+                if let Some(_debut) = self.appui_play_debut.take() {
+                    if !self.play_clic_long_declenche {
+                        if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
+                            self.jouer_index(self.playlist.index_courant.unwrap_or(0));
+                        } else {
+                            self.moteur.basculer_lecture();
+                        }
+                    }
+                    self.play_clic_long_declenche = false;
+                }
                 if self.glisser == Some(GlisserActif::Disque) {
                     self.disque.relacher();
                     self.moteur.regler_vitesse_manuelle(None);
@@ -3691,8 +4216,50 @@ impl Application for BinampApp {
                     _ => {}
                 }
             }
+            Evenement::Appui {
+                x: _,
+                y: _,
+                bouton:
+                    bouton @ (Bouton::Milieu
+                    | Bouton::Arriere
+                    | Bouton::Avant
+                    | Bouton::Special(_)
+                    | Bouton::Autre),
+            } => {
+                if let Some(bs) = BoutonSourisAssign::depuis_hote(*bouton) {
+                    if let Some(CibleApprentissage::Action(act)) = self.params_ui.apprentissage {
+                        let d = Declencheur::souris(bs, Modificateurs::default());
+                        let etiq = d.etiquette();
+                        self.reglages.assignations.assigner_action(act, d);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                        return;
+                    }
+                    if let Some(act) = self
+                        .reglages
+                        .assignations
+                        .trouver_souris(bs, Modificateurs::default())
+                    {
+                        self.executer_action_raccourci(act);
+                    }
+                }
+            }
             Evenement::Appui { x, y, bouton: Bouton::Droit } => {
                 let (x, y) = (*x, *y);
+                if let Some(CibleApprentissage::Action(act)) = self.params_ui.apprentissage {
+                    let d = Declencheur::souris(BoutonSourisAssign::Droit, Modificateurs::default());
+                    let etiq = d.etiquette();
+                    self.reglages.assignations.assigner_action(act, d);
+                    self.params_ui.apprentissage = None;
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                    return;
+                }
+                if !self.visu_plein_ecran && self.geo_transport.lecture.contient(x, y) {
+                    self.popover_vitesse = !self.popover_vitesse;
+                    return;
+                }
                 if self.reglages.panneaux.parametres != EtatPanneau::Masque
                     && self.geo_boite_params.contient(x, y)
                 {
@@ -3744,6 +4311,32 @@ impl Application for BinampApp {
                         demander_fenetre(DemandeFenetre::Redimensionner(bord));
                         return;
                     }
+                }
+
+                // Popover curseur de vitesse (priorité haute juste sous les menus contextuels)
+                if self.popover_vitesse {
+                    let gv = self.geo_vitesse.clone();
+                    if gv.bouton_fermer.contient(x, y) || !gv.boite.contient(x, y) {
+                        self.popover_vitesse = false;
+                        return;
+                    }
+                    if gv.bouton_raz.contient(x, y) {
+                        self.regler_vitesse_lecture(1.0);
+                        return;
+                    }
+                    if gv.barre.contient(x, y) {
+                        let v = vitesse_depuis_x(gv.barre, x);
+                        self.regler_vitesse_lecture(v);
+                        self.glisser = Some(GlisserActif::Vitesse);
+                        return;
+                    }
+                    for (zp, v) in gv.presets {
+                        if zp.contient(x, y) {
+                            self.regler_vitesse_lecture(v);
+                            return;
+                        }
+                    }
+                    return;
                 }
 
                 // Menus contextuels (Disque, Forme d'onde, Minutage, Presets EQ) : priorité maximale
@@ -4034,12 +4627,16 @@ impl Application for BinampApp {
                     self.piste_precedente();
                     return;
                 }
+                if self.geo_transport.badge_vitesse.l > 0.0
+                    && self.geo_transport.badge_vitesse.contient(x, y)
+                {
+                    self.popover_vitesse = !self.popover_vitesse;
+                    return;
+                }
                 if self.geo_transport.lecture.contient(x, y) {
-                    if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
-                        self.jouer_index(self.playlist.index_courant.unwrap_or(0));
-                    } else {
-                        self.moteur.basculer_lecture();
-                    }
+                    // Clic court (au relâchement) : Lecture/Pause ; clic long (>= 300 ms) : curseur vitesse
+                    self.appui_play_debut = Some(Instant::now());
+                    self.play_clic_long_declenche = false;
                     return;
                 }
                 if self.geo_transport.stop.contient(x, y) {
@@ -4141,6 +4738,35 @@ impl Application for BinampApp {
                 let _ = self.traiter_clic_playlist(&geo_pl, x, y);
             }
             Evenement::Molette { dy, x, y, .. } => {
+                // Mode apprentissage molette (quand l'utilisateur veut assigner Molette Haut/Bas)
+                if let Some(CibleApprentissage::Action(act)) = self.params_ui.apprentissage {
+                    if !self.geo_params.zone_liste_controles.contient(*x, *y) {
+                        let bs = if *dy < 0.0 {
+                            BoutonSourisAssign::MoletteHaut
+                        } else {
+                            BoutonSourisAssign::MoletteBas
+                        };
+                        let d = Declencheur::souris(bs, Modificateurs::default());
+                        let etiq = d.etiquette();
+                        self.reglages.assignations.assigner_action(act, d);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                        return;
+                    }
+                }
+                if self.reglages.panneaux.parametres != EtatPanneau::Masque
+                    && self.geo_params.zone_liste_controles.contient(*x, *y)
+                {
+                    self.params_ui.defilement_controles += *dy;
+                    return;
+                }
+                if self.popover_vitesse && self.geo_vitesse.boite.contient(*x, *y) {
+                    let delta = if *dy < 0.0 { 0.05 } else { -0.05 };
+                    let nv = ((self.vitesse_lecture + delta) * 20.0).round() / 20.0;
+                    self.regler_vitesse_lecture(nv);
+                    return;
+                }
                 // Dans BVue `hote`, `dy` est positif vers le bas : défilement naturel += dy.
                 if let MenuContextuel::PresetsEq { defilement, .. } = &mut self.menu_ctx {
                     if self.geo_menu_ctx.zone_liste.contient(*x, *y) {
@@ -4180,6 +4806,29 @@ impl Application for BinampApp {
                 }
             }
             Evenement::Touche { nommee, texte, mods } => {
+                // Apprentissage clavier actif : Échap annule, toute autre touche s'assigne
+                if let Some(cible) = self.params_ui.apprentissage {
+                    if *nommee == Some(Nommee::Echap) {
+                        self.params_ui.apprentissage = None;
+                        return;
+                    }
+                    if let CibleApprentissage::Action(act) = cible {
+                        let touche_opt = nommee
+                            .and_then(canonique_nommee)
+                            .map(str::to_string)
+                            .or_else(|| texte.as_deref().and_then(canonique_texte));
+                        if let Some(t_can) = touche_opt {
+                            let d = Declencheur::clavier_mods(&t_can, *mods);
+                            let etiq = d.etiquette();
+                            self.reglages.assignations.assigner_action(act, d);
+                            self.params_ui.apprentissage = None;
+                            self.planifier_sauvegarde(false);
+                            self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                        }
+                    }
+                    return;
+                }
+
                 // Échap ferme toujours la modale active en priorité (règle : toujours pouvoir fermer)
                 if *nommee == Some(Nommee::Echap) && self.fermer_modale_active() {
                     return;
@@ -4344,134 +4993,56 @@ impl Application for BinampApp {
                     }
                 }
 
-                match nommee {
-                    Some(Nommee::Gauche) => {
-                        let pos = (self.moteur.etat().position_sec - 5.0).max(0.0);
-                        self.moteur.aller_a(pos);
-                        return;
-                    }
-                    Some(Nommee::Droite) => {
-                        let etat = self.moteur.etat();
-                        let pos = etat.position_sec + 5.0;
-                        self.moteur.aller_a(pos);
-                        return;
-                    }
-                    Some(Nommee::Haut) => {
-                        if mods.alt {
-                            if let Some(sel) = self.playlist_ui.selection {
-                                if sel > 0 {
-                                    self.playlist.deplacer(sel, sel - 1);
-                                    self.playlist_ui.selection = Some(sel - 1);
-                                }
-                            }
-                        } else {
-                            self.reglages.volume = (self.reglages.volume + 0.05).clamp(0.0, 1.0);
-                            self.moteur.regler_volume(self.reglages.volume);
-                        }
-                        return;
-                    }
-                    Some(Nommee::Bas) => {
-                        if mods.alt {
-                            if let Some(sel) = self.playlist_ui.selection {
-                                if sel + 1 < self.playlist.len() {
-                                    self.playlist.deplacer(sel, sel + 1);
-                                    self.playlist_ui.selection = Some(sel + 1);
-                                }
-                            }
-                        } else {
-                            self.reglages.volume = (self.reglages.volume - 0.05).clamp(0.0, 1.0);
-                            self.moteur.regler_volume(self.reglages.volume);
-                        }
-                        return;
-                    }
-                    Some(Nommee::Entree) => {
+                // Raccourcis éditables (clavier : touches nommées et caractères)
+                if let Some(n) = nommee {
+                    if mods.alt && (*n == Nommee::Haut || *n == Nommee::Bas) {
                         if let Some(sel) = self.playlist_ui.selection {
-                            self.jouer_index(sel);
+                            if *n == Nommee::Haut && sel > 0 {
+                                self.playlist.deplacer(sel, sel - 1);
+                                self.playlist_ui.selection = Some(sel - 1);
+                            } else if *n == Nommee::Bas && sel + 1 < self.playlist.len() {
+                                self.playlist.deplacer(sel, sel + 1);
+                                self.playlist_ui.selection = Some(sel + 1);
+                            }
                         }
                         return;
                     }
-                    Some(Nommee::Suppr) => {
-                        if let Some(sel) = self.playlist_ui.selection {
-                            self.playlist.retirer(sel);
-                            self.playlist_ui.selection = None;
+                    if let Some(t_can) = canonique_nommee(*n) {
+                        if let Some(act) = self.reglages.assignations.trouver_clavier(t_can, *mods) {
+                            self.executer_action_raccourci(act);
+                            return;
                         }
-                        return;
                     }
-                    _ => {}
+                    match n {
+                        Nommee::Entree => {
+                            if let Some(sel) = self.playlist_ui.selection {
+                                self.jouer_index(sel);
+                            }
+                            return;
+                        }
+                        Nommee::Suppr => {
+                            if let Some(sel) = self.playlist_ui.selection {
+                                self.playlist.retirer(sel);
+                                self.playlist_ui.selection = None;
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
                 }
 
                 if let Some(t) = texte {
+                    if let Some(t_can) = canonique_texte(t) {
+                        if let Some(act) = self.reglages.assignations.trouver_clavier(&t_can, *mods) {
+                            self.executer_action_raccourci(act);
+                            return;
+                        }
+                    }
                     match t.to_ascii_lowercase().as_str() {
-                        " " => {
-                            if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
-                                self.jouer_index(self.playlist.index_courant.unwrap_or(0));
-                            } else {
-                                self.moteur.basculer_lecture();
-                            }
-                        }
-                        "n" => self.piste_suivante(false),
-                        "p" => self.piste_precedente(),
-                        "m" => {
-                            let m = !self.moteur.etat().muet;
-                            self.moteur.regler_muet(m);
-                        }
-                        "s" => self.playlist.aleatoire = !self.playlist.aleatoire,
-                        "r" => self.playlist.repetition = self.playlist.repetition.suivant(),
-                        "v" => {
-                            let cible = if mods.maj {
-                                self.reglages.mode_visu.precedent()
-                            } else {
-                                self.reglages.mode_visu.suivant()
-                            };
-                            self.visu_mere.declencher_transition(cible);
-                            self.visu_fille.declencher_transition(cible);
-                            if self.reglages.showcase.mode_rotation == ModeRotationVisu::Fixe {
-                                self.reglages.mode_visu = cible;
-                            }
-                            if !self.sans_services {
-                                self.reglages.sauvegarder();
-                            }
-                            self.notifier_statut(format!(
-                                "VISUALISATION : {}",
-                                cible.etiquette()
-                            ));
-                        }
-                        "c" => {
-                            self.reglages.palette_visu = self.reglages.palette_visu.suivante();
-                            if !self.sans_services {
-                                self.reglages.sauvegarder();
-                            }
-                            self.notifier_statut(format!(
-                                "PALETTE VISU : {}",
-                                self.reglages.palette_visu.etiquette()
-                            ));
-                        }
-                        "l" => {
-                            self.reglages.mode_leger = !self.reglages.mode_leger;
-                            if !self.sans_services {
-                                self.reglages.sauvegarder();
-                            }
-                        }
                         "q" => {
                             if let Some(sel) = self.playlist_ui.selection {
                                 self.playlist.mettre_en_file(sel);
                             }
-                        }
-                        "1" => {
-                            self.reglages.panneaux.basculer_visibilite(PanneauId::Visu);
-                            self.planifier_sauvegarde(false);
-                        }
-                        "2" => {
-                            self.reglages.panneaux.basculer_visibilite(PanneauId::Fx);
-                            self.planifier_sauvegarde(false);
-                        }
-                        "3" => {
-                            self.reglages.panneaux.basculer_visibilite(PanneauId::Playlist);
-                            self.planifier_sauvegarde(false);
-                        }
-                        "4" => {
-                            self.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
-                            self.planifier_sauvegarde(false);
                         }
                         "i" | "t" => self.ouvrir_modale_tags_courante(),
                         "?" => self.modale_aide = !self.modale_aide,
@@ -4782,6 +5353,7 @@ impl Application for BinampApp {
             }
             PanneauId::Parametres => {
                 let etat_maj = self.etat_maj_courant();
+                let etat_midi = self.midi.etat();
                 self.geo_fille_params = peindre_parametres(
                     toile,
                     image,
@@ -4789,7 +5361,9 @@ impl Application for BinampApp {
                     &self.theme,
                     corps,
                     &self.reglages,
+                    &mut self.params_ui,
                     &etat_maj,
+                    &etat_midi,
                     survol,
                     d,
                 );
@@ -5338,6 +5912,51 @@ fn lancer_dialogue_export_dossier(depart: Option<&std::path::Path>) -> Option<Pa
         .titre("Choisir le dossier de sortie pour la playlist")
         .libelle_valider("Exporter ici")
         .dossier_initial(dossier);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour importer un thème échangeable `.binamptheme`.
+fn lancer_dialogue_importer_theme() -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dossier = dossier_themes()
+        .filter(|d| d.is_dir())
+        .or_else(dirs::download_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Ouvrir)
+        .titre("Importer un thème Binamp (.binamptheme)")
+        .libelle_valider("Importer")
+        .dossier_initial(dossier)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Thème Binamp", &["*.binamptheme"]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour exporter le thème actuel au format `.binamptheme`.
+fn lancer_dialogue_exporter_theme(nom_defaut: &str) -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dossier = dossier_themes()
+        .filter(|d| d.is_dir())
+        .or_else(dirs::desktop_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Enregistrer)
+        .titre("Exporter le thème au format .binamptheme")
+        .libelle_valider("Exporter")
+        .dossier_initial(dossier)
+        .nom_initial(nom_defaut)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Thème Binamp", &["*.binamptheme"]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
 
     choisir(&demande).premier().cloned()
 }

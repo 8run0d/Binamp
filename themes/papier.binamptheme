@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "nom": "Papier",
+  "auteur": "Binamp",
+  "description": "Papier chaud editorial aux coins arrondis organiques, encre mate et sans lueur.",
+  "style": "Papier",
+  "mode_defaut": "Clair",
+  "rayon_panneau": 10.0,
+  "rayon_bouton": 7.0,
+  "lueur": 0.0,
+  "sombre": {
+    "fond": "#2E3138",
+    "surface": "#23252B",
+    "surface_haute": "#383B43",
+    "surface_ecran": "#1C1E23",
+    "bord": "#4A4D56",
+    "bord_fort": "#70737E",
+    "texte": "#F9F5D8",
+    "texte_secondaire": "#B8B4A6",
+    "texte_discret": "#88867C",
+    "bouton_fond": "#34373F",
+    "grille": "#3C3F48",
+    "ombre_encre": "#10121682"
+  },
+  "clair": {
+    "fond": "#F8F4EB",
+    "surface": "#F2ECDD",
+    "surface_haute": "#FEFCF8",
+    "surface_ecran": "#EBE4D2",
+    "bord": "#C6BEAE",
+    "bord_fort": "#848078",
+    "texte": "#31343B",
+    "texte_secondaire": "#5C5F66",
+    "texte_discret": "#807E76",
+    "bouton_fond": "#FEFCF8",
+    "grille": "#DCD5C6",
+    "ombre_encre": "#31343B2C"
+  },
+  "accents": [
+    { "nom": "Vermillon", "sombre": "#EE5225", "clair": "#C4462B" },
+    { "nom": "Vert", "sombre": "#9CDE3D", "clair": "#60982E" },
+    { "nom": "Jaune", "sombre": "#F9DC29", "clair": "#BC920C" },
+    { "nom": "Orange", "sombre": "#FF9D45", "clair": "#D46812" },
+    { "nom": "Bleu Ardoise", "sombre": "#A3BBF5", "clair": "#45577C" },
+    { "nom": "Rose", "sombre": "#FFA2C4", "clair": "#B6567A" }
+  ]
+}

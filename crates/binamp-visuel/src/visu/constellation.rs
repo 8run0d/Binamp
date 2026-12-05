@@ -401,7 +401,8 @@ pub fn peindre(
 
     // Seuil de connexion adapté à la taille du cadre et au rayon courant de la spirale
     let frac_r = ((etat.rayon_emission - RAYON_MIN) / (RAYON_MAX - RAYON_MIN)).clamp(0.0, 1.0);
-    let seuil = (rayon_ref * (0.19 + 0.15 * frac_r) * (0.94 + 0.14 * zoom)).clamp(18.0, rayon_ref * 0.42);
+    let seuil = (rayon_ref * (0.19 + 0.15 * frac_r) * (0.94 + 0.14 * zoom))
+        .clamp(6.0, (rayon_ref * 0.42).max(6.0));
     let seuil_2 = seuil * seuil;
 
     // 2. Fils ultra-fins entre nœuds proches + comptage de densité aux intersections

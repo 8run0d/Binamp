@@ -46,12 +46,14 @@ pub use rack_fx::{
     GeometriePanneauFx, GeometrieRackSeul, RackFxId,
 };
 pub use theme::{
-    melanger, AccentPreset, BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp, ACCENTS_PAPIER,
-    ACCENTS_PROPOSES, INDEX_ACCENT_DEFAUT,
+    melanger, AccentPreset, AccentThemePerso, BudgetGraphique, FichierTheme, ModeTheme,
+    PaletteClimatTheme, StyleTheme, ThemeBinamp, ACCENTS_PAPIER, ACCENTS_PROPOSES,
+    EXTENSION_THEME, INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{
-    peindre_barre_legere, peindre_transport, DonneesTransport, GeometrieLegere, GeometrieTransport,
+    peindre_barre_legere, peindre_popover_vitesse, peindre_transport, vitesse_depuis_x,
+    DonneesTransport, GeometrieLegere, GeometriePopoverVitesse, GeometrieTransport,
 };
 pub use visu::{
     peindre_barre_navigation, peindre_forme_onde_piste, peindre_mini_spectre, peindre_module_visu,

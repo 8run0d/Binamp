@@ -2,3 +2,5 @@
 /.archives
 /.claude
 *.png
+!docs/medias/*.png
+!outils/*.png

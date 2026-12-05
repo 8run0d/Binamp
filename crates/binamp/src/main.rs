@@ -3,10 +3,12 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod assignations;
 mod ipc;
 mod maj;
 mod menu_visu;
 mod menus_contextuels;
+mod midi;
 mod modale_export;
 mod modale_tags;
 mod mpris;
@@ -112,6 +114,23 @@ fn main() {
             "--leger" => opts.forcer_leger = true,
             "--demo" => opts.mode_demo = true,
             "--params" => opts.ouvrir_parametres = true,
+            "--params-controles" => {
+                opts.ouvrir_parametres = true;
+                opts.onglet_params_initial = 1;
+            }
+            "--params-systeme" => {
+                opts.ouvrir_parametres = true;
+                opts.onglet_params_initial = 2;
+            }
+            "--vitesse-popover" => opts.ouvrir_popover_vitesse = true,
+            "--vitesse" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    if let Ok(v) = s.parse::<f32>() {
+                        opts.vitesse_initiale = Some(v.clamp(0.25, 2.0));
+                    }
+                }
+            }
             "--maj-demo" => opts.simuler_maj_dispo = true,
             "--menu-visu" => opts.ouvrir_menu_visu = true,
             "--plein-ecran" => opts.ouvrir_plein_ecran = true,

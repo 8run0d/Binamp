@@ -540,6 +540,252 @@ impl ThemeBinamp {
     }
 }
 
+/// Extension standard des fichiers de thèmes partageables de Binamp.
+pub const EXTENSION_THEME: &str = "binamptheme";
+
+/// Version courante du schéma JSON contenu dans un fichier `.binamptheme`.
+pub const VERSION_SCHEMA_THEME: u32 = 1;
+
+/// Palette d'un climat (sombre ou clair) sérialisée dans un fichier `.binamptheme`.
+/// Les couleurs s'écrivent `#RRGGBB` ou `#RRGGBBAA` dans le fichier échangeable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaletteClimatTheme {
+    pub fond: String,
+    pub surface: String,
+    pub surface_haute: String,
+    pub surface_ecran: String,
+    pub bord: String,
+    pub bord_fort: String,
+    pub texte: String,
+    pub texte_secondaire: String,
+    pub texte_discret: String,
+    pub bouton_fond: String,
+    pub grille: String,
+    #[serde(default)]
+    pub ombre_encre: Option<String>,
+}
+
+/// Couleur d'accent nommée dans un fichier `.binamptheme` (variantes sombre et clair).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccentThemePerso {
+    pub nom: String,
+    pub sombre: String,
+    pub clair: String,
+}
+
+impl AccentThemePerso {
+    pub fn rvb_sombre(&self) -> [u8; 3] {
+        let c = Couleur::hex(&self.sombre).0;
+        [c[0], c[1], c[2]]
+    }
+
+    pub fn rvb_clair(&self) -> [u8; 3] {
+        let c = Couleur::hex(&self.clair).0;
+        [c[0], c[1], c[2]]
+    }
+}
+
+fn version_theme_defaut() -> u32 {
+    VERSION_SCHEMA_THEME
+}
+
+/// Format de fichier indépendant `.binamptheme` (JSON ouvert) que les utilisateurs
+/// peuvent créer, importer, exporter et s'échanger.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FichierTheme {
+    #[serde(default = "version_theme_defaut")]
+    pub version: u32,
+    pub nom: String,
+    #[serde(default)]
+    pub auteur: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub style: StyleTheme,
+    #[serde(default)]
+    pub mode_defaut: ModeTheme,
+    #[serde(default)]
+    pub rayon_panneau: f32,
+    #[serde(default)]
+    pub rayon_bouton: f32,
+    #[serde(default)]
+    pub lueur: f32,
+    pub sombre: PaletteClimatTheme,
+    pub clair: PaletteClimatTheme,
+    #[serde(default)]
+    pub accents: Vec<AccentThemePerso>,
+}
+
+fn formater_couleur_hex(c: Couleur) -> String {
+    let [r, g, b, a] = c.0;
+    if a == 255 {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
+fn formater_rvb_hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn palette_depuis_theme(t: &ThemeBinamp) -> PaletteClimatTheme {
+    PaletteClimatTheme {
+        fond: formater_couleur_hex(t.fond),
+        surface: formater_couleur_hex(t.surface),
+        surface_haute: formater_couleur_hex(t.surface_haute),
+        surface_ecran: formater_couleur_hex(t.surface_ecran),
+        bord: formater_couleur_hex(t.bord),
+        bord_fort: formater_couleur_hex(t.bord_fort),
+        texte: formater_couleur_hex(t.texte),
+        texte_secondaire: formater_couleur_hex(t.texte_secondaire),
+        texte_discret: formater_couleur_hex(t.texte_discret),
+        bouton_fond: formater_couleur_hex(t.bouton_fond),
+        grille: formater_couleur_hex(t.grille),
+        ombre_encre: Some(formater_couleur_hex(t.ombre_encre)),
+    }
+}
+
+impl FichierTheme {
+    /// Construit le `.binamptheme` officiel correspondant à l'un des deux thèmes intégrés.
+    pub fn depuis_style(style: StyleTheme) -> Self {
+        let def = style.accent_defaut();
+        let sombre_t = ThemeBinamp::construire_avec_style(
+            style,
+            ModeTheme::Sombre,
+            BudgetGraphique::Equilibre,
+            def.sombre,
+            def.clair,
+        );
+        let clair_t = ThemeBinamp::construire_avec_style(
+            style,
+            ModeTheme::Clair,
+            BudgetGraphique::Equilibre,
+            def.sombre,
+            def.clair,
+        );
+        let accents = style
+            .accents()
+            .iter()
+            .map(|p| AccentThemePerso {
+                nom: p.nom.to_string(),
+                sombre: formater_rvb_hex(p.sombre),
+                clair: formater_rvb_hex(p.clair),
+            })
+            .collect();
+        let description = match style {
+            StyleTheme::Classique => {
+                "Minimalisme technique a angles droits, chassis biseautes et lueur d'accent."
+            }
+            StyleTheme::Papier => {
+                "Papier chaud editorial aux coins arrondis organiques, encre mate et sans lueur."
+            }
+        };
+        Self {
+            version: VERSION_SCHEMA_THEME,
+            nom: style.nom().to_string(),
+            auteur: "Binamp".to_string(),
+            description: description.to_string(),
+            style,
+            mode_defaut: style.mode_defaut(),
+            rayon_panneau: sombre_t.rayon_panneau,
+            rayon_bouton: sombre_t.rayon_bouton,
+            lueur: sombre_t.glow_accent,
+            sombre: palette_depuis_theme(&sombre_t),
+            clair: palette_depuis_theme(&clair_t),
+            accents,
+        }
+    }
+
+    pub fn depuis_json(json: &str) -> Result<Self, String> {
+        let mut f: Self = serde_json::from_str(json)
+            .map_err(|e| format!("Fichier .binamptheme invalide : {e}"))?;
+        f.nom = f.nom.trim().to_string();
+        if f.nom.is_empty() {
+            return Err("Le theme doit definir un nom non vide.".into());
+        }
+        f.rayon_panneau = f.rayon_panneau.clamp(0.0, 24.0);
+        f.rayon_bouton = f.rayon_bouton.clamp(0.0, 16.0);
+        f.lueur = f.lueur.clamp(0.0, 1.0);
+        if f.accents.is_empty() {
+            f.accents = f
+                .style
+                .accents()
+                .iter()
+                .map(|p| AccentThemePerso {
+                    nom: p.nom.to_string(),
+                    sombre: formater_rvb_hex(p.sombre),
+                    clair: formater_rvb_hex(p.clair),
+                })
+                .collect();
+        }
+        Ok(f)
+    }
+
+    pub fn vers_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self)
+            .map_err(|e| format!("Serialisation .binamptheme impossible : {e}"))
+    }
+
+    pub fn accent_defaut_rvb(&self) -> ([u8; 3], [u8; 3]) {
+        if let Some(a) = self.accents.first() {
+            (a.rvb_sombre(), a.rvb_clair())
+        } else {
+            let p = self.style.accent_defaut();
+            (p.sombre, p.clair)
+        }
+    }
+
+    /// Instancie un `ThemeBinamp` complet à partir de ce fichier `.binamptheme`.
+    pub fn construire_theme(
+        &self,
+        mode: ModeTheme,
+        budget: BudgetGraphique,
+        accent_sombre: [u8; 3],
+        accent_clair: [u8; 3],
+        glow_utilisateur: f32,
+    ) -> ThemeBinamp {
+        let mut t = ThemeBinamp::construire_avec_style(
+            self.style,
+            mode,
+            budget,
+            accent_sombre,
+            accent_clair,
+        );
+        let pal = match mode {
+            ModeTheme::Sombre => &self.sombre,
+            ModeTheme::Clair => &self.clair,
+        };
+        t.fond = Couleur::hex(&pal.fond);
+        t.surface = Couleur::hex(&pal.surface);
+        t.surface_haute = Couleur::hex(&pal.surface_haute);
+        t.surface_ecran = Couleur::hex(&pal.surface_ecran);
+        t.bord = Couleur::hex(&pal.bord);
+        t.bord_fort = Couleur::hex(&pal.bord_fort);
+        t.texte = Couleur::hex(&pal.texte);
+        t.texte_secondaire = Couleur::hex(&pal.texte_secondaire);
+        t.texte_discret = Couleur::hex(&pal.texte_discret);
+        t.bouton_fond = Couleur::hex(&pal.bouton_fond);
+        t.grille = Couleur::hex(&pal.grille);
+        if let Some(ref omb) = pal.ombre_encre {
+            t.ombre_encre = Couleur::hex(omb);
+        }
+        t.accent_sombre_fond = melanger(
+            t.surface_haute,
+            t.accent,
+            if mode == ModeTheme::Clair { 0.16 } else { 0.24 },
+        );
+        t.rayon_panneau = self.rayon_panneau.clamp(0.0, 24.0);
+        t.rayon_bouton = self.rayon_bouton.clamp(0.0, 16.0);
+        t.glow_accent = if self.style == StyleTheme::Papier && self.lueur <= 0.01 {
+            0.0
+        } else {
+            glow_utilisateur.clamp(0.0, 1.0)
+        };
+        t
+    }
+}
+
 /// Mélange linéaire entre deux couleurs sRGB.
 #[inline]
 pub fn melanger(a: Couleur, b: Couleur, t: f32) -> Couleur {
@@ -588,5 +834,20 @@ mod tests {
         assert_eq!(cls.style, StyleTheme::Classique);
         assert_eq!(cls.rayon_boite(200.0, 80.0, 10.0), 0.0);
         assert!(cls.glow_accent > 0.0);
+    }
+
+    #[test]
+    fn fichier_binamptheme_aller_retour_json_et_construction() {
+        let f = FichierTheme::depuis_style(StyleTheme::Papier);
+        let json = f.vers_json().expect("serialisation .binamptheme");
+        let relu = FichierTheme::depuis_json(&json).expect("lecture .binamptheme");
+        assert_eq!(relu.nom, "Papier");
+        assert_eq!(relu.style, StyleTheme::Papier);
+        assert_eq!(relu.accents.len(), 6);
+        let (a_s, a_c) = relu.accent_defaut_rvb();
+        let t = relu.construire_theme(ModeTheme::Clair, BudgetGraphique::Equilibre, a_s, a_c, 0.5);
+        assert_eq!(t.fond, Couleur([248, 244, 235, 255]));
+        assert_eq!(t.glow_accent, 0.0);
+        assert_eq!(t.rayon_panneau, 10.0);
     }
 }

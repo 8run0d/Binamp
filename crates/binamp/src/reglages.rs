@@ -1,15 +1,16 @@
 //! Persistance des réglages de Binamp (`~/.config/binamp/reglages.json`) avec écriture
 //! asynchrone différée hors thread UI pour éviter toute micro-latence lors des interactions.
 
+use crate::assignations::TableAssignations;
 use binamp_audio::{ReglageEffets, ReglageEq};
 use binamp_visuel::{
-    BudgetGraphique, ConfigShowcase, EtatRacksFx, ModeFormeOnde, ModeTheme, ModeVisualiseur,
-    PaletteVisu, RackFxId, StyleDisque, StyleTheme, ThemeBinamp, ACCENTS_PROPOSES,
-    INDEX_ACCENT_DEFAUT,
+    BudgetGraphique, ConfigShowcase, EtatRacksFx, FichierTheme, ModeFormeOnde, ModeTheme,
+    ModeVisualiseur, PaletteVisu, RackFxId, StyleDisque, StyleTheme, ThemeBinamp, ACCENTS_PROPOSES,
+    EXTENSION_THEME, INDEX_ACCENT_DEFAUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -109,7 +110,7 @@ impl PanneauId {
             Self::Visu => [680.0, 320.0],
             Self::Fx => [720.0, 380.0],
             Self::Playlist => [520.0, 480.0],
-            Self::Parametres => [480.0, 446.0],
+            Self::Parametres => [540.0, 472.0],
             Self::RackEq => [660.0, 310.0],
             Self::RackSpatial => [480.0, 230.0],
             Self::RackComp => [580.0, 260.0],
@@ -215,6 +216,9 @@ fn glow_defaut() -> f32 {
 pub struct ReglagesBinamp {
     #[serde(default)]
     pub style_theme: StyleTheme,
+    /// Thème personnalisé chargé depuis un fichier `.binamptheme` (si `None`, utilise le thème intégré).
+    #[serde(default)]
+    pub theme_perso: Option<FichierTheme>,
     pub mode_theme: ModeTheme,
     pub budget: BudgetGraphique,
     pub accent_sombre: [u8; 3],
@@ -262,12 +266,15 @@ pub struct ReglagesBinamp {
     pub ignorer_toutes_maj: bool,
     #[serde(default)]
     pub derniere_verif_maj_sec: u64,
+    #[serde(default)]
+    pub assignations: TableAssignations,
 }
 
 impl Default for ReglagesBinamp {
     fn default() -> Self {
         Self {
             style_theme: StyleTheme::Classique,
+            theme_perso: None,
             mode_theme: ModeTheme::Sombre,
             budget: BudgetGraphique::Equilibre,
             accent_sombre: ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT].sombre,
@@ -296,12 +303,22 @@ impl Default for ReglagesBinamp {
             maj_auto: true,
             ignorer_toutes_maj: false,
             derniere_verif_maj_sec: 0,
+            assignations: TableAssignations::default(),
         }
     }
 }
 
 impl ReglagesBinamp {
     pub fn theme(&self) -> ThemeBinamp {
+        if let Some(ref perso) = self.theme_perso {
+            return perso.construire_theme(
+                self.mode_theme,
+                self.budget,
+                self.accent_sombre,
+                self.accent_clair,
+                self.glow_accent,
+            );
+        }
         ThemeBinamp::construire_avec_style(
             self.style_theme,
             self.mode_theme,
@@ -312,18 +329,91 @@ impl ReglagesBinamp {
         .avec_glow(self.glow_accent)
     }
 
-    /// Change de famille de thème (`Binamp Classique` ↔ `Papier`) en adoptant son climat naturel
-    /// et son accent signature si aucune teinte libre personnalisée n'était choisie.
+    /// Change de famille de thème intégré (`Binamp Classique` ↔ `Papier`) en adoptant son climat
+    /// naturel et son accent signature si aucune teinte libre personnalisée n'était choisie.
     pub fn appliquer_style_theme(&mut self, style: StyleTheme) {
-        if self.style_theme == style {
+        if self.theme_perso.is_none() && self.style_theme == style {
             return;
         }
+        self.theme_perso = None;
         self.style_theme = style;
         self.mode_theme = style.mode_defaut();
         if self.teinte_libre.is_none() {
             let def = style.accent_defaut();
             self.accent_sombre = def.sombre;
             self.accent_clair = def.clair;
+        }
+    }
+
+    /// Applique un thème chargé depuis un fichier `.binamptheme`.
+    pub fn appliquer_fichier_theme(&mut self, fichier: FichierTheme) {
+        self.style_theme = fichier.style;
+        self.mode_theme = fichier.mode_defaut;
+        self.teinte_libre = None;
+        let (a_s, a_c) = fichier.accent_defaut_rvb();
+        self.accent_sombre = a_s;
+        self.accent_clair = a_c;
+        self.glow_accent = fichier.lueur;
+        self.theme_perso = Some(fichier);
+    }
+
+    /// Construit le `.binamptheme` représentatif du thème actuel (prêt à exporter/partager).
+    pub fn fichier_theme_courant(&self) -> FichierTheme {
+        let mut f = self
+            .theme_perso
+            .clone()
+            .unwrap_or_else(|| FichierTheme::depuis_style(self.style_theme));
+        f.mode_defaut = self.mode_theme;
+        f.lueur = self.glow_accent;
+        // Met la couleur d'accent courante en première position pour que l'import retrouve le rendu exact
+        let hex_s = format!(
+            "#{:02X}{:02X}{:02X}",
+            self.accent_sombre[0], self.accent_sombre[1], self.accent_sombre[2]
+        );
+        let hex_c = format!(
+            "#{:02X}{:02X}{:02X}",
+            self.accent_clair[0], self.accent_clair[1], self.accent_clair[2]
+        );
+        if let Some(pos) = f
+            .accents
+            .iter()
+            .position(|a| a.sombre.eq_ignore_ascii_case(&hex_s))
+        {
+            if pos > 0 {
+                let a = f.accents.remove(pos);
+                f.accents.insert(0, a);
+            }
+        } else {
+            f.accents.insert(
+                0,
+                binamp_visuel::AccentThemePerso {
+                    nom: "Accent".into(),
+                    sombre: hex_s,
+                    clair: hex_c,
+                },
+            );
+            if f.accents.len() > 6 {
+                f.accents.truncate(6);
+            }
+        }
+        f
+    }
+
+    /// Palette d'accents (sombre, clair) pour les pastilles du menu Paramètres.
+    pub fn accents_actifs(&self) -> Vec<(String, [u8; 3], [u8; 3])> {
+        if let Some(ref perso) = self.theme_perso {
+            perso
+                .accents
+                .iter()
+                .take(6)
+                .map(|a| (a.nom.clone(), a.rvb_sombre(), a.rvb_clair()))
+                .collect()
+        } else {
+            self.style_theme
+                .accents()
+                .iter()
+                .map(|p| (p.nom.to_string(), p.sombre, p.clair))
+                .collect()
         }
     }
 
@@ -545,6 +635,85 @@ impl Drop for SauvegardeDifferee {
 
 pub fn chemin_reglages() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("binamp").join("reglages.json"))
+}
+
+/// Dossier des thèmes utilisateur échangeables (`~/.config/binamp/themes/`).
+pub fn dossier_themes() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("binamp").join("themes"))
+}
+
+/// Liste tous les fichiers `.binamptheme` valides trouvés dans le dossier thèmes utilisateur.
+pub fn lister_themes_utilisateur() -> Vec<(PathBuf, FichierTheme)> {
+    let Some(dir) = dossier_themes() else {
+        return Vec::new();
+    };
+    let Ok(entrees) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entrees.flatten() {
+        let p = e.path();
+        if p.extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_THEME))
+        {
+            if let Ok(txt) = fs::read_to_string(&p) {
+                if let Ok(f) = FichierTheme::depuis_json(&txt) {
+                    out.push((p, f));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.nom.to_lowercase().cmp(&b.1.nom.to_lowercase()));
+    out
+}
+
+/// Importe et valide un fichier `.binamptheme`, le copie dans le dossier thèmes utilisateur.
+pub fn importer_fichier_theme(source: &Path) -> Result<(PathBuf, FichierTheme), String> {
+    let txt = fs::read_to_string(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    let theme = FichierTheme::depuis_json(&txt)?;
+    let dir = dossier_themes().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Création dossier thèmes impossible : {e}"))?;
+    let slug: String = theme
+        .nom
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    let nom_fich = if slug.is_empty() {
+        format!("theme.{EXTENSION_THEME}")
+    } else {
+        format!("{slug}.{EXTENSION_THEME}")
+    };
+    let dest = dir.join(nom_fich);
+    let json = theme.vers_json()?;
+    fs::write(&dest, json).map_err(|e| format!("Écriture thème impossible : {e}"))?;
+    Ok((dest, theme))
+}
+
+/// Exporte un thème au format `.binamptheme` vers le chemin choisi.
+pub fn exporter_fichier_theme(theme: &FichierTheme, dest: &Path) -> Result<PathBuf, String> {
+    let mut cible = dest.to_path_buf();
+    if !cible
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_THEME))
+    {
+        cible.set_extension(EXTENSION_THEME);
+    }
+    if let Some(parent) = cible.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let json = theme.vers_json()?;
+    fs::write(&cible, json).map_err(|e| format!("Export .binamptheme impossible : {e}"))?;
+    Ok(cible)
 }
 
 /// Convertit une teinte TSL (H en degrés, S et L en 0..1) vers RVB 8 bits.

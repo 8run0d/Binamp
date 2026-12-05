@@ -46,6 +46,8 @@ pub struct InstantaneMoteur {
     pub infos: InfosFlux,
     pub position_sec: f64,
     pub vitesse_effective: f32,
+    /// Vitesse de lecture réglée par l'utilisateur (`0.25..=2.0`, défaut `1.0`).
+    pub vitesse_lecture: f32,
     pub volume: f32,
     pub balance: f32,
     pub muet: bool,
@@ -71,6 +73,7 @@ impl Default for InstantaneMoteur {
             infos: InfosFlux::default(),
             position_sec: 0.0,
             vitesse_effective: 0.0,
+            vitesse_lecture: 1.0,
             volume: 0.8,
             balance: 0.0,
             muet: false,
@@ -324,6 +327,7 @@ enum CommandeRt {
     Muet(bool),
     Eq(ReglageEq),
     Effets(ReglageEffets),
+    VitesseLecture(f32),
     VitesseManuelle(Option<f32>),
 }
 
@@ -387,6 +391,7 @@ struct MoteurRt {
     dsp: ChaineDsp,
     etat_local: EtatLecture,
     tete_trame: f64,
+    vitesse_lecture: f32,
     vitesse_manuelle: Option<f32>,
     vitesse_courante: f32,
     enveloppe: f32,
@@ -443,7 +448,7 @@ impl MoteurRt {
                     self.recul_demande_trame = u64::MAX;
                     if lire {
                         self.etat_local = EtatLecture::EnLecture;
-                        self.vitesse_courante = 1.0;
+                        self.vitesse_courante = self.vitesse_lecture;
                     } else {
                         self.etat_local = EtatLecture::EnPause;
                         self.vitesse_courante = 0.0;
@@ -471,7 +476,7 @@ impl MoteurRt {
                     self.en_fondu_sortie = None;
                     self.etat_local = EtatLecture::EnLecture;
                     if self.vitesse_manuelle.is_none() {
-                        self.vitesse_courante = 1.0;
+                        self.vitesse_courante = self.vitesse_lecture;
                     }
                     self.en_lecture_atomique.store(true, Ordering::Release);
                     if let Ok(mut e) = self.etat_partage.try_lock() {
@@ -563,6 +568,13 @@ impl MoteurRt {
                         e.effets = effets;
                     }
                 }
+                CommandeRt::VitesseLecture(v) => {
+                    let v = v.clamp(0.25, 2.0);
+                    self.vitesse_lecture = v;
+                    if let Ok(mut e) = self.etat_partage.try_lock() {
+                        e.vitesse_lecture = v;
+                    }
+                }
                 CommandeRt::VitesseManuelle(v) => {
                     self.vitesse_manuelle = v.map(|x| x.clamp(-4.0, 4.0));
                 }
@@ -605,6 +617,7 @@ impl MoteurRt {
         let en_lecture_nominale = self.vitesse_manuelle.is_none()
             && self.en_fondu_sortie.is_none()
             && self.etat_local == EtatLecture::EnLecture
+            && (self.vitesse_lecture - 1.0).abs() < 1e-4
             && (self.vitesse_courante - 1.0).abs() < 1e-4;
 
         let mut fin_de_piste = false;
@@ -651,7 +664,7 @@ impl MoteurRt {
             } else if let Some(vm) = self.vitesse_manuelle {
                 vm
             } else {
-                1.0
+                self.vitesse_lecture
             };
 
             for trame_i in 0..nb_trames_bloc {
@@ -888,6 +901,7 @@ impl MoteurAudio {
             dsp: ChaineDsp::nouvelle(48_000),
             etat_local: EtatLecture::Arrete,
             tete_trame: 0.0,
+            vitesse_lecture: 1.0,
             vitesse_manuelle: None,
             vitesse_courante: 0.0,
             enveloppe: 0.0,
@@ -1150,8 +1164,17 @@ impl MoteurAudio {
         let _ = self.tx_rt.send(CommandeRt::Effets(effets));
     }
 
+    /// Règle la vitesse de lecture (`0.25..=2.0`, `1.0` = lecture bit-perfect nominale).
+    pub fn regler_vitesse_lecture(&self, vitesse: f32) {
+        let v = vitesse.clamp(0.25, 2.0);
+        if let Ok(mut e) = self.etat.lock() {
+            e.vitesse_lecture = v;
+        }
+        let _ = self.tx_rt.send(CommandeRt::VitesseLecture(v));
+    }
+
     /// Pilote temporairement la vitesse et le sens de lecture depuis le disque interactif.
-    /// `None` relâche le plateau et revient doucement à la vitesse nominale 1× bit-perfect.
+    /// `None` relâche le plateau et revient doucement à la vitesse de lecture réglée.
     pub fn regler_vitesse_manuelle(&self, vitesse: Option<f32>) {
         let _ = self.tx_rt.send(CommandeRt::VitesseManuelle(vitesse));
     }

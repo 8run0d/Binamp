@@ -2,8 +2,8 @@
 //! et variante légère / compacte (« mode barre »).
 
 use crate::dessin::{
-    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, onglet_minimal, rect, rect_theme, texte,
-    texte_droite, tronquer, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, ombre_portee_theme, onglet_minimal, rect,
+    rect_theme, texte, texte_centre, texte_droite, tronquer, Zone,
 };
 use crate::disque::{
     peindre_disque_complet, EtatDisque, GeometrieDisque, OptionsDisque,
@@ -36,6 +36,7 @@ pub struct DonneesTransport<'a> {
     pub mode_forme_onde: ModeFormeOnde,
     pub minutage_restant: bool,
     pub minutage_millisecondes: bool,
+    pub vitesse_lecture: f32,
 }
 
 /// Zones cliquables du panneau de lecture.
@@ -44,6 +45,7 @@ pub struct GeometrieTransport {
     pub disque: GeometrieDisque,
     pub zone_titre: Zone,
     pub zone_minutage: Zone,
+    pub badge_vitesse: Zone,
     pub precedent: Zone,
     pub lecture: Zone,
     pub stop: Zone,
@@ -427,6 +429,49 @@ pub fn peindre_transport(
         d.etat == EtatLecture::EnLecture,
         sur(geo.lecture),
     );
+    // Micro-indicateur de vitesse (ou discret triangle clic-long) en coin bas-droit du bouton Play
+    if (d.vitesse_lecture - 1.0).abs() >= 0.015 {
+        let lbl_v = format!("{:.2}×", d.vitesse_lecture);
+        let z_bv = Zone::new(geo.lecture.x, geo.lecture.y - 15.0, geo.lecture.l + 4.0, 14.0);
+        geo.badge_vitesse = z_bv;
+        let s_bv = sur(z_bv);
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_bv,
+            if s_bv { theme.accent } else { theme.surface_haute },
+            theme.accent,
+            1.0,
+            4.0,
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            &lbl_v,
+            &theme.police_mono,
+            7.8,
+            700.0,
+            z_bv,
+            if s_bv { theme.bouton_texte_survol } else { theme.accent },
+            densite,
+        );
+    } else {
+        // Fin coin discret suggérant le clic long sur Play pour déployer le curseur de vitesse
+        let c_tri = if d.etat == EtatLecture::EnLecture || sur(geo.lecture) {
+            theme.bouton_texte_survol.alpha(0.55)
+        } else {
+            theme.texte_discret.alpha(0.65)
+        };
+        let tx = geo.lecture.droite() - 4.0;
+        let ty = geo.lecture.bas() - 4.0;
+        img.polygone(
+            rep,
+            &[[tx, ty - 3.5, 0.0], [tx, ty, 0.0], [tx - 3.5, ty, 0.0]],
+            c_tri,
+        );
+    }
     peindre_bouton_symbole(img, rep, theme, geo.stop, Symbole::Stop, false, sur(geo.stop));
     peindre_bouton_symbole(img, rep, theme, geo.suivant, Symbole::Suivant, false, sur(geo.suivant));
 
@@ -554,6 +599,7 @@ pub fn peindre_transport(
 pub struct GeometrieLegere {
     pub disque: GeometrieDisque,
     pub zone_titre: Zone,
+    pub badge_vitesse: Zone,
     pub precedent: Zone,
     pub lecture: Zone,
     pub stop: Zone,
@@ -632,6 +678,49 @@ pub fn peindre_barre_legere(
         d.etat == EtatLecture::EnLecture,
         sur(geo.lecture),
     );
+    // Micro-indicateur de vitesse (ou discret triangle clic-long) en coin bas-droit du bouton Play
+    if (d.vitesse_lecture - 1.0).abs() >= 0.015 {
+        let lbl_v = format!("{:.2}×", d.vitesse_lecture);
+        let z_bv = Zone::new(geo.lecture.x, geo.lecture.y - 15.0, geo.lecture.l + 4.0, 14.0);
+        geo.badge_vitesse = z_bv;
+        let s_bv = sur(z_bv);
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_bv,
+            if s_bv { theme.accent } else { theme.surface_haute },
+            theme.accent,
+            1.0,
+            4.0,
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            &lbl_v,
+            &theme.police_mono,
+            7.8,
+            700.0,
+            z_bv,
+            if s_bv { theme.bouton_texte_survol } else { theme.accent },
+            densite,
+        );
+    } else {
+        // Fin coin discret suggérant le clic long sur Play pour déployer le curseur de vitesse
+        let c_tri = if d.etat == EtatLecture::EnLecture || sur(geo.lecture) {
+            theme.bouton_texte_survol.alpha(0.55)
+        } else {
+            theme.texte_discret.alpha(0.65)
+        };
+        let tx = geo.lecture.droite() - 4.0;
+        let ty = geo.lecture.bas() - 4.0;
+        img.polygone(
+            rep,
+            &[[tx, ty - 3.5, 0.0], [tx, ty, 0.0], [tx - 3.5, ty, 0.0]],
+            c_tri,
+        );
+    }
     peindre_bouton_symbole(img, rep, theme, geo.stop, Symbole::Stop, false, sur(geo.stop));
     peindre_bouton_symbole(img, rep, theme, geo.suivant, Symbole::Suivant, false, sur(geo.suivant));
 
@@ -948,4 +1037,178 @@ fn formater_temps_transport(secondes: f64, avec_ms: bool) -> String {
     let s = secondes.max(0.0);
     let ms = ((s - s.floor()) * 1000.0).floor() as u32 % 1000;
     format!("{base}.{ms:03}")
+}
+
+/// Géométrie interactive du curseur de vitesse déployé par clic long sur Play ou raccourci.
+#[derive(Clone, Debug, Default)]
+pub struct GeometriePopoverVitesse {
+    pub boite: Zone,
+    pub barre: Zone,
+    pub bouton_raz: Zone,
+    pub bouton_fermer: Zone,
+    pub presets: [(Zone, f32); 6],
+}
+
+/// Convertit une position horizontale sur la barre en vitesse (`0.25..=2.0`) avec légère aimantation sur `1.00×`.
+pub fn vitesse_depuis_x(barre: Zone, x: f32) -> f32 {
+    if barre.l <= 1.0 {
+        return 1.0;
+    }
+    let t = ((x - barre.x) / barre.l).clamp(0.0, 1.0);
+    let v = 0.25 + t * 1.75;
+    if (v - 1.0).abs() < 0.035 {
+        1.0
+    } else {
+        (v * 20.0).round() / 20.0
+    }
+}
+
+/// Peint le popover flottant de réglage de vitesse de lecture (`0.25×` à `2.00×`),
+/// ancré près du bouton Lecture/Pause.
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_popover_vitesse(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre_play: Zone,
+    vitesse: f32,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometriePopoverVitesse {
+    let mut geo = GeometriePopoverVitesse::default();
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+
+    let pw = 296.0_f32.min((ecran.l - 24.0).max(200.0));
+    let ph = 98.0_f32;
+    let bx = (ancre_play.x - 16.0).clamp(ecran.x + 10.0, (ecran.droite() - pw - 10.0).max(ecran.x + 10.0));
+    let by = if ancre_play.y - ph - 18.0 >= ecran.y + 38.0 {
+        ancre_play.y - ph - 18.0
+    } else {
+        (ancre_play.bas() + 6.0).min((ecran.bas() - ph - 10.0).max(ecran.y + 10.0))
+    };
+    let boite = Zone::new(bx, by, pw, ph);
+    geo.boite = boite;
+
+    ombre_portee_theme(img, rep, theme, boite);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        boite,
+        theme.surface,
+        theme.accent,
+        1.3,
+        theme.rayon_panneau,
+    );
+
+    let ri = boite.retrait(10.0);
+    // En-tête : titre + vitesse + bouton 1.0× + ×
+    let titre = if theme.style == StyleTheme::Papier {
+        format!("Vitesse · {:.2}×", vitesse)
+    } else {
+        format!("[ VITESSE · {:.2}× ]", vitesse)
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        &titre,
+        if theme.style == StyleTheme::Papier {
+            &theme.police_sans
+        } else {
+            &theme.police_mono
+        },
+        10.0,
+        700.0,
+        ri.x,
+        ri.y + 2.0,
+        theme.texte,
+        densite,
+    );
+
+    geo.bouton_fermer = Zone::new(ri.droite() - 20.0, ri.y - 1.0, 20.0, 18.0);
+    geo.bouton_raz = Zone::new(geo.bouton_fermer.x - 42.0, ri.y - 1.0, 38.0, 18.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_raz,
+        "1.0×",
+        (vitesse - 1.0).abs() < 0.015,
+        sur(geo.bouton_raz),
+        true,
+        8.2,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_fermer,
+        "×",
+        false,
+        sur(geo.bouton_fermer),
+        true,
+        10.0,
+        densite,
+    );
+
+    // Curseur fluide 0.25× .. 2.00×
+    let y_bar = ri.y + 24.0;
+    geo.barre = Zone::new(ri.x, y_bar, ri.l, 20.0);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        geo.barre,
+        theme.surface_ecran,
+        if sur(geo.barre) { theme.accent } else { theme.bord },
+        1.0,
+        6.0,
+    );
+    let ib = geo.barre.retrait(6.0);
+    let y_rail = ib.y + ib.h * 0.5;
+    ligne(img, rep, ib.x, y_rail, ib.droite(), y_rail, theme.bord_fort, 2.0);
+    // Repère central à 1.00× (t = 0.75 / 1.75)
+    let t_un = (1.0 - 0.25) / 1.75;
+    let x_un = ib.x + ib.l * t_un;
+    ligne(img, rep, x_un, ib.y, x_un, ib.bas(), theme.bord_fort, 1.5);
+
+    let norm = ((vitesse.clamp(0.25, 2.0) - 0.25) / 1.75).clamp(0.0, 1.0);
+    let hx = ib.x + ib.l * norm;
+    let (rx0, rx1) = if hx >= x_un { (x_un, hx) } else { (hx, x_un) };
+    if (rx1 - rx0) > 1.0 {
+        ligne(img, rep, rx0, y_rail, rx1, y_rail, theme.accent, 3.0);
+    }
+    let poignee = Zone::new(
+        (hx - 5.0).clamp(geo.barre.x + 2.0, geo.barre.droite() - 12.0),
+        geo.barre.y + 3.0,
+        10.0,
+        geo.barre.h - 6.0,
+    );
+    rect_theme(img, rep, theme, poignee, theme.accent, 4.0);
+
+    // 6 crans rapides
+    let y_pre = y_bar + 26.0;
+    let vals = [0.5_f32, 0.75, 1.0, 1.25, 1.5, 2.0];
+    let gap = 4.0;
+    let bw = ((ri.l - gap * 5.0) / 6.0).floor();
+    for (i, v) in vals.into_iter().enumerate() {
+        let zp = Zone::new(ri.x + i as f32 * (bw + gap), y_pre, bw, 20.0);
+        let actif = (vitesse - v).abs() < 0.02;
+        let lbl = if (v - v.round()).abs() < 0.01 {
+            format!("{:.0}×", v)
+        } else {
+            let num = format!("{:.2}", v);
+            format!("{}×", num.trim_end_matches('0'))
+        };
+        bouton_texte(toile, img, rep, theme, zp, &lbl, actif, sur(zp), true, 8.2, densite);
+        geo.presets[i] = (zp, v);
+    }
+
+    geo
 }

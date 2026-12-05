@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "nom": "Binamp Classique",
+  "auteur": "Binamp",
+  "description": "Minimalisme technique a angles droits, chassis biseautes et lueur d'accent.",
+  "style": "Classique",
+  "mode_defaut": "Sombre",
+  "rayon_panneau": 0.0,
+  "rayon_bouton": 0.0,
+  "lueur": 0.55,
+  "sombre": {
+    "fond": "#0C0D10",
+    "surface": "#101216",
+    "surface_haute": "#15181D",
+    "surface_ecran": "#08090C",
+    "bord": "#22262E",
+    "bord_fort": "#383E4A",
+    "texte": "#ECEEF2",
+    "texte_secondaire": "#9AA0AC",
+    "texte_discret": "#606672",
+    "bouton_fond": "#16191E",
+    "grille": "#1A1D24",
+    "ombre_encre": "#0000006E"
+  },
+  "clair": {
+    "fond": "#D2CEC6",
+    "surface": "#C9C5BD",
+    "surface_haute": "#BFBBB2",
+    "surface_ecran": "#DAD6CE",
+    "bord": "#A4A098",
+    "bord_fort": "#7C7870",
+    "texte": "#16181C",
+    "texte_secondaire": "#44464C",
+    "texte_discret": "#6C6E74",
+    "bouton_fond": "#C1BDB4",
+    "grille": "#B2AEA6",
+    "ombre_encre": "#16181C3C"
+  },
+  "accents": [
+    { "nom": "Jaune Balise", "sombre": "#FACC15", "clair": "#B08000" },
+    { "nom": "Rouge Signal", "sombre": "#FF2222", "clair": "#C41216" },
+    { "nom": "Ambre Radar", "sombre": "#FF7610", "clair": "#C64C00" },
+    { "nom": "Vert Phosphore", "sombre": "#28E870", "clair": "#0E9242" },
+    { "nom": "Cyan Telemetrie", "sombre": "#18D6F5", "clair": "#00809E" },
+    { "nom": "Blanc Tactique", "sombre": "#F0F2F5", "clair": "#1C1E22" }
+  ]
+}
