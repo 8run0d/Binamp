@@ -14,10 +14,10 @@ Double-cliquez sur un morceau, la lecture démarre instantanément. Pas de compt
 ### Lecture audio
 - Formats audio : **FLAC, MP3, WAV, OGG, OPUS, M4A / AAC, AIFF, ALAC, WMA, MKA**.
 - Lecture directe de la **piste audio des fichiers vidéo** courants (`MP4`, `MKV`, `MOV`, `AVI`, `WebM`, `TS`…), avec réduction stéréo multicanal 5.1 / 7.1.
-- Moteur audio temps réel découplé, lecture bit-perfect, transitions anti-clic douces, **disque rotatif interactif** (avance/retour au glisser, retenue douce) et 5 modes de barre de navigation.
+- Moteur audio temps réel découplé, lecture bit-perfect, transitions anti-clic douces, disque rotatif interactif et 5 modes de barre de navigation.
 
 ### Rack FX studio modulaire
-Le panneau FX s'ouvre vide pour ne pas encombrer l'écran : un bouton `+` permet d'ajouter uniquement les appareils souhaités (chacun activable, zoomable plein panneau ou détachable en fenêtre séparée) :
+Le bouton `+` permet d'ajouter uniquement les appareils souhaités (chacun activable, zoomable plein panneau ou détachable en fenêtre séparée) :
 - **Égaliseur** : console graphique 5, 10 ou 20 bandes avec courbe spectrale, préréglages intégrés et préréglages personnels.
 - **Compresseur** : commandes classiques de studio (`Seuil`, `Ratio`, `Attaque`, `Relâchement`, `Knee`, `Gain`, `Mix`), courbe de transfert dynamique, VU-mètre de réduction de gain et préréglages (`Neutre`, `Vulf`, `Voix`, `Bus`, `Punch`, `Limiteur`).
 - **Imagerie Stéréo** : 3 commandes unifiées (`Largeur`, `Mono Graves`, `Espace`), goniomètre Lissajous et corrélateur de phase temps réel.
@@ -37,23 +37,6 @@ Le panneau FX s'ouvre vide pour ne pas encombrer l'écran : un bouton `+` permet
 - **Mode Léger** : mini-lecteur compact en une barre.
 - Thèmes **sombre** et **clair**, couleur d'accent libre, intensité de lueur et budget graphique réglable (`Sobre` 30 ips, `Équilibré` 60 ips, `Riche` 120 ips). Rendu mis en pause dès que la fenêtre est masquée.
 
-## Raccourcis clavier
-
-| Touche | Action |
-| --- | --- |
-| `Espace` | Lecture / Pause |
-| `←` / `→` | Reculer / Avancer de 5 secondes |
-| `↑` / `↓` | Volume ±5 % |
-| `N` / `P` | Piste suivante / précédente |
-| `M` · `S` · `R` | Muet · Aléatoire · Répétition |
-| `V` / `Maj+V` · `C` | Visualisation suivante/précédente · Palette suivante |
-| `L` | Basculer Mode Léger / Complet |
-| `1` · `2` · `3` · `4` | Afficher / masquer Visualisation, Rack FX, Playlist, Paramètres |
-| `I` / `T` | Infos & Tags de la piste courante |
-| `Ctrl+O` · `Ctrl+F` | Ouvrir des fichiers · Filtrer la playlist |
-| `Ctrl+S` · `Ctrl+Maj+S` | Enregistrer la playlist · Convertir / extraire l'audio |
-| `Q` · `Alt+↑/↓` · `Suppr` | Mettre en file · Déplacer la piste · Retirer |
-| `?` · `Échap` | Aide des raccourcis · Fermer la modale active |
 
 ## Structure du code
 
@@ -64,7 +47,7 @@ Workspace Rust en cinq crates :
 - `crates/binamp` : application desktop, raccourcis, IPC, MPRIS2 et mises à jour optionnelles.
 - `crates/binamp-installeur` : installeur autonome Windows (Win32) et mode mise à jour `--maj`.
 
-*Note de compilation :* l'interface graphique s'appuie sur le moteur de rendu natif **BVue** (`toile`, `hote`), qui sera publié séparément ultérieurement. En attendant, les exécutables Windows prêts à l'emploi sont disponibles dans les [Releases](https://github.com/8run0d/Binamp/releases).
+*Note de compilation :* l'interface graphique s'appuie sur le moteur de rendu natif **BVue** (`toile`, `hote`),
 
 ## Licence
 

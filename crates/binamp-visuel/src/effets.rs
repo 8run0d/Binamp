@@ -278,13 +278,22 @@ pub fn peindre_corps_compresseur(
         geo.comp_presets[i] = (zp, preset);
         let sel = comp.preset == Some(preset);
         let surv = survol.is_some_and(|[x, y]| zp.contient(x, y));
+        let lbl = if bw_p < 46.0 {
+            match preset {
+                PresetCompresseur::Neutre => "NEUT.",
+                PresetCompresseur::Limiteur => "LIM.",
+                autre => autre.etiquette(),
+            }
+        } else {
+            preset.etiquette()
+        };
         onglet_minimal(
             toile,
             img,
             rep,
             theme,
             zp,
-            preset.etiquette(),
+            lbl,
             sel,
             surv,
             densite,
@@ -295,9 +304,18 @@ pub fn peindre_corps_compresseur(
     let h_corps = (z.bas() - y_corps).max(40.0);
     let gap = 7.0;
 
-    // 2. Partie gauche : Courbe de transfert Dyn3 + VU-mètre GR analogique (si largeur suffisante)
-    let afficher_visu = z.l >= 270.0;
-    let (z_visu, z_potards) = if afficher_visu {
+    // 2. Courbe de transfert Dyn3 + VU-mètre GR analogique :
+    //    - en mode portrait étroit (l < 350 et h >= 170) : au-dessus des potards
+    //    - en mode paysage (l >= 270) : à gauche des potards
+    let mode_portrait = z.l < 350.0 && h_corps >= 170.0;
+    let afficher_visu = mode_portrait || z.l >= 270.0;
+    let (z_visu, z_potards) = if mode_portrait {
+        let h_v = (h_corps * 0.36).clamp(58.0, 96.0).round();
+        (
+            Some(Zone::new(z.x, y_corps, z.l, h_v)),
+            Zone::new(z.x, y_corps + h_v + gap, z.l, (h_corps - h_v - gap).max(70.0)),
+        )
+    } else if afficher_visu {
         let w_visu = (z.l * 0.34).clamp(108.0, 210.0).round();
         (
             Some(Zone::new(z.x, y_corps, w_visu, h_corps)),
@@ -308,7 +326,31 @@ pub fn peindre_corps_compresseur(
     };
 
     if let Some(zv) = z_visu {
-        if zv.h >= 112.0 {
+        if mode_portrait && zv.l >= 200.0 {
+            let w_vu = ((zv.l - 5.0) * 0.52).round();
+            let w_cb = (zv.l - 5.0 - w_vu).max(60.0);
+            peindre_vu_metre_gr(
+                toile,
+                img,
+                rep,
+                theme,
+                Zone::new(zv.x, zv.y, w_vu, zv.h),
+                reduction_gain_db,
+                actif,
+                densite,
+            );
+            peindre_courbe_dyn3(
+                toile,
+                img,
+                rep,
+                theme,
+                Zone::new(zv.x + w_vu + 5.0, zv.y, w_cb, zv.h),
+                comp,
+                c_accent_comp,
+                actif,
+                densite,
+            );
+        } else if zv.h >= 112.0 {
             let h_vu = (zv.h * 0.42).clamp(44.0, 74.0).round();
             let h_courbe = (zv.h - h_vu - 5.0).max(48.0);
             peindre_vu_metre_gr(
@@ -726,8 +768,14 @@ pub fn peindre_corps_spatial(
     };
     let gap = 8.0;
 
-    // Goniomètre + corrélateur à gauche si largeur suffisante
-    let (z_gonio, z_potards) = if z.l >= 240.0 {
+    // Goniomètre + corrélateur : au-dessus si portrait étroit, à gauche si paysage
+    let (z_gonio, z_potards) = if z.l < 300.0 && z.h >= 165.0 {
+        let h_g = (z.h * 0.46).clamp(72.0, 140.0).round();
+        (
+            Some(Zone::new(z.x, z.y, z.l, h_g)),
+            Zone::new(z.x, z.y + h_g + gap, z.l, (z.h - h_g - gap).max(60.0)),
+        )
+    } else if z.l >= 240.0 {
         let w_g = (z.l * 0.38).clamp(96.0, 185.0).round();
         (
             Some(Zone::new(z.x, z.y, w_g, z.h)),

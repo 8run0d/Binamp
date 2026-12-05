@@ -1,13 +1,15 @@
-//! Panneau Paramètres : thème (sombre/clair), budget graphique, couleur d'accent en pastilles
-//! visibles (jamais en hexadécimal) + spectre continu de teinte, et réancrage des panneaux.
+//! Panneau Paramètres épuré avec icônes vectorielles :
+//! 1. Apparence (Climat sombre/clair + Lueur, Couleur d'accent, Budget graphique 3 crans)
+//! 2. Lecteur (Playlist au démarrage + Réancrer les panneaux)
+//! 3. Réseau & Mises à jour (Hors-ligne total / Réseau autorisé, MAJ auto, Ignorer, Vérifier/Installer)
 
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::reglages::{tsl_vers_rvb, ReglagesBinamp};
 use binamp_visuel::{
-    bouton_texte, cadre, ligne, rect, texte, texte_centre, BudgetGraphique, ModeTheme, ThemeBinamp,
-    Zone, ACCENTS_PROPOSES,
+    bouton_texte, cadre, ligne, lueur_rect, rect, texte, texte_centre, BudgetGraphique, ModeTheme,
+    ThemeBinamp, Zone, ACCENTS_PROPOSES,
 };
-use toile::{Couleur, Image, Toile};
+use toile::{Couleur, Disque, Image, Melange, Toile};
 
 #[derive(Clone, Debug, Default)]
 pub struct GeometrieParametres {
@@ -41,6 +43,236 @@ pub fn budget_depuis_x(barre: Zone, x: f32) -> BudgetGraphique {
     }
 }
 
+/* ——— Petites icônes vectorielles 100 % portables (Linux & Windows) ——— */
+
+#[derive(Clone, Copy)]
+enum IconeParam {
+    Lune,
+    Soleil,
+    Liste,
+    Conserver,
+    Reancrer,
+    HorsLigne,
+    Reseau,
+    AutoMaj,
+    Ignorer,
+    Verifier,
+    Telecharger,
+}
+
+fn peindre_icone_param(
+    img: &mut Image,
+    rep: u32,
+    icone: IconeParam,
+    cx: f32,
+    cy: f32,
+    encre: Couleur,
+    fond_bouton: Couleur,
+) {
+    match icone {
+        IconeParam::Lune => {
+            img.disque(Disque::plein([cx, cy], 4.6, encre, rep), Melange::Normal);
+            img.disque(
+                Disque::plein([cx + 2.4, cy - 1.4], 3.8, fond_bouton, rep),
+                Melange::Normal,
+            );
+        }
+        IconeParam::Soleil => {
+            img.disque(Disque::plein([cx, cy], 2.7, encre, rep), Melange::Normal);
+            for k in 0..8 {
+                let a = (k as f32) * std::f32::consts::FRAC_PI_4;
+                ligne(
+                    img,
+                    rep,
+                    cx + 4.0 * a.cos(),
+                    cy + 4.0 * a.sin(),
+                    cx + 5.7 * a.cos(),
+                    cy + 5.7 * a.sin(),
+                    encre,
+                    1.1,
+                );
+            }
+        }
+        IconeParam::Liste => {
+            for dy in [-3.0_f32, 0.0, 3.0] {
+                ligne(img, rep, cx - 4.5, cy + dy, cx + 4.5, cy + dy, encre, 1.2);
+            }
+        }
+        IconeParam::Conserver => {
+            // Petit dossier / signet de conservation
+            cadre(
+                img,
+                rep,
+                Zone::new(cx - 4.8, cy - 3.2, 9.6, 7.2),
+                Couleur([0, 0, 0, 0]),
+                encre,
+                1.1,
+            );
+            ligne(img, rep, cx - 4.8, cy - 3.2, cx - 1.0, cy - 5.0, encre, 1.1);
+            ligne(img, rep, cx - 1.0, cy - 5.0, cx + 1.5, cy - 3.2, encre, 1.1);
+        }
+        IconeParam::Reancrer => {
+            // Grille 2×2 de panneaux rassemblés
+            let d = 1.2;
+            let c = 3.6;
+            rect(img, rep, Zone::new(cx - c - d * 0.5, cy - c - d * 0.5, c, c), encre);
+            rect(img, rep, Zone::new(cx + d * 0.5, cy - c - d * 0.5, c, c), encre);
+            rect(img, rep, Zone::new(cx - c - d * 0.5, cy + d * 0.5, c, c), encre);
+            rect(img, rep, Zone::new(cx + d * 0.5, cy + d * 0.5, c, c), encre);
+        }
+        IconeParam::HorsLigne => {
+            // Cercle barré net
+            peindre_cercle_contour(img, rep, cx, cy, 4.6, encre, 1.2);
+            ligne(img, rep, cx - 3.6, cy + 3.6, cx + 3.6, cy - 3.6, encre, 1.4);
+        }
+        IconeParam::Reseau => {
+            // Globe minimal : cercle + équateur + méridien
+            peindre_cercle_contour(img, rep, cx, cy, 4.8, encre, 1.1);
+            ligne(img, rep, cx - 4.6, cy, cx + 4.6, cy, encre, 1.0);
+            ligne(img, rep, cx, cy - 4.6, cx, cy + 4.6, encre, 1.0);
+        }
+        IconeParam::AutoMaj => {
+            // Cercle ouvert + flèche horaire
+            peindre_arc(img, rep, cx, cy, 4.3, -2.3, 2.1, encre, 1.2);
+            ligne(img, rep, cx + 1.6, cy - 4.2, cx + 4.4, cy - 2.6, encre, 1.2);
+            ligne(img, rep, cx + 4.4, cy - 2.6, cx + 1.9, cy - 1.0, encre, 1.2);
+        }
+        IconeParam::Ignorer => {
+            // Croix nette dans un petit carré
+            ligne(img, rep, cx - 3.4, cy - 3.4, cx + 3.4, cy + 3.4, encre, 1.3);
+            ligne(img, rep, cx + 3.4, cy - 3.4, cx - 3.4, cy + 3.4, encre, 1.3);
+        }
+        IconeParam::Verifier => {
+            // Loupe / vérif rapide
+            peindre_cercle_contour(img, rep, cx - 1.0, cy - 1.0, 3.3, encre, 1.2);
+            ligne(img, rep, cx + 1.5, cy + 1.5, cx + 4.6, cy + 4.6, encre, 1.4);
+        }
+        IconeParam::Telecharger => {
+            // Flèche vers le bas + plateau
+            ligne(img, rep, cx, cy - 4.4, cx, cy + 1.8, encre, 1.4);
+            ligne(img, rep, cx - 3.0, cy - 0.8, cx, cy + 2.2, encre, 1.3);
+            ligne(img, rep, cx + 3.0, cy - 0.8, cx, cy + 2.2, encre, 1.3);
+            ligne(img, rep, cx - 4.5, cy + 4.4, cx + 4.5, cy + 4.4, encre, 1.4);
+        }
+    }
+}
+
+fn peindre_cercle_contour(
+    img: &mut Image,
+    rep: u32,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    c: Couleur,
+    ep: f32,
+) {
+    peindre_arc(img, rep, cx, cy, r, 0.0, std::f32::consts::TAU, c, ep);
+}
+
+fn peindre_arc(
+    img: &mut Image,
+    rep: u32,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    c: Couleur,
+    ep: f32,
+) {
+    const N: usize = 16;
+    for i in 0..N {
+        let t0 = a0 + (a1 - a0) * (i as f32 / N as f32);
+        let t1 = a0 + (a1 - a0) * ((i + 1) as f32 / N as f32);
+        ligne(
+            img,
+            rep,
+            cx + r * t0.cos(),
+            cy + r * t0.sin(),
+            cx + r * t1.cos(),
+            cy + r * t1.sin(),
+            c,
+            ep,
+        );
+    }
+}
+
+/// Bouton sobre à icône vectorielle : fond discret, liseré accent quand actif (moins criard
+/// qu'un empilement de gros pavés pleins, avec une lecture immédiate grâce à l'icône).
+#[allow(clippy::too_many_arguments)]
+fn bouton_icone_sobre(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    icone: IconeParam,
+    libelle: &str,
+    actif: bool,
+    survol: bool,
+    active_inter: bool,
+    taille_txt: f32,
+    densite: f32,
+) {
+    let fond = if !active_inter {
+        theme.surface
+    } else if actif {
+        theme.accent_sombre_fond
+    } else if survol {
+        theme.bouton_survol
+    } else {
+        theme.surface_ecran
+    };
+    let bord = if !active_inter {
+        theme.bord.alpha(0.5)
+    } else if actif {
+        theme.accent
+    } else if survol {
+        theme.bord_fort
+    } else {
+        theme.bord
+    };
+    let encre = if !active_inter {
+        theme.texte_discret
+    } else if actif {
+        theme.texte
+    } else if survol {
+        theme.bouton_texte_survol
+    } else {
+        theme.texte_secondaire
+    };
+    let c_icone = if !active_inter {
+        theme.texte_discret
+    } else if actif {
+        theme.accent
+    } else {
+        encre
+    };
+
+    cadre(img, rep, z, fond, bord, if actif { 1.3 } else { 1.0 });
+    if actif && active_inter {
+        rect(img, rep, Zone::new(z.x + 1.0, z.bas() - 2.0, (z.l - 2.0).max(0.0), 2.0), theme.accent);
+    }
+
+    let icx = z.x + 13.0;
+    let icy = z.y + z.h * 0.5;
+    peindre_icone_param(img, rep, icone, icx, icy, c_icone, fond);
+
+    let z_txt = Zone::new(z.x + 22.0, z.y, (z.l - 25.0).max(12.0), z.h);
+    texte_centre(
+        toile,
+        img,
+        rep,
+        libelle,
+        &theme.police_mono,
+        taille_txt,
+        if actif { 700.0 } else { 600.0 },
+        z_txt,
+        encre,
+        densite,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn peindre_parametres(
     toile: &mut Toile,
@@ -54,7 +286,7 @@ pub fn peindre_parametres(
     densite: f32,
 ) -> GeometrieParametres {
     let mut geo = GeometrieParametres::default();
-    let inner = z.retrait(12.0);
+    let inner = z.retrait(14.0);
     if inner.l < 160.0 || inner.h < 140.0 {
         return geo;
     }
@@ -62,147 +294,121 @@ pub fn peindre_parametres(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
     let mut cy = inner.y;
 
-    // 1. Climat (Sombre / Clair)
+    /* ——— SECTION 1 : APPARENCE ——— */
+    let gap = 8.0;
+    let w_g = ((inner.l - gap) * 0.50).floor();
+    let w_d = (inner.l - gap - w_g).max(80.0);
+    let x_d = inner.x + w_g + gap;
+
+    // Rangée 1 : Climat (gauche) + Lueur d'accent (droite) côte à côte
     texte(
         toile,
         img,
         rep,
-        "[ CLIMAT ]",
+        "CLIMAT",
         &theme.police_mono,
-        10.0,
+        9.0,
         700.0,
         inner.x,
         cy,
         theme.accent,
         densite,
     );
-    cy += 18.0;
-    let modes = [ModeTheme::Sombre, ModeTheme::Clair];
-    let bw_mode = ((inner.l - 8.0) * 0.5).min(120.0);
-    for (i, &m) in modes.iter().enumerate() {
-        let zb = Zone::new(inner.x + i as f32 * (bw_mode + 8.0), cy, bw_mode, 24.0);
-        bouton_texte(
+    let pct_glow = (reglages.glow_accent.clamp(0.0, 1.0) * 100.0).round() as u32;
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("LUEUR · {pct_glow}%"),
+        &theme.police_mono,
+        9.0,
+        700.0,
+        x_d,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 15.0;
+
+    let bw_m = ((w_g - 6.0) * 0.5).floor();
+    let modes = [
+        (ModeTheme::Sombre, IconeParam::Lune, "SOMBRE"),
+        (ModeTheme::Clair, IconeParam::Soleil, "CLAIR"),
+    ];
+    for (i, (m, ic, lbl)) in modes.into_iter().enumerate() {
+        let zb = Zone::new(inner.x + i as f32 * (bw_m + 6.0), cy, bw_m, 24.0);
+        bouton_icone_sobre(
             toile,
             img,
             rep,
             theme,
             zb,
-            m.etiquette(),
+            ic,
+            lbl,
             reglages.mode_theme == m,
             sur(zb),
             true,
-            10.0,
+            8.8,
             densite,
         );
         geo.boutons_mode[i] = (zb, m);
     }
-    cy += 36.0;
 
-    // 2. Budget graphique — curseur à 3 crans (Sobre 30 ips · Équilibré 60 ips · Riche 120 ips)
-    let bud_ips = reglages.budget.ips_cible() as u32;
-    texte(
+    geo.bouton_glow_off = Zone::new(x_d, cy, 38.0, 24.0);
+    bouton_texte(
         toile,
         img,
         rep,
-        &format!(
-            "[ BUDGET GRAPHIQUE · {} · {} IPS ]",
-            reglages.budget.etiquette(),
-            bud_ips
-        ),
-        &theme.police_mono,
-        10.0,
-        700.0,
-        inner.x,
-        cy,
-        theme.accent,
+        theme,
+        geo.bouton_glow_off,
+        "OFF",
+        reglages.glow_accent <= 0.01,
+        sur(geo.bouton_glow_off),
+        true,
+        8.5,
         densite,
     );
-    cy += 17.0;
-    geo.barre_budget = Zone::new(inner.x, cy, inner.l, 20.0);
+    let x_bg = geo.bouton_glow_off.droite() + 6.0;
+    geo.barre_glow = Zone::new(x_bg, cy, (inner.droite() - x_bg).max(50.0), 24.0);
     cadre(
         img,
         rep,
-        geo.barre_budget,
+        geo.barre_glow,
         theme.surface_ecran,
-        if sur(geo.barre_budget) {
-            theme.accent
-        } else {
-            theme.bord
-        },
+        if sur(geo.barre_glow) { theme.accent } else { theme.bord },
         1.0,
     );
-    let ib = geo.barre_budget.retrait(6.0);
-    let norm_b = match reglages.budget {
-        BudgetGraphique::Sobre => 0.0_f32,
-        BudgetGraphique::Equilibre => 0.5_f32,
-        BudgetGraphique::Riche => 1.0_f32,
-    };
-    let y_rail = ib.y + ib.h * 0.5;
-    // Rail horizontal + segment actif + 3 crans verticaux + poignée coulissante
-    ligne(img, rep, ib.x, y_rail, ib.droite(), y_rail, theme.bord_fort, 2.0);
-    if norm_b > 0.01 {
-        ligne(
+    let ig = geo.barre_glow.retrait(3.0);
+    let norm_g = reglages.glow_accent.clamp(0.0, 1.0);
+    if norm_g > 0.01 {
+        rect(
             img,
             rep,
-            ib.x,
-            y_rail,
-            ib.x + ib.l * norm_b,
-            y_rail,
-            theme.accent,
-            2.5,
+            Zone::new(ig.x, ig.y, ig.l * norm_g, ig.h),
+            theme.accent.alpha(0.85),
         );
     }
-    for &f in &[0.0_f32, 0.5, 1.0] {
-        let tx = ib.x + ib.l * f;
-        ligne(img, rep, tx, ib.y, tx, ib.bas(), theme.bord_fort, 1.5);
-    }
-    let hx = ib.x + ib.l * norm_b;
-    let poignée = Zone::new((hx - 5.0).clamp(geo.barre_budget.x + 2.0, geo.barre_budget.droite() - 12.0), geo.barre_budget.y + 3.0, 10.0, geo.barre_budget.h - 6.0);
-    rect(img, rep, poignée, theme.accent);
-    cy += 22.0;
-    // Légendes sous les 3 crans
-    let lbls_b = [("SOBRE (30)", 0.0_f32), ("ÉQUILIBRÉ (60)", 0.5), ("RICHE (120)", 1.0)];
-    for (i, (lbl, _)) in lbls_b.into_iter().enumerate() {
-        let w_seg = inner.l / 3.0;
-        let zs = Zone::new(inner.x + i as f32 * w_seg, cy, w_seg, 12.0);
-        let actif_b = (i == 0 && reglages.budget == BudgetGraphique::Sobre)
-            || (i == 1 && reglages.budget == BudgetGraphique::Equilibre)
-            || (i == 2 && reglages.budget == BudgetGraphique::Riche);
-        texte_centre(
-            toile,
-            img,
-            rep,
-            lbl,
-            &theme.police_mono,
-            7.8,
-            if actif_b { 700.0 } else { 500.0 },
-            zs,
-            if actif_b { theme.texte } else { theme.texte_discret },
-            densite,
-        );
-    }
-    cy += 20.0;
+    cy += 34.0;
 
-    // 3. Couleur d'accent (pastilles visuelles directes sur le fond réel)
+    // Couleur d'accent (pastilles + spectre continu)
     texte(
         toile,
         img,
         rep,
-        "[ COULEUR D'ACCENT ]",
+        "COULEUR D'ACCENT",
         &theme.police_mono,
-        10.0,
+        9.0,
         700.0,
         inner.x,
         cy,
         theme.accent,
         densite,
     );
-    cy += 18.0;
-
+    cy += 15.0;
     let nb_p = ACCENTS_PROPOSES.len();
-    let pw = ((inner.l - (nb_p as f32 - 1.0) * 6.0) / nb_p as f32).clamp(26.0, 56.0);
+    let pw = ((inner.l - (nb_p as f32 - 1.0) * 6.0) / nb_p as f32).clamp(26.0, 66.0);
     for (i, preset) in ACCENTS_PROPOSES.iter().enumerate() {
-        let zp = Zone::new(inner.x + i as f32 * (pw + 6.0), cy, pw, 26.0);
+        let zp = Zone::new(inner.x + i as f32 * (pw + 6.0), cy, pw, 22.0);
         let [r, g, b] = match reglages.mode_theme {
             ModeTheme::Sombre => preset.sombre,
             ModeTheme::Clair => preset.clair,
@@ -213,18 +419,13 @@ pub fn peindre_parametres(
         } else {
             Couleur([255, 255, 255, 255])
         };
-        let bord = if actif || sur(zp) {
-            bord_actif
-        } else {
-            theme.bord
-        };
+        let bord = if actif || sur(zp) { bord_actif } else { theme.bord };
         cadre(img, rep, zp, Couleur([r, g, b, 255]), bord, if actif { 2.0 } else { 1.0 });
         geo.pastilles_accent.push((zp, i));
     }
-    cy += 34.0;
+    cy += 27.0;
 
-    // Bande de teinte libre continue (cliquer/glisser pour choisir visuellement)
-    geo.barre_teinte = Zone::new(inner.x, cy, inner.l, 18.0);
+    geo.barre_teinte = Zone::new(inner.x, cy, inner.l, 14.0);
     cadre(img, rep, geo.barre_teinte, theme.surface_ecran, theme.bord, 1.0);
     let inner_t = geo.barre_teinte.retrait(2.0);
     let segs = 72usize;
@@ -253,139 +454,201 @@ pub fn peindre_parametres(
             c_cur,
         );
     }
-    cy += 28.0;
+    cy += 23.0;
 
-    // 4. Effet lueur (glow) global sur les accents (boutons, graphes, indicateurs)
-    let pct_glow = (reglages.glow_accent.clamp(0.0, 1.0) * 100.0).round() as u32;
+    // Budget graphique — curseur à 3 crans
+    let bud_ips = reglages.budget.ips_cible() as u32;
     texte(
         toile,
         img,
         rep,
-        &format!("[ LUEUR D'ACCENT · {}% ]", pct_glow),
+        &format!("BUDGET GRAPHIQUE · {} ({bud_ips} IPS)", reglages.budget.etiquette()),
         &theme.police_mono,
-        10.0,
+        9.0,
         700.0,
         inner.x,
         cy,
         theme.accent,
         densite,
     );
+    cy += 15.0;
+    geo.barre_budget = Zone::new(inner.x, cy, inner.l, 18.0);
+    cadre(
+        img,
+        rep,
+        geo.barre_budget,
+        theme.surface_ecran,
+        if sur(geo.barre_budget) { theme.accent } else { theme.bord },
+        1.0,
+    );
+    let ib = geo.barre_budget.retrait(6.0);
+    let norm_b = match reglages.budget {
+        BudgetGraphique::Sobre => 0.0_f32,
+        BudgetGraphique::Equilibre => 0.5_f32,
+        BudgetGraphique::Riche => 1.0_f32,
+    };
+    let y_rail = ib.y + ib.h * 0.5;
+    ligne(img, rep, ib.x, y_rail, ib.droite(), y_rail, theme.bord_fort, 2.0);
+    if norm_b > 0.01 {
+        ligne(img, rep, ib.x, y_rail, ib.x + ib.l * norm_b, y_rail, theme.accent, 2.5);
+    }
+    for &f in &[0.0_f32, 0.5, 1.0] {
+        let tx = ib.x + ib.l * f;
+        ligne(img, rep, tx, ib.y, tx, ib.bas(), theme.bord_fort, 1.5);
+    }
+    let hx = ib.x + ib.l * norm_b;
+    let poignee = Zone::new(
+        (hx - 5.0).clamp(geo.barre_budget.x + 2.0, geo.barre_budget.droite() - 12.0),
+        geo.barre_budget.y + 3.0,
+        10.0,
+        geo.barre_budget.h - 6.0,
+    );
+    rect(img, rep, poignee, theme.accent);
+    cy += 20.0;
+    let lbls_b = ["SOBRE (30)", "ÉQUILIBRÉ (60)", "RICHE (120)"];
+    for (i, lbl) in lbls_b.into_iter().enumerate() {
+        let w_seg = inner.l / 3.0;
+        let zs = Zone::new(inner.x + i as f32 * w_seg, cy, w_seg, 11.0);
+        let actif_b = (i == 0 && reglages.budget == BudgetGraphique::Sobre)
+            || (i == 1 && reglages.budget == BudgetGraphique::Equilibre)
+            || (i == 2 && reglages.budget == BudgetGraphique::Riche);
+        texte_centre(
+            toile,
+            img,
+            rep,
+            lbl,
+            &theme.police_mono,
+            7.6,
+            if actif_b { 700.0 } else { 500.0 },
+            zs,
+            if actif_b { theme.texte } else { theme.texte_discret },
+            densite,
+        );
+    }
     cy += 18.0;
-    geo.bouton_glow_off = Zone::new(inner.x, cy, 46.0, 22.0);
-    bouton_texte(
+
+    ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
+    cy += 10.0;
+
+    /* ——— SECTION 2 : LECTEUR & FENÊTRES ——— */
+    texte(
+        toile,
+        img,
+        rep,
+        "LECTEUR & FENÊTRES",
+        &theme.police_mono,
+        9.0,
+        700.0,
+        inner.x,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 16.0;
+
+    // 3 boutons alignés : Playlist vide · Conserver playlist · Réancrer panneaux
+    let gap3 = 6.0;
+    let w3 = ((inner.l - 2.0 * gap3) / 3.0).floor();
+    let w3_der = (inner.l - 2.0 * gap3 - 2.0 * w3).max(80.0);
+    let zb_vide = Zone::new(inner.x, cy, w3, 24.0);
+    let zb_cons = Zone::new(inner.x + w3 + gap3, cy, w3, 24.0);
+    let zb_raz = Zone::new(inner.x + 2.0 * (w3 + gap3), cy, w3_der, 24.0);
+
+    bouton_icone_sobre(
         toile,
         img,
         rep,
         theme,
-        geo.bouton_glow_off,
-        "OFF",
-        reglages.glow_accent <= 0.01,
-        sur(geo.bouton_glow_off),
+        zb_vide,
+        IconeParam::Liste,
+        "PLAYLIST VIDE",
+        !reglages.conserver_playlist,
+        sur(zb_vide),
         true,
+        8.2,
+        densite,
+    );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        zb_cons,
+        IconeParam::Conserver,
+        "CONSERVER",
+        reglages.conserver_playlist,
+        sur(zb_cons),
+        true,
+        8.2,
+        densite,
+    );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        zb_raz,
+        IconeParam::Reancrer,
+        "RÉANCRER",
+        false,
+        sur(zb_raz),
+        true,
+        8.2,
+        densite,
+    );
+    geo.boutons_playlist_demarrage = [(zb_vide, false), (zb_cons, true)];
+    geo.bouton_raz_panneaux = zb_raz;
+    cy += 34.0;
+
+    ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
+    cy += 10.0;
+
+    /* ——— SECTION 3 : RÉSEAU & MISES À JOUR ——— */
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("RÉSEAU & MISES À JOUR · v{VERSION_COURANTE}"),
+        &theme.police_mono,
         9.0,
-        densite,
-    );
-    let x_bg = geo.bouton_glow_off.droite() + 8.0;
-    geo.barre_glow = Zone::new(x_bg, cy, (inner.droite() - x_bg).max(60.0), 22.0);
-    cadre(
-        img,
-        rep,
-        geo.barre_glow,
-        theme.surface_ecran,
-        if sur(geo.barre_glow) { theme.accent } else { theme.bord },
-        1.0,
-    );
-    let ig = geo.barre_glow.retrait(3.0);
-    let norm_g = reglages.glow_accent.clamp(0.0, 1.0);
-    if norm_g > 0.01 {
-        rect(
-            img,
-            rep,
-            Zone::new(ig.x, ig.y, ig.l * norm_g, ig.h),
-            theme.accent.alpha(0.85),
-        );
-    }
-    cy += 32.0;
-
-    // 5. Playlist au démarrage (vide par défaut ou conservée entre les sessions)
-    texte(
-        toile,
-        img,
-        rep,
-        "[ PLAYLIST AU DÉMARRAGE ]",
-        &theme.police_mono,
-        10.0,
         700.0,
         inner.x,
         cy,
         theme.accent,
         densite,
     );
-    cy += 18.0;
-    let choix_pl = [(false, "VIDE PAR DÉFAUT"), (true, "CONSERVER LA PLAYLIST")];
-    let bw_pl = ((inner.l - 8.0) * 0.5).min(196.0);
-    for (i, (val, lbl)) in choix_pl.into_iter().enumerate() {
-        let zb = Zone::new(inner.x + i as f32 * (bw_pl + 8.0), cy, bw_pl, 24.0);
-        bouton_texte(
-            toile,
-            img,
-            rep,
-            theme,
-            zb,
-            lbl,
-            reglages.conserver_playlist == val,
-            sur(zb),
-            true,
-            9.0,
-            densite,
-        );
-        geo.boutons_playlist_demarrage[i] = (zb, val);
-    }
-    cy += 36.0;
+    cy += 16.0;
 
-    // 6. Réseau & mises à jour (GitHub 8run0d/Binamp — 100 % optionnel)
-    let titre_res = format!("[ RÉSEAU & MISES À JOUR · v{VERSION_COURANTE} ]");
-    texte(
-        toile,
-        img,
-        rep,
-        &titre_res,
-        &theme.police_mono,
-        10.0,
-        700.0,
-        inner.x,
-        cy,
-        theme.accent,
-        densite,
-    );
-    cy += 18.0;
-    let choix_res = [(false, "HORS-LIGNE (0 RÉSEAU)"), (true, "RÉSEAU AUTORISÉ")];
-    let bw_res = ((inner.l - 8.0) * 0.5).min(196.0);
-    for (i, (val, lbl)) in choix_res.into_iter().enumerate() {
-        let zb = Zone::new(inner.x + i as f32 * (bw_res + 8.0), cy, bw_res, 23.0);
-        bouton_texte(
+    let choix_res = [
+        (false, IconeParam::HorsLigne, "HORS-LIGNE (0 RÉSEAU)"),
+        (true, IconeParam::Reseau, "RÉSEAU AUTORISÉ"),
+    ];
+    for (i, (val, ic, lbl)) in choix_res.into_iter().enumerate() {
+        let zb = Zone::new(inner.x + i as f32 * (w_g + gap), cy, if i == 0 { w_g } else { w_d }, 24.0);
+        bouton_icone_sobre(
             toile,
             img,
             rep,
             theme,
             zb,
+            ic,
             lbl,
             reglages.reseau_autorise == val,
             sur(zb),
             !etat_maj.est_occupe(),
-            8.8,
+            8.4,
             densite,
         );
         geo.boutons_reseau[i] = (zb, val);
     }
-    cy += 29.0;
+    cy += 30.0;
 
     if !reglages.reseau_autorise {
         texte(
             toile,
             img,
             rep,
-            "Aucun contact réseau : Binamp reste 100 % hors-ligne.",
+            "Mode hors-ligne actif : aucune connexion réseau.",
             &theme.police_sans,
             9.0,
             500.0,
@@ -394,27 +657,46 @@ pub fn peindre_parametres(
             theme.texte_discret,
             densite,
         );
-        cy += 22.0;
     } else {
-        // Ligne des options MAJ : [x] MAJ auto · [x] Ignorer les MAJ · [VÉRIFIER / ANNULER]
-        let gap_m = 6.0;
-        let w_verif = 82.0;
-        let w_tog = ((inner.l - w_verif - 2.0 * gap_m) * 0.5).max(88.0);
-        geo.bouton_maj_auto = Zone::new(inner.x, cy, w_tog, 22.0);
-        geo.bouton_ignorer_maj = Zone::new(geo.bouton_maj_auto.droite() + gap_m, cy, w_tog, 22.0);
+        let w_verif = 98.0;
+        let w_tog = ((inner.l - w_verif - 2.0 * gap3) * 0.5).max(88.0);
+        geo.bouton_maj_auto = Zone::new(inner.x, cy, w_tog, 23.0);
+        geo.bouton_ignorer_maj = Zone::new(geo.bouton_maj_auto.droite() + gap3, cy, w_tog, 23.0);
         geo.bouton_verifier_maj =
-            Zone::new(geo.bouton_ignorer_maj.droite() + gap_m, cy, w_verif, 22.0);
+            Zone::new(geo.bouton_ignorer_maj.droite() + gap3, cy, w_verif, 23.0);
 
-        let lbl_auto = if reglages.maj_auto {
-            "MAJ AUTO : ON"
-        } else {
-            "MAJ AUTO : OFF"
-        };
-        let lbl_ign = if reglages.ignorer_toutes_maj {
-            "MAJ IGNORÉES"
-        } else {
-            "IGNORER MAJ"
-        };
+        bouton_icone_sobre(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_maj_auto,
+            IconeParam::AutoMaj,
+            if reglages.maj_auto { "MAJ AUTO" } else { "MANUEL" },
+            reglages.maj_auto && !reglages.ignorer_toutes_maj,
+            sur(geo.bouton_maj_auto),
+            !reglages.ignorer_toutes_maj && !etat_maj.est_occupe(),
+            8.4,
+            densite,
+        );
+        bouton_icone_sobre(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_ignorer_maj,
+            IconeParam::Ignorer,
+            if reglages.ignorer_toutes_maj {
+                "MAJ IGNORÉES"
+            } else {
+                "IGNORER MAJ"
+            },
+            reglages.ignorer_toutes_maj,
+            sur(geo.bouton_ignorer_maj),
+            !etat_maj.est_occupe(),
+            8.4,
+            densite,
+        );
         let lbl_verif = if matches!(etat_maj, EtatMiseAJour::Telechargement { .. }) {
             "ANNULER"
         } else if matches!(etat_maj, EtatMiseAJour::VerificationEnCours) {
@@ -422,39 +704,13 @@ pub fn peindre_parametres(
         } else {
             "VÉRIFIER"
         };
-
-        bouton_texte(
-            toile,
-            img,
-            rep,
-            theme,
-            geo.bouton_maj_auto,
-            lbl_auto,
-            reglages.maj_auto && !reglages.ignorer_toutes_maj,
-            sur(geo.bouton_maj_auto),
-            !reglages.ignorer_toutes_maj && !etat_maj.est_occupe(),
-            8.5,
-            densite,
-        );
-        bouton_texte(
-            toile,
-            img,
-            rep,
-            theme,
-            geo.bouton_ignorer_maj,
-            lbl_ign,
-            reglages.ignorer_toutes_maj,
-            sur(geo.bouton_ignorer_maj),
-            !etat_maj.est_occupe(),
-            8.5,
-            densite,
-        );
-        bouton_texte(
+        bouton_icone_sobre(
             toile,
             img,
             rep,
             theme,
             geo.bouton_verifier_maj,
+            IconeParam::Verifier,
             lbl_verif,
             false,
             sur(geo.bouton_verifier_maj),
@@ -462,15 +718,15 @@ pub fn peindre_parametres(
                 etat_maj,
                 EtatMiseAJour::VerificationEnCours | EtatMiseAJour::RelanceEnCours(_)
             ),
-            8.5,
+            8.4,
             densite,
         );
-        cy += 27.0;
+        cy += 29.0;
 
-        // Ligne d'état + bouton d'installation éventuel
+        // Ligne d'état / action MAJ
         match etat_maj {
             EtatMiseAJour::Telechargement { version, progression } => {
-                let z_bar = Zone::new(inner.x, cy + 2.0, inner.l, 16.0);
+                let z_bar = Zone::new(inner.x, cy + 2.0, inner.l, 18.0);
                 cadre(img, rep, z_bar, theme.surface_ecran, theme.bord, 1.0);
                 let ip = z_bar.retrait(2.0);
                 rect(
@@ -491,7 +747,6 @@ pub fn peindre_parametres(
                     theme.texte,
                     densite,
                 );
-                cy += 24.0;
             }
             EtatMiseAJour::Disponible(info) if !reglages.ignorer_toutes_maj => {
                 let c_led = if theme.mode == ModeTheme::Clair {
@@ -499,9 +754,12 @@ pub fn peindre_parametres(
                 } else {
                     Couleur([52, 224, 148, 255])
                 };
-                rect(img, rep, Zone::new(inner.x, cy + 6.0, 6.0, 6.0), c_led);
-                let w_inst = 132.0;
-                geo.bouton_installer_maj = Zone::new(inner.droite() - w_inst, cy, w_inst, 21.0);
+                let z_led = Zone::new(inner.x, cy + 8.0, 6.0, 6.0);
+                lueur_rect(img, rep, theme, z_led, c_led, 0.8);
+                rect(img, rep, z_led, c_led);
+
+                let w_inst = 144.0;
+                geo.bouton_installer_maj = Zone::new(inner.droite() - w_inst, cy, w_inst, 24.0);
                 let lbl_inst = if cfg!(windows) && info.url_installeur_win.is_some() {
                     format!("INSTALLER v{}", info.version)
                 } else {
@@ -511,77 +769,94 @@ pub fn peindre_parametres(
                     toile,
                     img,
                     rep,
-                    &format!("Mise à jour v{} disponible sur GitHub", info.version),
+                    &format!("Mise à jour v{} disponible", info.version),
                     &theme.police_sans,
-                    9.0,
+                    9.5,
                     600.0,
-                    inner.x + 12.0,
-                    cy + 3.0,
+                    inner.x + 13.0,
+                    cy + 5.0,
                     theme.texte,
                     densite,
                 );
-                bouton_texte(
+                // Seul bouton plein accent de la section : l'action de mise à jour !
+                let surv_i = sur(geo.bouton_installer_maj);
+                let fond_i = if surv_i { theme.accent_vif } else { theme.accent };
+                let encre_i = theme.bouton_texte_survol;
+                if surv_i {
+                    lueur_rect(img, rep, theme, geo.bouton_installer_maj, theme.accent, 0.8);
+                }
+                rect(img, rep, geo.bouton_installer_maj, fond_i);
+                peindre_icone_param(
+                    img,
+                    rep,
+                    IconeParam::Telecharger,
+                    geo.bouton_installer_maj.x + 13.0,
+                    geo.bouton_installer_maj.y + geo.bouton_installer_maj.h * 0.5,
+                    encre_i,
+                    fond_i,
+                );
+                texte_centre(
                     toile,
                     img,
                     rep,
-                    theme,
-                    geo.bouton_installer_maj,
                     &lbl_inst,
-                    true,
-                    sur(geo.bouton_installer_maj),
-                    true,
+                    &theme.police_mono,
                     8.5,
+                    700.0,
+                    Zone::new(
+                        geo.bouton_installer_maj.x + 22.0,
+                        geo.bouton_installer_maj.y,
+                        geo.bouton_installer_maj.l - 26.0,
+                        geo.bouton_installer_maj.h,
+                    ),
+                    encre_i,
                     densite,
                 );
-                cy += 26.0;
             }
             EtatMiseAJour::VerificationEnCours => {
                 texte(
                     toile,
                     img,
                     rep,
-                    "Vérification sur GitHub (8run0d/Binamp)…",
+                    "Vérification sur GitHub…",
                     &theme.police_sans,
                     9.0,
                     500.0,
                     inner.x,
-                    cy + 2.0,
+                    cy + 3.0,
                     theme.texte_secondaire,
                     densite,
                 );
-                cy += 22.0;
             }
             EtatMiseAJour::AJour => {
                 texte(
                     toile,
                     img,
                     rep,
-                    &format!("À jour (v{VERSION_COURANTE}) · source : github.com/8run0d/Binamp"),
+                    &format!("À jour (v{VERSION_COURANTE})"),
                     &theme.police_sans,
                     9.0,
                     500.0,
                     inner.x,
-                    cy + 2.0,
+                    cy + 3.0,
                     theme.texte_discret,
                     densite,
                 );
-                cy += 22.0;
             }
             EtatMiseAJour::RelanceEnCours(v) => {
                 texte(
                     toile,
                     img,
                     rep,
-                    &format!("Installation de v{v} en cours, fermeture…"),
+                    &format!("Installation de v{v} en cours…"),
                     &theme.police_sans,
                     9.0,
                     600.0,
                     inner.x,
-                    cy + 2.0,
+                    cy + 3.0,
                     theme.accent,
                     densite,
                 );
-                cy += 22.0;
             }
             EtatMiseAJour::Erreur(err) => {
                 texte(
@@ -593,15 +868,14 @@ pub fn peindre_parametres(
                     9.0,
                     500.0,
                     inner.x,
-                    cy + 2.0,
+                    cy + 3.0,
                     Couleur([232, 92, 92, 255]),
                     densite,
                 );
-                cy += 22.0;
             }
             _ => {
                 let txt = if reglages.ignorer_toutes_maj {
-                    "Mises à jour ignorées (aucune alerte affichée)."
+                    "Mises à jour ignorées."
                 } else {
                     "Vérification différée en arrière-plan (jamais au démarrage)."
                 };
@@ -614,31 +888,13 @@ pub fn peindre_parametres(
                     9.0,
                     500.0,
                     inner.x,
-                    cy + 2.0,
+                    cy + 3.0,
                     theme.texte_discret,
                     densite,
                 );
-                cy += 22.0;
             }
         }
     }
-
-    // 7. Disposition : réancrer tous les panneaux
-    cy += 4.0;
-    geo.bouton_raz_panneaux = Zone::new(inner.x, cy, 198.0_f32.min(inner.l), 25.0);
-    bouton_texte(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.bouton_raz_panneaux,
-        "RÉANCRER TOUS LES PANNEAUX",
-        false,
-        sur(geo.bouton_raz_panneaux),
-        true,
-        9.5,
-        densite,
-    );
 
     geo
 }

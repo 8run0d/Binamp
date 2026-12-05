@@ -58,7 +58,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
-use toile::{Couleur, FormatTexture, Image, Texture, Toile};
+use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile};
 
 /// Options de création de l'application (réelle ou capture hors écran).
 #[derive(Clone, Debug, Default)]
@@ -242,6 +242,7 @@ pub struct BinampApp {
     tx_mpris_srv: Option<Sender<CommandeMpris>>,
     accum_dt_visu: f32,
     taille_fenetre: [f32; 2],
+    taille_filles: HashMap<String, [f32; 2]>,
     inst_demarrage: Instant,
     verif_auto_maj_declenchee: bool,
     etat_maj: Arc<Mutex<EtatMiseAJour>>,
@@ -289,10 +290,10 @@ impl BinampApp {
             reglages.racks_fx.basculer_zoom(rz);
         }
         if opts.mode_demo {
-            // Courbe EQ musicale démonstrative pour illustrer la visualisation pleine
-            reglages.eq.bandes_db = [3.5, 2.5, 1.0, -1.5, -0.5, 1.5, 3.0, 4.0, 2.5, 1.0];
-            reglages.nom_preset_eq = Some("Studio".into());
             if opts.ouvrir_effets || opts.zoom_fx_initial.is_some() {
+                // Courbe EQ et effets démonstratifs uniquement quand un rack FX est ouvert
+                reglages.eq.bandes_db = [3.5, 2.5, 1.0, -1.5, -0.5, 1.5, 3.0, 4.0, 2.5, 1.0];
+                reglages.nom_preset_eq = Some("Studio".into());
                 reglages.effets.spatial.actif = true;
                 reglages.effets.spatial.largeur = 1.35;
                 reglages.effets.spatial.mono_basses_hz = 110.0;
@@ -552,6 +553,7 @@ impl BinampApp {
             tx_mpris_srv: Some(tx_mpris),
             accum_dt_visu: 0.0,
             taille_fenetre: [1360.0, 820.0],
+            taille_filles: HashMap::new(),
             inst_demarrage: Instant::now(),
             verif_auto_maj_declenchee: false,
             etat_maj: Arc::new(Mutex::new(etat_maj_init)),
@@ -568,6 +570,44 @@ impl BinampApp {
         let [l, h] = self.taille_fenetre;
         if l <= 40.0 || h <= 40.0 {
             return None;
+        }
+        const M: f32 = 6.0;
+        const C: f32 = 16.0;
+        let gauche = x <= M;
+        let droite = x >= l - M;
+        let haut = y <= M;
+        let bas = y >= h - M;
+        if (gauche && y <= C) || (haut && x <= C) {
+            Some(Bord::HautGauche)
+        } else if (droite && y <= C) || (haut && x >= l - C) {
+            Some(Bord::HautDroite)
+        } else if (gauche && y >= h - C) || (bas && x <= C) {
+            Some(Bord::BasGauche)
+        } else if (droite && y >= h - C) || (bas && x >= l - C) {
+            Some(Bord::BasDroite)
+        } else if haut {
+            Some(Bord::Haut)
+        } else if bas {
+            Some(Bord::Bas)
+        } else if gauche {
+            Some(Bord::Gauche)
+        } else if droite {
+            Some(Bord::Droite)
+        } else {
+            None
+        }
+    }
+
+    /// Détermine le bord de redimensionnement d'une fenêtre fille sous `(x, y)`
+    /// (8 bords/angles + zone élargie 22×22 px sur la poignée perforée bas-droite).
+    fn bord_redimensionnement_fille(&self, id: &str, x: f32, y: f32) -> Option<Bord> {
+        let &[l, h] = self.taille_filles.get(id)?;
+        if l <= 40.0 || h <= 40.0 {
+            return None;
+        }
+        // Poignée perforée bas-droite : cible généreuse
+        if x >= l - 22.0 && y >= h - 22.0 {
+            return Some(Bord::BasDroite);
         }
         const M: f32 = 6.0;
         const C: f32 = 16.0;
@@ -791,6 +831,28 @@ impl BinampApp {
             }
             ActionPanneauFx::Masquer(id) => {
                 self.reglages.racks_fx.definir_affichage(id, AffichageRackFx::Masque);
+                // Retirer un rack coupe son traitement audio pour qu'aucun effet invisible ne reste actif
+                match id {
+                    RackFxId::Egaliseur => {
+                        if self.reglages.eq.actif {
+                            self.reglages.eq.actif = false;
+                            self.moteur.regler_eq(self.reglages.eq.clone());
+                        }
+                    }
+                    RackFxId::Compresseur => {
+                        if self.reglages.effets.compresseur.actif {
+                            self.reglages.effets.compresseur.actif = false;
+                            self.moteur.regler_effets(self.reglages.effets.clone());
+                        }
+                    }
+                    RackFxId::Spatial => {
+                        if self.reglages.effets.spatial.actif {
+                            self.reglages.effets.spatial.actif = false;
+                            self.moteur.regler_effets(self.reglages.effets.clone());
+                        }
+                    }
+                    RackFxId::Tonalite => {}
+                }
                 self.planifier_sauvegarde(false);
                 true
             }
@@ -2074,9 +2136,15 @@ impl BinampApp {
             ..Default::default()
         };
 
-        // Onglets minimalistes d'affichage/masquage des vues (3 panneaux principaux + PARAMS flottant)
-        let fx_traitement_actif = (self.reglages.eq.actif && !self.reglages.eq.est_plat())
-            || !self.reglages.effets.est_inactif();
+        // Onglets d'affichage/masquage des 3 panneaux de contenu (VISU, FX, PLAYLIST)
+        let eq_present = self.reglages.racks_fx.egaliseur != AffichageRackFx::Masque;
+        let comp_present = self.reglages.racks_fx.compresseur != AffichageRackFx::Masque;
+        let spatial_present = self.reglages.racks_fx.spatial != AffichageRackFx::Masque;
+        let fx_traitement_actif = (eq_present
+            && self.reglages.eq.actif
+            && !self.reglages.eq.est_plat())
+            || (comp_present && self.reglages.effets.compresseur.actif)
+            || (spatial_present && self.reglages.effets.spatial.actif);
         let rack_fx_detache = RackFxId::TOUS
             .iter()
             .any(|&r| self.reglages.racks_fx.affichage(r) == AffichageRackFx::Detache);
@@ -2084,7 +2152,6 @@ impl BinampApp {
             (PanneauId::Visu, "VISU", 46.0),
             (PanneauId::Fx, "FX", 36.0),
             (PanneauId::Playlist, "PLAYLIST", 68.0),
-            (PanneauId::Parametres, "PARAMS", 58.0),
         ];
         for (pid, lbl, bw) in vues {
             let zb = Zone::new(bx, by, bw, bh);
@@ -2101,7 +2168,8 @@ impl BinampApp {
                 sur(zb),
                 densite,
             );
-            // Petit repère carré si la vue (ou un rack) est détachée en fenêtre fille, ou si un FX/EQ est enclenché
+            // Petit repère carré si la vue (ou un rack) est détachée en fenêtre fille,
+            // ou si au moins un rack FX présent a son traitement audio allumé
             if st == EtatPanneau::Detache
                 || (pid == PanneauId::Fx && (fx_traitement_actif || rack_fx_detache))
             {
@@ -2109,28 +2177,16 @@ impl BinampApp {
                 lueur_rect(img, rep, &self.theme, z_dot, self.theme.accent, 0.85);
                 rect(img, rep, z_dot, self.theme.accent);
             }
-            // Petite lumière discrète sur PARAMS lorsqu'une mise à jour GitHub est disponible
-            if pid == PanneauId::Parametres && self.maj_a_signaler() {
-                let c_led = if self.theme.mode == ModeTheme::Clair {
-                    Couleur([20, 146, 94, 255])
-                } else {
-                    Couleur([52, 224, 148, 255])
-                };
-                let z_led = Zone::new(zb.droite() - 6.0, zb.y + 3.0, 4.0, 4.0);
-                lueur_rect(img, rep, &self.theme, z_led, c_led, 0.9);
-                rect(img, rep, z_led, c_led);
-            }
             match pid {
                 PanneauId::Visu => gh.visu = zb,
                 PanneauId::Fx => gh.fx = zb,
                 PanneauId::Playlist => gh.playlist = zb,
-                PanneauId::Parametres => gh.params = zb,
                 _ => {}
             }
             bx += bw + 4.0;
         }
 
-        // À droite : contrôles fenêtre (—, □, ×), Mode Léger (avec icône mini-barre) et bouton Aide unique (?)
+        // À droite : contrôles fenêtre (—, □, ×), Mode Léger, Aide (?) et Paramètres (engrenage + LED MAJ)
         gh.fermer = Zone::new(w - 28.0, by, 22.0, bh);
         gh.agrandir = Zone::new(gh.fermer.x - 25.0, by, 22.0, bh);
         gh.reduire = Zone::new(gh.agrandir.x - 25.0, by, 22.0, bh);
@@ -2151,6 +2207,98 @@ impl BinampApp {
                 sur(gh.aide),
                 densite,
             );
+        }
+
+        let w_params = if x_droite_barre - 80.0 > bx + 8.0 {
+            76.0
+        } else if x_droite_barre - 28.0 > bx + 8.0 {
+            24.0
+        } else {
+            0.0
+        };
+        if w_params > 0.0 {
+            gh.params = Zone::new(x_droite_barre - (w_params + 4.0), by, w_params, bh);
+            x_droite_barre = gh.params.x;
+            let par_actif = self.reglages.panneaux.parametres != EtatPanneau::Masque;
+            let surv_p = sur(gh.params);
+            let fond_p = if par_actif {
+                self.theme.accent
+            } else if surv_p {
+                self.theme.bouton_survol
+            } else {
+                Couleur([0, 0, 0, 0])
+            };
+            let encre_p = if par_actif || surv_p {
+                self.theme.bouton_texte_survol
+            } else {
+                self.theme.texte_secondaire
+            };
+            if par_actif {
+                lueur_rect(img, rep, &self.theme, gh.params, self.theme.accent, 0.75);
+            }
+            if fond_p.0[3] > 0 {
+                rect(img, rep, gh.params, fond_p);
+            }
+            // Icône engrenage vectorielle (centrée en mode compact, à gauche du texte sinon)
+            let gcx = if w_params > 36.0 {
+                gh.params.x + 11.0
+            } else {
+                gh.params.x + gh.params.l * 0.5
+            };
+            let gcy = gh.params.y + gh.params.h * 0.5;
+            let c_eng = if par_actif || surv_p {
+                encre_p
+            } else {
+                self.theme.texte_secondaire
+            };
+            for k in 0..6 {
+                let a = (k as f32) * (std::f32::consts::TAU / 6.0);
+                ligne(
+                    img,
+                    rep,
+                    gcx + 2.4 * a.cos(),
+                    gcy + 2.4 * a.sin(),
+                    gcx + 4.8 * a.cos(),
+                    gcy + 4.8 * a.sin(),
+                    c_eng,
+                    1.3,
+                );
+            }
+            img.disque(Disque::plein([gcx, gcy], 3.1, c_eng, rep), Melange::Normal);
+            img.disque(
+                Disque::plein(
+                    [gcx, gcy],
+                    1.4,
+                    if fond_p.0[3] > 0 { fond_p } else { self.theme.surface },
+                    rep,
+                ),
+                Melange::Normal,
+            );
+            if w_params > 36.0 {
+                texte_centre(
+                    toile,
+                    img,
+                    rep,
+                    "PARAMS",
+                    &self.theme.police_mono,
+                    9.0,
+                    700.0,
+                    Zone::new(gh.params.x + 19.0, gh.params.y, gh.params.l - 22.0, gh.params.h),
+                    encre_p,
+                    densite,
+                );
+            }
+            // Petite lumière discrète sur PARAMS lorsqu'une mise à jour GitHub est disponible
+            if self.maj_a_signaler() {
+                let c_led = if self.theme.mode == ModeTheme::Clair {
+                    Couleur([20, 146, 94, 255])
+                } else {
+                    Couleur([52, 224, 148, 255])
+                };
+                let z_led = Zone::new(gh.params.droite() - 6.0, gh.params.y + 3.0, 4.0, 4.0);
+                lueur_rect(img, rep, &self.theme, z_led, c_led, 0.9);
+                rect(img, rep, z_led, c_led);
+            }
         }
 
         // Bouton Mode Léger : icône mini-lecteur compact (fenêtre repliée en barre supérieure) + texte LÉGER
@@ -2253,8 +2401,8 @@ impl BinampApp {
             z_ecran,
             Couleur([0, 0, 0, if clair { 44 } else { 108 }]),
         );
-        let mw = 470.0_f32.min((w - 32.0).max(260.0));
-        let h_cible = if self.reglages.reseau_autorise { 474.0_f32 } else { 444.0_f32 };
+        let mw = 480.0_f32.min((w - 32.0).max(260.0));
+        let h_cible = if self.reglages.reseau_autorise { 392.0_f32 } else { 362.0_f32 };
         let mh = h_cible.min((h - 32.0).max(220.0));
         let base_x = (w - mw) * 0.5;
         let base_y = (h - mh) * 0.5;
@@ -4303,6 +4451,7 @@ impl Application for BinampApp {
             return false;
         };
         let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+        self.taille_filles.insert(id.to_string(), [w, h]);
         let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
         let survol = self.survol_fille.get(id).copied();
 
@@ -4587,6 +4736,10 @@ impl Application for BinampApp {
             return;
         };
         match e {
+            Evenement::Taille(t) => {
+                self.taille_filles
+                    .insert(id.to_string(), [t.largeur, t.hauteur]);
+            }
             Evenement::Pointeur { x, y } => {
                 self.survol_fille.insert(id.to_string(), [*x, *y]);
                 if let Some(c) = self.glisser_fille_eq {
@@ -4911,6 +5064,17 @@ impl Application for BinampApp {
     }
 
     fn zone_fille(&self, id: &str, q: [f32; 2]) -> ZoneFenetre {
+        let sur_bouton_entete = self
+            .geo_fille_entete
+            .get(id)
+            .is_some_and(|&(_, z_ancrer, z_fermer)| {
+                z_ancrer.contient(q[0], q[1]) || z_fermer.contient(q[0], q[1])
+            });
+        if !sur_bouton_entete {
+            if let Some(bord) = self.bord_redimensionnement_fille(id, q[0], q[1]) {
+                return ZoneFenetre::Bord(bord);
+            }
+        }
         if let Some(&(z_ent, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
             if z_ent.contient(q[0], q[1])
                 && !z_ancrer.contient(q[0], q[1])
@@ -4920,6 +5084,26 @@ impl Application for BinampApp {
             }
         }
         ZoneFenetre::Cliente
+    }
+
+    fn curseur_fille(&self, id: &str) -> Curseur {
+        let Some(&[x, y]) = self.survol_fille.get(id) else {
+            return Curseur::Defaut;
+        };
+        if let Some(&(_, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
+            if z_ancrer.contient(x, y) || z_fermer.contient(x, y) {
+                return Curseur::Main;
+            }
+        }
+        if let Some(bord) = self.bord_redimensionnement_fille(id, x, y) {
+            return match bord {
+                Bord::Haut | Bord::Bas => Curseur::RedimV,
+                Bord::Gauche | Bord::Droite => Curseur::RedimH,
+                Bord::HautGauche | Bord::BasDroite => Curseur::RedimDiagonale,
+                Bord::HautDroite | Bord::BasGauche => Curseur::RedimContreDiagonale,
+            };
+        }
+        Curseur::Defaut
     }
 
     fn fermer_fille(&mut self, id: &str) {

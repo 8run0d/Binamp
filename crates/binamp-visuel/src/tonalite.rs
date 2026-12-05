@@ -50,15 +50,26 @@ pub fn peindre_corps_tonalite(
     let c_sec = Couleur([148, 166, 172, 255]);
 
     let compact = z.h < 120.0;
+    let portrait = z.l < 300.0 && z.h >= 150.0;
     let gap = if compact { 4.0 } else { 6.0 };
     let h_chroma = if compact { 32.0 } else { 44.0 };
     let h_haut = (z.h - h_chroma - gap).max(36.0);
 
-    // Deux écrans OLED côte à côte en haut : Tonalité du morceau (gauche) + Note instantanée & Accordeur (droite)
-    let w_g = ((z.l - gap) * 0.48).round().max(64.0);
-    let w_d = (z.l - gap - w_g).max(64.0);
-    let z_ton = Zone::new(z.x, z.y, w_g, h_haut);
-    let z_note = Zone::new(z.x + w_g + gap, z.y, w_d, h_haut);
+    // En mode portrait étroit : Tonalité au-dessus de Fondamentale ; sinon côte à côte
+    let (z_ton, z_note) = if portrait {
+        let h_bloc = ((h_haut - gap) * 0.50).floor();
+        (
+            Zone::new(z.x, z.y, z.l, h_bloc),
+            Zone::new(z.x, z.y + h_bloc + gap, z.l, (h_haut - gap - h_bloc).max(34.0)),
+        )
+    } else {
+        let w_g = ((z.l - gap) * 0.48).round().max(64.0);
+        let w_d = (z.l - gap - w_g).max(64.0);
+        (
+            Zone::new(z.x, z.y, w_g, h_haut),
+            Zone::new(z.x + w_g + gap, z.y, w_d, h_haut),
+        )
+    };
     let z_chroma = Zone::new(z.x, z.y + h_haut + gap, z.l, h_chroma);
 
     // 1. Écran Tonalité globale du morceau
@@ -76,7 +87,7 @@ pub fn peindre_corps_tonalite(
             toile,
             img,
             rep,
-            "TONALITÉ DU MORCEAU",
+            if ri_t.l >= 112.0 { "TONALITÉ DU MORCEAU" } else { "TONALITÉ" },
             &theme.police_mono,
             7.5,
             700.0,
@@ -186,7 +197,11 @@ pub fn peindre_corps_tonalite(
             toile,
             img,
             rep,
-            "FONDAMENTALE (INSTANT T)",
+            if ri_n.l >= 140.0 {
+                "FONDAMENTALE (INSTANT T)"
+            } else {
+                "FONDAMENTALE"
+            },
             &theme.police_mono,
             7.5,
             700.0,

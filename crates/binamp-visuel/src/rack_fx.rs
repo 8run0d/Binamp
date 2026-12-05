@@ -478,12 +478,14 @@ pub fn peindre_panneau_fx(
     }
 
     let gap = 6.0;
+    let ratio = corps.l / corps.h.max(1.0);
     match visibles.as_slice() {
         &[a] => {
             peindre_un(a, corps, false, &mut geo);
         }
         &[a, b] => {
-            if corps.l >= 520.0 {
+            let cote_a_cote = (ratio >= 1.45 && corps.l >= 480.0) || corps.h < 250.0;
+            if cote_a_cote {
                 let ratio_a = if a == RackFxId::Egaliseur {
                     0.54
                 } else if b == RackFxId::Egaliseur {
@@ -503,25 +505,68 @@ pub fn peindre_panneau_fx(
             }
         }
         &[a, b, c] => {
-            let h_haut = ((corps.h - gap) * 0.50).round();
-            let h_bas = (corps.h - gap - h_haut).max(0.0);
-            let w_g = ((corps.l - gap) * 0.50).round();
-            let w_d = (corps.l - gap - w_g).max(0.0);
-            let y_bas = corps.y + h_haut + gap;
-            peindre_un(a, Zone::new(corps.x, corps.y, corps.l, h_haut), false, &mut geo);
-            peindre_un(b, Zone::new(corps.x, y_bas, w_g, h_bas), false, &mut geo);
-            peindre_un(c, Zone::new(corps.x + w_g + gap, y_bas, w_d, h_bas), false, &mut geo);
+            if corps.l >= 860.0 && (ratio >= 2.6 || corps.h < 270.0) {
+                // Bandeau large : 3 colonnes côte à côte
+                let wc = ((corps.l - 2.0 * gap) / 3.0).floor();
+                let w_der = (corps.l - 2.0 * gap - 2.0 * wc).max(0.0);
+                peindre_un(a, Zone::new(corps.x, corps.y, wc, corps.h), false, &mut geo);
+                peindre_un(b, Zone::new(corps.x + wc + gap, corps.y, wc, corps.h), false, &mut geo);
+                peindre_un(c, Zone::new(corps.x + 2.0 * (wc + gap), corps.y, w_der, corps.h), false, &mut geo);
+            } else if corps.l < 520.0 && corps.h >= 360.0 {
+                // Colonne portrait étroite : 1 colonne × 3 lignes
+                let hc = ((corps.h - 2.0 * gap) / 3.0).floor();
+                let h_der = (corps.h - 2.0 * gap - 2.0 * hc).max(0.0);
+                peindre_un(a, Zone::new(corps.x, corps.y, corps.l, hc), false, &mut geo);
+                peindre_un(b, Zone::new(corps.x, corps.y + hc + gap, corps.l, hc), false, &mut geo);
+                peindre_un(c, Zone::new(corps.x, corps.y + 2.0 * (hc + gap), corps.l, h_der), false, &mut geo);
+            } else if ratio >= 1.9 && corps.l >= 720.0 && corps.h >= 280.0 {
+                // Format panoramique : 1 grand rack à gauche + 2 empilés à droite
+                let w_g = ((corps.l - gap) * 0.52).round();
+                let w_d = (corps.l - gap - w_g).max(0.0);
+                let h_h = ((corps.h - gap) * 0.50).round();
+                let h_b = (corps.h - gap - h_h).max(0.0);
+                peindre_un(a, Zone::new(corps.x, corps.y, w_g, corps.h), false, &mut geo);
+                peindre_un(b, Zone::new(corps.x + w_g + gap, corps.y, w_d, h_h), false, &mut geo);
+                peindre_un(c, Zone::new(corps.x + w_g + gap, corps.y + h_h + gap, w_d, h_b), false, &mut geo);
+            } else {
+                let h_haut = ((corps.h - gap) * 0.50).round();
+                let h_bas = (corps.h - gap - h_haut).max(0.0);
+                let w_g = ((corps.l - gap) * 0.50).round();
+                let w_d = (corps.l - gap - w_g).max(0.0);
+                let y_bas = corps.y + h_haut + gap;
+                peindre_un(a, Zone::new(corps.x, corps.y, corps.l, h_haut), false, &mut geo);
+                peindre_un(b, Zone::new(corps.x, y_bas, w_g, h_bas), false, &mut geo);
+                peindre_un(c, Zone::new(corps.x + w_g + gap, y_bas, w_d, h_bas), false, &mut geo);
+            }
         }
         &[a, b, c, d] => {
-            let h_h = ((corps.h - gap) * 0.50).round();
-            let h_b = (corps.h - gap - h_h).max(0.0);
-            let w_g = ((corps.l - gap) * 0.50).round();
-            let w_d = (corps.l - gap - w_g).max(0.0);
-            let y_b = corps.y + h_h + gap;
-            peindre_un(a, Zone::new(corps.x, corps.y, w_g, h_h), false, &mut geo);
-            peindre_un(b, Zone::new(corps.x + w_g + gap, corps.y, w_d, h_h), false, &mut geo);
-            peindre_un(c, Zone::new(corps.x, y_b, w_g, h_b), false, &mut geo);
-            peindre_un(d, Zone::new(corps.x + w_g + gap, y_b, w_d, h_b), false, &mut geo);
+            if corps.l >= 1100.0 && (ratio >= 3.2 || corps.h < 260.0) {
+                // Bandeau ultra-large : 4 colonnes en ligne
+                let wc = ((corps.l - 3.0 * gap) / 4.0).floor();
+                let w_der = (corps.l - 3.0 * gap - 3.0 * wc).max(0.0);
+                peindre_un(a, Zone::new(corps.x, corps.y, wc, corps.h), false, &mut geo);
+                peindre_un(b, Zone::new(corps.x + wc + gap, corps.y, wc, corps.h), false, &mut geo);
+                peindre_un(c, Zone::new(corps.x + 2.0 * (wc + gap), corps.y, wc, corps.h), false, &mut geo);
+                peindre_un(d, Zone::new(corps.x + 3.0 * (wc + gap), corps.y, w_der, corps.h), false, &mut geo);
+            } else if corps.l < 540.0 && corps.h >= 460.0 {
+                // Colonne portrait étroite : 1 colonne × 4 lignes
+                let hc = ((corps.h - 3.0 * gap) / 4.0).floor();
+                let h_der = (corps.h - 3.0 * gap - 3.0 * hc).max(0.0);
+                peindre_un(a, Zone::new(corps.x, corps.y, corps.l, hc), false, &mut geo);
+                peindre_un(b, Zone::new(corps.x, corps.y + hc + gap, corps.l, hc), false, &mut geo);
+                peindre_un(c, Zone::new(corps.x, corps.y + 2.0 * (hc + gap), corps.l, hc), false, &mut geo);
+                peindre_un(d, Zone::new(corps.x, corps.y + 3.0 * (hc + gap), corps.l, h_der), false, &mut geo);
+            } else {
+                let h_h = ((corps.h - gap) * 0.50).round();
+                let h_b = (corps.h - gap - h_h).max(0.0);
+                let w_g = ((corps.l - gap) * 0.50).round();
+                let w_d = (corps.l - gap - w_g).max(0.0);
+                let y_b = corps.y + h_h + gap;
+                peindre_un(a, Zone::new(corps.x, corps.y, w_g, h_h), false, &mut geo);
+                peindre_un(b, Zone::new(corps.x + w_g + gap, corps.y, w_d, h_h), false, &mut geo);
+                peindre_un(c, Zone::new(corps.x, y_b, w_g, h_b), false, &mut geo);
+                peindre_un(d, Zone::new(corps.x + w_g + gap, y_b, w_d, h_b), false, &mut geo);
+            }
         }
         _ => {}
     }
@@ -640,12 +685,16 @@ fn peindre_selecteur_racks(
     let h_grille = (ri.bas() - y_grille).max(40.0);
     let gap = 6.0;
 
-    // 4 colonnes si large, sinon grille 2×2
-    let en_ligne = ri.l >= 560.0 && h_grille < 120.0;
+    // Adaptatif : 4 colonnes si bandeau large, 1 colonne si portrait étroit, sinon grille 2×2
+    let en_ligne = ri.l >= 560.0 && h_grille < 130.0;
+    let en_colonne = ri.l < 360.0 && h_grille >= 180.0;
     for (i, id) in RackFxId::TOUS.into_iter().enumerate() {
         let zc = if en_ligne {
             let wc = ((ri.l - 3.0 * gap) / 4.0).floor();
             Zone::new(ri.x + i as f32 * (wc + gap), y_grille, wc, h_grille)
+        } else if en_colonne {
+            let hc = ((h_grille - 3.0 * gap) / 4.0).floor();
+            Zone::new(ri.x, y_grille + i as f32 * (hc + gap), ri.l, hc)
         } else {
             let col = i % 2;
             let row = i / 2;
