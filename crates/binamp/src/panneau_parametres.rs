@@ -8,7 +8,7 @@
 use crate::assignations::{ActionRaccourci, CibleApprentissage, CibleContinueMidi};
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::midi::EtatMidi;
-use crate::reglages::{tsl_vers_rvb, ReglagesBinamp, ToucheDecorations};
+use crate::reglages::{tsl_vers_rvb, DeclencheurDeco, ReglagesBinamp};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, lueur_rect, peindre_corps_bouton_hifi, rect,
     rect_theme, texte, texte_centre, tronquer, BudgetGraphique, FichierDeco, FichierTheme,
@@ -84,7 +84,8 @@ pub struct GeometrieParametres {
     pub bouton_raz_controles: Zone,
     // Onglet Système
     pub boutons_playlist_demarrage: [(Zone, bool); 2],
-    pub boutons_touche_deco: [(Zone, ToucheDecorations); 3],
+    pub boutons_masquer_deco: [(Zone, bool); 2],
+    pub boutons_declencheur_deco: [(Zone, DeclencheurDeco); 3],
     pub boutons_reseau: [(Zone, bool); 2],
     pub bouton_maj_auto: Zone,
     pub bouton_ignorer_maj: Zone,
@@ -1756,12 +1757,12 @@ fn peindre_onglet_systeme(
     geo.bouton_raz_panneaux = zb_raz;
     cy += 36.0;
 
-    // 1 bis. Décorations de fenêtre (masquées par défaut, révélées par Alt / AltGr)
+    // 1 bis. Décorations de fenêtre (affichées par défaut ; masquage optionnel avec déclencheurs)
     texte(
         toile,
         img,
         rep,
-        "DÉCORATIONS DE FENÊTRE (MASQUÉES PAR DÉFAUT · TOUCHE POUR LES MONTRER)",
+        "BARRE & DÉCORATIONS DE FENÊTRE (PRINCIPALE ET DÉTACHÉES)",
         &theme.police_mono,
         8.6,
         700.0,
@@ -1771,25 +1772,81 @@ fn peindre_onglet_systeme(
         densite,
     );
     cy += 15.0;
+    let w_md = ((inner.l - 6.0) * 0.5).floor().max(110.0);
+    let zm_aff = Zone::new(inner.x, cy, w_md, 24.0);
+    let zm_masq = Zone::new(zm_aff.droite() + 6.0, cy, inner.droite() - zm_aff.droite() - 6.0, 24.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        zm_aff,
+        "TOUJOURS AFFICHÉES",
+        !reglages.decorations.masquer_par_defaut,
+        sur(zm_aff),
+        true,
+        8.2,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        zm_masq,
+        "MASQUÉES (AUTO)",
+        reglages.decorations.masquer_par_defaut,
+        sur(zm_masq),
+        true,
+        8.2,
+        densite,
+    );
+    geo.boutons_masquer_deco = [(zm_aff, false), (zm_masq, true)];
+    cy += 30.0;
+
+    texte(
+        toile,
+        img,
+        rep,
+        if reglages.decorations.masquer_par_defaut {
+            "RÉVÉLER LES BARRES PAR (AU MOINS 1 ACTIF OBLIGATOIRE · CHOIX MULTIPLES)"
+        } else {
+            "DÉCLENCHEURS SI MASQUÉES (CHOIX MULTIPLES)"
+        },
+        &theme.police_mono,
+        7.8,
+        600.0,
+        inner.x,
+        cy,
+        theme.texte_secondaire,
+        densite,
+    );
+    cy += 14.0;
     let w_td = ((inner.l - 12.0) / 3.0).floor().max(76.0);
-    for (idx, td) in ToucheDecorations::TOUS.into_iter().enumerate() {
+    for (idx, decl) in DeclencheurDeco::TOUS.into_iter().enumerate() {
         let zt = Zone::new(inner.x + idx as f32 * (w_td + 6.0), cy, w_td, 24.0);
+        let actif = reglages.decorations.est_actif(decl);
+        let lbl = format!(
+            "{} {}",
+            if actif { "●" } else { "○" },
+            decl.etiquette()
+        );
         bouton_texte(
             toile,
             img,
             rep,
             theme,
             zt,
-            td.etiquette(),
-            reglages.touche_decorations == td,
+            &lbl,
+            actif,
             sur(zt),
             true,
-            8.2,
+            8.0,
             densite,
         );
-        geo.boutons_touche_deco[idx] = (zt, td);
+        geo.boutons_declencheur_deco[idx] = (zt, decl);
     }
-    cy += 34.0;
+    cy += 32.0;
 
     ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
     cy += 12.0;

@@ -1,18 +1,21 @@
-//! Règle d'affichage des décorations de fenêtre à la touche Alt / AltGr.
+//! Règle d'affichage des décorations de fenêtre (fenêtre principale et sous-fenêtres détachées).
 //!
-//! Par défaut, la fenêtre principale et les sous-fenêtres détachées n'affichent aucune
-//! barre de titre ni bouton de fenêtre (réduire, agrandir, fermer). La touche configurée
-//! (`Alt`, `AltGr`, ou les deux) les fait apparaître en surimpression :
-//! - maintenue seule plus de `DELAI_MAINTIEN` (0,30 s) : visible tant qu'elle est tenue ;
-//! - pressée puis relâchée seule avant ce délai : reste visible jusqu'à une seconde pression,
-//!   `Échap` ou un clic hors de la barre de décoration ;
-//! - une combinaison (`Alt+Tab`, `Ctrl+Alt`, `Alt+clic` hors barre) ne les montre pas.
+//! Par défaut (`masquer_par_defaut = false`), les barres de titre et boutons de fenêtre sont
+//! toujours affichés. Lorsque l'utilisateur active le masquage dans les Paramètres, au moins un
+//! déclencheur est obligatoirement actif parmi :
+//! - la touche `Alt` (appui court = bascule verrouillée, maintien > 0,30 s = tant que tenue) ;
+//! - la touche `AltGr` (même logique) ;
+//! - le survol du bord supérieur de la fenêtre (hystérésis : apparition à y <= 14 px, maintien
+//!   tant que le curseur reste dans la barre).
 
-use crate::reglages::ToucheDecorations;
+use crate::reglages::ReglagesDecorations;
 use hote::Modificatrice;
+use std::collections::HashMap;
 
 /// Durée (secondes) à partir de laquelle un maintien seul montre les décorations tant que tenu.
 pub const DELAI_MAINTIEN: f64 = 0.30;
+/// Distance au bord supérieur (px) déclenchant l'apparition par survol.
+pub const SEUIL_APPARITION_SURVOL: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleMod {
@@ -32,7 +35,7 @@ impl CleMod {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Etat {
+enum EtatClavier {
     #[default]
     Repos,
     Tenue(CleMod, f64),
@@ -40,170 +43,246 @@ enum Etat {
     Verrouillee,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RegleDecorations {
-    touche: ToucheDecorations,
-    etat: Etat,
+    cfg: ReglagesDecorations,
+    clavier: EtatClavier,
+    survol_mere: bool,
+    survol_filles: HashMap<String, bool>,
 }
 
 impl RegleDecorations {
-    pub fn new(touche: ToucheDecorations) -> Self {
+    pub fn new(mut cfg: ReglagesDecorations) -> Self {
+        cfg.garantir_declencheur();
         Self {
-            touche,
-            etat: Etat::Repos,
+            cfg,
+            clavier: EtatClavier::Repos,
+            survol_mere: false,
+            survol_filles: HashMap::new(),
         }
     }
 
-    pub fn definir_touche(&mut self, touche: ToucheDecorations) {
-        self.touche = touche;
-        self.etat = Etat::Repos;
+    pub fn mettre_a_jour_config(&mut self, mut cfg: ReglagesDecorations) {
+        cfg.garantir_declencheur();
+        self.cfg = cfg;
+        if !cfg.masquer_par_defaut {
+            self.clavier = EtatClavier::Repos;
+            self.survol_mere = false;
+            self.survol_filles.clear();
+        }
+        if !cfg.reveil_survol_haut {
+            self.survol_mere = false;
+            self.survol_filles.clear();
+        }
+    }
+
+    #[inline]
+    pub fn est_masque_auto(&self) -> bool {
+        self.cfg.masquer_par_defaut
     }
 
     fn prend(&self, c: CleMod) -> bool {
-        matches!(
-            (self.touche, c),
-            (ToucheDecorations::Alt | ToucheDecorations::LesDeux, CleMod::Alt)
-                | (ToucheDecorations::AltGr | ToucheDecorations::LesDeux, CleMod::AltGr)
-        )
+        match c {
+            CleMod::Alt => self.cfg.reveil_alt,
+            CleMod::AltGr => self.cfg.reveil_altgr,
+            CleMod::Autre => false,
+        }
     }
 
     /// Touche modificatrice enfoncée à l'instant `t` ; `seule` = aucune autre modificatrice tenue.
     pub fn appui(&mut self, c: CleMod, t: f64, seule: bool) {
+        if !self.cfg.masquer_par_defaut {
+            return;
+        }
         let nous = self.prend(c);
-        self.etat = match self.etat {
-            Etat::Repos if nous && seule => Etat::Tenue(c, t),
-            Etat::Repos if nous => Etat::Retenue(c),
-            Etat::Tenue(k, _) if c != k => Etat::Retenue(k),
-            Etat::Verrouillee if nous => Etat::Retenue(c),
+        self.clavier = match self.clavier {
+            EtatClavier::Repos if nous && seule => EtatClavier::Tenue(c, t),
+            EtatClavier::Repos if nous => EtatClavier::Retenue(c),
+            EtatClavier::Tenue(k, _) if c != k => EtatClavier::Retenue(k),
+            EtatClavier::Verrouillee if nous => EtatClavier::Retenue(c),
             e => e,
         };
     }
 
     /// Touche modificatrice relâchée à l'instant `t`.
     pub fn relache(&mut self, c: CleMod, t: f64) {
-        self.etat = match self.etat {
-            Etat::Tenue(k, depuis) if k == c => {
+        if !self.cfg.masquer_par_defaut {
+            return;
+        }
+        self.clavier = match self.clavier {
+            EtatClavier::Tenue(k, depuis) if k == c => {
                 if t - depuis < DELAI_MAINTIEN {
-                    Etat::Verrouillee
+                    EtatClavier::Verrouillee
                 } else {
-                    Etat::Repos
+                    EtatClavier::Repos
                 }
             }
-            Etat::Retenue(k) if k == c => Etat::Repos,
+            EtatClavier::Retenue(k) if k == c => EtatClavier::Repos,
             e => e,
         };
     }
 
-    /// Une autre touche est frappée (combinaison).
+    /// Une vraie touche (hors modificatrice seule) a été frappée.
     pub fn autre_touche(&mut self, alt_tenue: bool) {
-        self.etat = match self.etat {
-            Etat::Tenue(k, _) => Etat::Retenue(k),
-            Etat::Verrouillee if alt_tenue => {
+        if !self.cfg.masquer_par_defaut {
+            return;
+        }
+        self.clavier = match self.clavier {
+            EtatClavier::Tenue(k, _) => EtatClavier::Retenue(k),
+            EtatClavier::Verrouillee if alt_tenue => {
                 if self.prend(CleMod::Alt) {
-                    Etat::Retenue(CleMod::Alt)
+                    EtatClavier::Retenue(CleMod::Alt)
                 } else {
-                    Etat::Repos
+                    EtatClavier::Repos
                 }
             }
-            Etat::Repos if alt_tenue && self.prend(CleMod::Alt) => Etat::Retenue(CleMod::Alt),
+            EtatClavier::Repos if alt_tenue && self.prend(CleMod::Alt) => {
+                EtatClavier::Retenue(CleMod::Alt)
+            }
             e => e,
         };
+    }
+
+    /// Met à jour l'état de survol du bord supérieur de la fenêtre mère (`None` si le curseur sort).
+    pub fn maj_survol_mere(&mut self, y: Option<f32>) {
+        if !self.cfg.masquer_par_defaut || !self.cfg.reveil_survol_haut {
+            self.survol_mere = false;
+            return;
+        }
+        self.survol_mere = match y {
+            Some(py) if self.survol_mere => py <= 40.0,
+            Some(py) => py <= SEUIL_APPARITION_SURVOL,
+            None => false,
+        };
+    }
+
+    /// Met à jour l'état de survol du bord supérieur d'une sous-fenêtre détachée.
+    pub fn maj_survol_fille(&mut self, id: &str, y: Option<f32>) {
+        if !self.cfg.masquer_par_defaut || !self.cfg.reveil_survol_haut {
+            self.survol_filles.remove(id);
+            return;
+        }
+        let deja = self.survol_filles.get(id).copied().unwrap_or(false);
+        let actif = match y {
+            Some(py) if deja => py <= 34.0,
+            Some(py) => py <= SEUIL_APPARITION_SURVOL,
+            None => false,
+        };
+        if actif {
+            self.survol_filles.insert(id.to_string(), true);
+        } else {
+            self.survol_filles.remove(id);
+        }
     }
 
     /// Clic en dehors de la barre de décoration.
     pub fn clic_dehors(&mut self) {
-        self.etat = match self.etat {
-            Etat::Tenue(k, _) => Etat::Retenue(k),
-            Etat::Verrouillee => Etat::Repos,
+        self.clavier = match self.clavier {
+            EtatClavier::Tenue(k, _) => EtatClavier::Retenue(k),
+            EtatClavier::Verrouillee => EtatClavier::Repos,
             e => e,
         };
     }
 
-    /// Touche Échap : retourne `true` si les décorations étaient visibles (et les cache).
+    /// Touche Échap : retourne `true` si la barre en surimpression était visible par clavier et la cache.
     pub fn echap(&mut self, t: f64) -> bool {
-        let vues = self.visible(t);
+        if !self.cfg.masquer_par_defaut {
+            return false;
+        }
+        let vues = self.clavier_visible(t);
         self.clic_dehors();
         vues
     }
 
-    /// Cache immédiatement les décorations (perte de focus, réduction…).
+    /// Cache immédiatement les décorations en surimpression (perte de focus, réduction…).
     pub fn cacher(&mut self) {
-        self.etat = Etat::Repos;
+        self.clavier = EtatClavier::Repos;
+        self.survol_mere = false;
+        self.survol_filles.clear();
     }
 
-    /// Bascule manuellement l'affichage verrouillé.
-    #[allow(dead_code)]
-    pub fn basculer(&mut self, t: f64) {
-        if self.visible(t) {
-            self.etat = Etat::Repos;
-        } else {
-            self.etat = Etat::Verrouillee;
-        }
-    }
-
-    /// Les décorations doivent-elles être affichées à l'instant `t` ?
-    pub fn visible(&self, t: f64) -> bool {
-        match self.etat {
-            Etat::Verrouillee => true,
-            Etat::Tenue(_, depuis) => t - depuis >= DELAI_MAINTIEN,
+    fn clavier_visible(&self, t: f64) -> bool {
+        match self.clavier {
+            EtatClavier::Verrouillee => true,
+            EtatClavier::Tenue(_, depuis) => t - depuis >= DELAI_MAINTIEN,
             _ => false,
         }
     }
 
-    /// Délai restant avant apparition si la touche est tenue seule avant `DELAI_MAINTIEN`.
+    /// Indique si la barre de la fenêtre mère doit être affichée à l'instant `t`.
+    pub fn visible_mere(&self, t: f64) -> bool {
+        !self.cfg.masquer_par_defaut
+            || self.clavier_visible(t)
+            || (self.cfg.reveil_survol_haut && self.survol_mere)
+    }
+
+    /// Indique si la barre d'une sous-fenêtre détachée doit être affichée à l'instant `t`.
+    pub fn visible_fille(&self, id: &str, t: f64) -> bool {
+        !self.cfg.masquer_par_defaut
+            || self.clavier_visible(t)
+            || (self.cfg.reveil_survol_haut && self.survol_filles.get(id).copied().unwrap_or(false))
+    }
+
+    /// Indique si un maintien clavier attend l'échéance de `DELAI_MAINTIEN`.
     pub fn en_attente(&self, t: f64) -> bool {
-        matches!(self.etat, Etat::Tenue(_, depuis) if t - depuis < DELAI_MAINTIEN)
+        self.cfg.masquer_par_defaut
+            && matches!(self.clavier, EtatClavier::Tenue(_, depuis) if t - depuis < DELAI_MAINTIEN)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reglages::DeclencheurDeco;
 
     #[test]
-    fn appui_court_verrouille_puis_seconde_pression_cache() {
-        let mut r = RegleDecorations::new(ToucheDecorations::LesDeux);
-        assert!(!r.visible(0.0));
-        r.appui(CleMod::Alt, 1.0, true);
-        assert!(!r.visible(1.1));
-        r.relache(CleMod::Alt, 1.15);
-        assert!(r.visible(1.2));
-        // Seconde pression (AltGr fonctionne aussi en mode LesDeux)
-        r.appui(CleMod::AltGr, 2.0, true);
-        assert!(!r.visible(2.05));
-        r.relache(CleMod::AltGr, 2.1);
-        assert!(!r.visible(2.2));
+    fn par_defaut_les_decorations_sont_toujours_affichees() {
+        let r = RegleDecorations::new(ReglagesDecorations::default());
+        assert!(!r.est_masque_auto());
+        assert!(r.visible_mere(0.0));
+        assert!(r.visible_fille("visu", 0.0));
     }
 
     #[test]
-    fn maintien_long_affiche_puis_cache_au_relache() {
-        let mut r = RegleDecorations::new(ToucheDecorations::AltGr);
-        r.appui(CleMod::Alt, 0.0, true);
-        assert!(!r.visible(0.5)); // Alt ignoré quand seul AltGr est choisi
+    fn impossible_de_desactiver_le_dernier_declencheur_si_masque() {
+        let mut cfg = ReglagesDecorations {
+            masquer_par_defaut: true,
+            reveil_alt: true,
+            reveil_altgr: false,
+            reveil_survol_haut: false,
+        };
+        assert!(!cfg.basculer_declencheur(DeclencheurDeco::Alt));
+        assert!(cfg.reveil_alt);
+        // En ajoutant le survol, on peut ensuite retirer Alt
+        assert!(cfg.basculer_declencheur(DeclencheurDeco::SurvolHaut));
+        assert!(cfg.basculer_declencheur(DeclencheurDeco::Alt));
+        assert!(!cfg.reveil_alt && cfg.reveil_survol_haut);
+    }
+
+    #[test]
+    fn survol_haut_et_clavier_fonctionnent_en_mode_masque() {
+        let cfg = ReglagesDecorations {
+            masquer_par_defaut: true,
+            reveil_alt: true,
+            reveil_altgr: true,
+            reveil_survol_haut: true,
+        };
+        let mut r = RegleDecorations::new(cfg);
+        assert!(!r.visible_mere(0.0));
+        // Survol près du haut déclenche, puis reste visible jusqu'à y > 40
+        r.maj_survol_mere(Some(8.0));
+        assert!(r.visible_mere(0.1));
+        r.maj_survol_mere(Some(30.0));
+        assert!(r.visible_mere(0.2));
+        r.maj_survol_mere(Some(60.0));
+        assert!(!r.visible_mere(0.3));
+        // Appui court sur AltGr verrouille, puis seconde pression cache
         r.appui(CleMod::AltGr, 1.0, true);
-        assert!(!r.visible(1.1));
-        assert!(r.visible(1.35));
-        r.relache(CleMod::AltGr, 1.5);
-        assert!(!r.visible(1.6));
-    }
-
-    #[test]
-    fn combinaison_alt_touche_ne_montre_pas_les_decorations() {
-        let mut r = RegleDecorations::new(ToucheDecorations::LesDeux);
-        r.appui(CleMod::Alt, 1.0, true);
-        r.autre_touche(true);
-        assert!(!r.visible(1.5));
-        r.relache(CleMod::Alt, 1.6);
-        assert!(!r.visible(1.7));
-    }
-
-    #[test]
-    fn bascule_manuelle_affiche_et_cache() {
-        let mut r = RegleDecorations::new(ToucheDecorations::LesDeux);
-        assert!(!r.visible(0.0));
-        r.basculer(0.5);
-        assert!(r.visible(0.6));
-        r.basculer(1.0);
-        assert!(!r.visible(1.1));
+        r.relache(CleMod::AltGr, 1.12);
+        assert!(r.visible_mere(1.2));
+        assert!(r.visible_fille("fx", 1.2));
+        r.appui(CleMod::Alt, 2.0, true);
+        r.relache(CleMod::Alt, 2.1);
+        assert!(!r.visible_mere(2.2));
     }
 }

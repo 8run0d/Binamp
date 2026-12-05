@@ -96,8 +96,8 @@ Binamp embarque trois esthétiques radicalement distinctes — et conserve les *
 
 Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapte automatiquement à la taille de la fenêtre** (aucun espace mort, jamais de playlist perdue en mode portrait) et se réorganise à la main :
 
-- **Glisser-déposer** : saisissez l'en-tête d'un panneau (ou son onglet `VISU` / `FX` / `PLAYLIST` dans la barre `Alt` / `AltGr`) pour le placer au-dessus/en dessous d'un autre, le basculer dans la colonne de droite ou le sortir au bord de la fenêtre pour le détacher.
-- **Sans décorations par défaut (`Alt` / `AltGr`)** : la fenêtre principale et chaque sous-fenêtre détachée masquent leurs barres de titre par défaut pour laisser toute la place au lecteur ; appuyez sur `Alt` ou `AltGr` (configurable dans `Paramètres → Système`) pour les faire apparaître en surimpression, déplacer la fenêtre ou **épingler** une fenêtre détachée au premier plan selon votre choix.
+- **Glisser-déposer** : saisissez l'en-tête d'un panneau (ou son onglet `VISU` / `FX` / `PLAYLIST` en haut) pour le placer au-dessus/en dessous d'un autre, le basculer dans la colonne de droite ou le sortir au bord de la fenêtre pour le détacher.
+- **Masquage optionnel des barres (`Paramètres → Système`)** : affichées par défaut, les barres de titre de la fenêtre principale et des sous-fenêtres détachées peuvent être masquées avec révélation à la demande via `Alt`, `AltGr` et/ou **survol du bord supérieur** (choix multiples, au moins un déclencheur obligatoire). Chaque fenêtre détachée dispose aussi de son bouton **`ÉPINGLER`** pour choisir librement de la garder au premier plan ou non.
 - **Clic droit sur un en-tête** (fenêtre principale ou détachée) : choisissez l'emplacement exact (*Monter*, *Descendre*, *Sous les contrôles haut/bas*, *À droite*, *Détacher*, *Masquer*).
 - **Séparateur redimensionnable** entre la colonne principale et la colonne droite, et **fenêtres détachées redimensionnables** (y compris en mode portrait) pour les configurations multi-écrans.
 

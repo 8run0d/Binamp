@@ -504,23 +504,104 @@ impl PreferencesTheme {
     }
 }
 
-/// Touche de modification faisant apparaître les décorations de fenêtre (masquées par défaut).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ToucheDecorations {
+/// Déclencheur individuel pouvant révéler les décorations de fenêtre masquées.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeclencheurDeco {
+    #[default]
     Alt,
     AltGr,
-    #[default]
-    LesDeux,
+    SurvolHaut,
 }
 
-impl ToucheDecorations {
-    pub const TOUS: [Self; 3] = [Self::Alt, Self::AltGr, Self::LesDeux];
+impl DeclencheurDeco {
+    pub const TOUS: [Self; 3] = [Self::Alt, Self::AltGr, Self::SurvolHaut];
 
     pub fn etiquette(self) -> &'static str {
         match self {
             Self::Alt => "ALT",
             Self::AltGr => "ALTGR",
-            Self::LesDeux => "ALT / ALTGR",
+            Self::SurvolHaut => "SURVOL HAUT",
+        }
+    }
+}
+
+/// Comportement des décorations de fenêtre (fenêtre principale et sous-fenêtres détachées).
+/// Par défaut les décorations sont toujours affichées ; si l'utilisateur choisit de les masquer,
+/// au moins un déclencheur (Alt, AltGr et/ou survol du bord supérieur) reste obligatoirement actif.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReglagesDecorations {
+    pub masquer_par_defaut: bool,
+    pub reveil_alt: bool,
+    pub reveil_altgr: bool,
+    pub reveil_survol_haut: bool,
+}
+
+impl Default for ReglagesDecorations {
+    fn default() -> Self {
+        Self {
+            masquer_par_defaut: false,
+            reveil_alt: true,
+            reveil_altgr: true,
+            reveil_survol_haut: true,
+        }
+    }
+}
+
+impl ReglagesDecorations {
+    pub fn est_actif(&self, d: DeclencheurDeco) -> bool {
+        match d {
+            DeclencheurDeco::Alt => self.reveil_alt,
+            DeclencheurDeco::AltGr => self.reveil_altgr,
+            DeclencheurDeco::SurvolHaut => self.reveil_survol_haut,
+        }
+    }
+
+    pub fn nb_declencheurs_actifs(&self) -> usize {
+        usize::from(self.reveil_alt)
+            + usize::from(self.reveil_altgr)
+            + usize::from(self.reveil_survol_haut)
+    }
+
+    /// Garantit qu'au moins un déclencheur est actif dès que le masquage est activé.
+    pub fn garantir_declencheur(&mut self) {
+        if self.masquer_par_defaut && self.nb_declencheurs_actifs() == 0 {
+            self.reveil_alt = true;
+            self.reveil_survol_haut = true;
+        }
+    }
+
+    /// Active ou désactive un déclencheur. Retourne `false` si le désactiver laisserait
+    /// les décorations masquées sans aucun moyen de les faire apparaître.
+    pub fn basculer_declencheur(&mut self, d: DeclencheurDeco) -> bool {
+        let deja = self.est_actif(d);
+        if deja && self.masquer_par_defaut && self.nb_declencheurs_actifs() <= 1 {
+            return false;
+        }
+        match d {
+            DeclencheurDeco::Alt => self.reveil_alt = !deja,
+            DeclencheurDeco::AltGr => self.reveil_altgr = !deja,
+            DeclencheurDeco::SurvolHaut => self.reveil_survol_haut = !deja,
+        }
+        true
+    }
+
+    /// Résumé concis pour le pied de page lorsque les décorations sont masquées.
+    pub fn resume_pied(&self) -> String {
+        let mut parts = Vec::with_capacity(3);
+        if self.reveil_alt {
+            parts.push("ALT");
+        }
+        if self.reveil_altgr {
+            parts.push("ALTGR");
+        }
+        if self.reveil_survol_haut {
+            parts.push("SURVOL HAUT");
+        }
+        if parts.is_empty() {
+            "ALT".to_string()
+        } else {
+            parts.join(" / ")
         }
     }
 }
@@ -602,9 +683,9 @@ pub struct ReglagesBinamp {
     pub derniere_verif_maj_sec: u64,
     #[serde(default)]
     pub assignations: TableAssignations,
-    /// Touche faisant apparaître les décorations des fenêtres (masquées par défaut).
+    /// Comportement des décorations de fenêtre (affichées par défaut ; masquage optionnel avec déclencheurs).
     #[serde(default)]
-    pub touche_decorations: ToucheDecorations,
+    pub decorations: ReglagesDecorations,
     /// Fenêtres détachées explicitement épinglées au premier plan par l'utilisateur (aucune par défaut).
     #[serde(default)]
     pub fenetres_epinglees: Vec<PanneauId>,
@@ -651,7 +732,7 @@ impl Default for ReglagesBinamp {
             ignorer_toutes_maj: false,
             derniere_verif_maj_sec: 0,
             assignations: TableAssignations::default(),
-            touche_decorations: ToucheDecorations::LesDeux,
+            decorations: ReglagesDecorations::default(),
             fenetres_epinglees: Vec::new(),
         }
     }

@@ -584,7 +584,7 @@ impl BinampApp {
         let (tx_mpris, rx_mpris) = mpsc::channel();
         let (tx_fichiers, rx_fichiers) = mpsc::channel();
 
-        let touche_deco_init = reglages.touche_decorations;
+        let deco_cfg_init = reglages.decorations;
 
         Self {
             moteur,
@@ -701,7 +701,7 @@ impl BinampApp {
             geo_fille_playlist: GeometriePlaylist::default(),
             geo_fille_params: GeometrieParametres::default(),
             geo_fille_entete: HashMap::new(),
-            decorations: RegleDecorations::new(touche_deco_init),
+            decorations: RegleDecorations::new(deco_cfg_init),
             mods_courants: Modificateurs::default(),
             sauvegarde,
             dernier_analyse_active: true,
@@ -4004,12 +4004,32 @@ impl BinampApp {
                 return true;
             }
         }
-        for (zt, td) in geo.boutons_touche_deco {
-            if zt.contient(x, y) {
-                self.reglages.touche_decorations = td;
-                self.decorations.definir_touche(td);
+        for (zm, masquer) in geo.boutons_masquer_deco {
+            if zm.contient(x, y) {
+                self.reglages.decorations.masquer_par_defaut = masquer;
+                self.reglages.decorations.garantir_declencheur();
+                self.decorations.mettre_a_jour_config(self.reglages.decorations);
                 self.planifier_sauvegarde(false);
-                self.notifier_statut(&format!("DÉCORATIONS : {}", td.etiquette()));
+                self.notifier_statut(if masquer {
+                    "BARRES MASQUÉES (AUTO)"
+                } else {
+                    "BARRES TOUJOURS AFFICHÉES"
+                });
+                return true;
+            }
+        }
+        for (zt, decl) in geo.boutons_declencheur_deco {
+            if zt.contient(x, y) {
+                if self.reglages.decorations.basculer_declencheur(decl) {
+                    self.decorations.mettre_a_jour_config(self.reglages.decorations);
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(&format!(
+                        "RÉVEIL BARRES : {}",
+                        self.reglages.decorations.resume_pied()
+                    ));
+                } else {
+                    self.notifier_statut("AU MOINS UN DÉCLENCHEUR REQUIS");
+                }
                 return true;
             }
         }
@@ -4547,14 +4567,30 @@ impl Application for BinampApp {
 
         self.geo_leger = GeometrieLegere::default();
         let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
-        let deco_visibles = self.decorations.visible(t_deco);
-        if !deco_visibles {
+        let masque_auto = self.decorations.est_masque_auto();
+        let deco_visibles = self.decorations.visible_mere(t_deco);
+        if !masque_auto {
+            // Mode par défaut : la barre supérieure fait partie de la mise en page permanente
+            self.peindre_barre_superieure(toile, image, rep, w, d);
+            if let Some(jeu) = jeu_papier {
+                peindre_relief_papier(
+                    image,
+                    rep,
+                    Zone::new(0.0, 0.0, w, 34.0),
+                    0.0,
+                    jeu,
+                    NiveauPapier::Section,
+                    self.reglages.grain_papier,
+                    d,
+                );
+            }
+        } else if !deco_visibles {
             self.geo_haut = Default::default();
         }
 
         let marge = 12.0;
         let h_pied = 22.0;
-        let y0 = marge;
+        let y0 = if masque_auto { marge } else { 34.0 + marge };
         let h_dispo = (h - y0 - marge - h_pied).max(120.0);
         let w_dispo = (w - 2.0 * marge).max(240.0);
 
@@ -4831,19 +4867,33 @@ impl Application for BinampApp {
             if t.elapsed().as_secs_f32() < 4.0 {
                 m.clone()
             } else {
-                format!(
-                    "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {} BARRE  ·  {aide_support}",
-                    if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
-                    etat.underflows,
-                    self.reglages.touche_decorations.etiquette()
-                )
+                if self.reglages.decorations.masquer_par_defaut {
+                    format!(
+                        "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {} BARRE  ·  {aide_support}",
+                        if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
+                        etat.underflows,
+                        self.reglages.decorations.resume_pied()
+                    )
+                } else {
+                    format!(
+                        "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {aide_support}",
+                        if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
+                        etat.underflows
+                    )
+                }
             }
-        } else {
+        } else if self.reglages.decorations.masquer_par_defaut {
             format!(
                 "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {} BARRE  ·  {aide_support}",
                 if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
                 etat.underflows,
-                self.reglages.touche_decorations.etiquette()
+                self.reglages.decorations.resume_pied()
+            )
+        } else {
+            format!(
+                "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {aide_support}",
+                if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
+                etat.underflows
             )
         };
         texte(
@@ -5210,8 +5260,8 @@ impl Application for BinampApp {
             );
         }
 
-        // Barre de décorations en surimpression au maintien / bascule Alt ou AltGr (comme Fichiers)
-        if deco_visibles {
+        // En mode masqué : barre de décorations en surimpression (Alt, AltGr et/ou survol du haut)
+        if masque_auto && deco_visibles {
             rect(
                 image,
                 rep,
@@ -5281,6 +5331,7 @@ impl Application for BinampApp {
         match e {
             Evenement::Pointeur { x, y } => {
                 self.survol = Some([*x, *y]);
+                self.decorations.maj_survol_mere(Some(*y));
                 if let Some(gl) = self.glisser {
                     let etat = self.moteur.etat();
                     let (_, _, _, duree) = self.infos_piste_courante(&etat);
@@ -5447,6 +5498,7 @@ impl Application for BinampApp {
             }
             Evenement::Quitte => {
                 self.survol = None;
+                self.decorations.maj_survol_mere(None);
             }
             Evenement::SurvolFichier(oui) => {
                 self.survol_depot_fichier = *oui;
@@ -5660,10 +5712,11 @@ impl Application for BinampApp {
                 let (x, y) = (*x, *y);
                 self.glisser = None;
                 let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
-                let deco_visibles = self.decorations.visible(t_deco);
+                let surimpression_active =
+                    self.decorations.est_masque_auto() && self.decorations.visible_mere(t_deco);
 
-                // Barre de décorations en surimpression (Alt / AltGr) : prioritaire sur toute la scène tant qu'elle est visible
-                if deco_visibles {
+                // Barre de décorations en surimpression (mode masqué uniquement) : prioritaire sur la scène
+                if surimpression_active {
                     if self.geo_haut.barre.contient(x, y) {
                         if self.geo_haut.fermer.contient(x, y) {
                             self.quitter = true;
@@ -6605,13 +6658,18 @@ impl Application for BinampApp {
         }
         poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
         let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
-        let deco_visibles = self.decorations.visible(t_deco);
+        let masque_auto = self.decorations.est_masque_auto();
+        let deco_visibles = self.decorations.visible_fille(id, t_deco);
         if !deco_visibles {
             self.geo_fille_entete.remove(id);
         }
 
-        // Sans décoration par défaut : le module occupe 100 % de la fenêtre détachée
-        let corps = Zone::new(0.0, 0.0, w, h.max(20.0));
+        // En mode normal (par défaut) : barre permanente de 28 px ; en mode masqué : 100 % du contenu
+        let corps = if masque_auto {
+            Zone::new(0.0, 0.0, w, h.max(20.0))
+        } else {
+            Zone::new(0.0, 28.0, w, (h - 28.0).max(20.0))
+        };
         let etat = self.moteur.etat();
         let en_lecture = etat.etat == EtatLecture::EnLecture || self.demo;
         let gr_db = if self.demo && self.reglages.effets.compresseur.actif {
@@ -6892,10 +6950,12 @@ impl Application for BinampApp {
             );
         }
 
-        // Barre de décorations en surimpression sur les sous-fenêtres détachées (Alt / AltGr)
+        // Barre de titre des sous-fenêtres détachées (permanente par défaut, ou en surimpression si masquée)
         if deco_visibles {
             let z_ent = Zone::new(0.0, 0.0, w, 28.0);
-            rect(image, rep, Zone::new(0.0, 28.0, w, 5.0), Couleur([0, 0, 0, 95]));
+            if masque_auto {
+                rect(image, rep, Zone::new(0.0, 28.0, w, 5.0), Couleur([0, 0, 0, 95]));
+            }
             let titre_pl_fille;
             let (code, titre) = match pid {
                 PanneauId::Visu => ("02", "[ VISUALISATION ]"),
@@ -6963,6 +7023,7 @@ impl Application for BinampApp {
             }
             Evenement::Pointeur { x, y } => {
                 self.survol_fille.insert(id.to_string(), [*x, *y]);
+                self.decorations.maj_survol_fille(id, Some(*y));
                 if let Some(c) = self.glisser_fille_eq {
                     let geo_eq = match pid {
                         PanneauId::Fx => Some(&self.geo_fille_fx.eq),
@@ -7006,6 +7067,7 @@ impl Application for BinampApp {
             }
             Evenement::Quitte => {
                 self.survol_fille.remove(id);
+                self.decorations.maj_survol_fille(id, None);
             }
             Evenement::SurvolFichier(oui) => {
                 self.survol_depot_fichier = *oui;
