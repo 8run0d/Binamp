@@ -2,13 +2,13 @@
 //! et variante légère / compacte (« mode barre »).
 
 use crate::dessin::{
-    bouton_texte, cadre, ligne, lueur_rect, onglet_minimal, rect, texte, texte_droite, tronquer,
-    Zone,
+    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, onglet_minimal, rect, rect_theme, texte,
+    texte_droite, tronquer, Zone,
 };
 use crate::disque::{
     peindre_disque_complet, EtatDisque, GeometrieDisque, OptionsDisque,
 };
-use crate::theme::{ModeTheme, ThemeBinamp};
+use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use crate::visu::{
     peindre_barre_navigation, peindre_mini_spectre, peindre_vumetres_verticaux, ModeFormeOnde,
 };
@@ -304,7 +304,7 @@ pub fn peindre_transport(
         densite,
     );
 
-    let fiche_tech = if d.infos.frequence_hz > 0 {
+    let fiche_tech_brut = if d.infos.frequence_hz > 0 {
         let khz = d.infos.frequence_hz as f32 / 1000.0;
         let bits = d
             .infos
@@ -317,11 +317,16 @@ pub fn peindre_transport(
             .map(|k| format!(" · {k} KBPS"))
             .unwrap_or_default();
         let ch = if d.infos.canaux == 1 { "MONO" } else { "STÉRÉO" };
-        format!("[ {} · {:.1} kHz{}{} · {} ]", d.infos.codec, khz, bits, kbps, ch)
+        format!("{} · {:.1} kHz{}{} · {}", d.infos.codec, khz, bits, kbps, ch)
     } else if !d.backend.is_empty() {
-        format!("[ SORTIE : {} ]", d.backend.to_ascii_uppercase())
+        format!("SORTIE : {}", d.backend.to_ascii_uppercase())
     } else {
-        "[ MOTEUR AUDIO PRÊT ]".into()
+        "MOTEUR AUDIO PRÊT".into()
+    };
+    let fiche_tech = if theme.style == StyleTheme::Papier {
+        fiche_tech_brut
+    } else {
+        format!("[ {fiche_tech_brut} ]")
     };
     let max_tech = ((z_meta.l / 5.9) as usize).max(12);
     texte(
@@ -712,15 +717,16 @@ pub fn peindre_barre_legere(
     );
 
     geo.barre_prog = Zone::new(cx, by + bh - 8.0, w_centre, 8.0);
-    cadre(img, rep, geo.barre_prog, theme.surface_ecran, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, geo.barre_prog, theme.surface_ecran, theme.bord, 1.0, 4.0);
     let prog = if d.duree_sec > 0.01 {
         (d.position_sec / d.duree_sec).clamp(0.0, 1.0) as f32
     } else {
         0.0
     };
-    rect(
+    rect_theme(
         img,
         rep,
+        theme,
         Zone::new(
             geo.barre_prog.x + 1.0,
             geo.barre_prog.y + 1.0,
@@ -728,6 +734,7 @@ pub fn peindre_barre_legere(
             geo.barre_prog.h - 2.0,
         ),
         theme.accent,
+        3.0,
     );
 
     geo
@@ -761,7 +768,7 @@ fn peindre_bouton_symbole(
     if actif || survole {
         lueur_rect(img, rep, theme, z, theme.accent, if survole { 1.0 } else { 0.85 });
     }
-    cadre(img, rep, z, fond, bord, 1.0);
+    cadre_theme(img, rep, theme, z, fond, bord, 1.1, theme.rayon_bouton);
 
     let [cx, cy] = z.centre();
     let s = (z.h * 0.24).clamp(4.5, 7.0);
@@ -825,13 +832,15 @@ fn peindre_jauge_volume(
     survole: bool,
     densite: f32,
 ) {
-    cadre(
+    cadre_theme(
         img,
         rep,
+        theme,
         z,
         theme.surface_ecran,
         if survole { theme.accent } else { theme.bord },
         1.0,
+        theme.rayon_bouton,
     );
     let inner = z.retrait(3.0);
     let norm = (volume / 1.0).clamp(0.0, 1.0);
@@ -846,16 +855,12 @@ fn peindre_jauge_volume(
     if !muet && z_rempl.l > 1.0 {
         lueur_rect(img, rep, theme, z_rempl, c_rempl, 0.55);
     }
-    rect(img, rep, z_rempl, c_rempl.alpha(0.85));
+    rect_theme(img, rep, theme, z_rempl, c_rempl.alpha(0.88), 4.0);
     let pct = format!("{}%", (volume * 100.0).round() as u32);
-    let c_pct = if theme.mode == ModeTheme::Clair {
-        if norm > 0.38 && !muet {
-            theme.bouton_texte_survol
-        } else {
-            theme.texte
-        }
+    let c_pct = if norm > 0.38 && !muet {
+        theme.bouton_texte_survol
     } else {
-        Couleur([248, 248, 250, 240])
+        theme.texte
     };
     texte(
         toile,
@@ -883,13 +888,15 @@ fn peindre_jauge_balance(
     survole: bool,
     densite: f32,
 ) {
-    cadre(
+    cadre_theme(
         img,
         rep,
+        theme,
         z,
         theme.surface_ecran,
         if survole { theme.accent } else { theme.bord },
         1.0,
+        theme.rayon_bouton,
     );
     let inner = z.retrait(3.0);
     let cx = inner.x + inner.l * 0.5;

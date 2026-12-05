@@ -3,9 +3,9 @@
 //! avec étoiles favoris `★` pour le Showcase, palettes, HUD et plein écran.
 
 use binamp_visuel::{
-    bouton_texte, cadre, ligne, ombre_portee, onglet_minimal, rect, texte, texte_centre,
-    CategorieVisu, ConfigShowcase, ModeRotationVisu, ModeTheme, ModeVisualiseur, PaletteVisu,
-    ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, onglet_minimal, rect, texte,
+    texte_centre, CategorieVisu, ConfigShowcase, ModeRotationVisu, ModeTheme, ModeVisualiseur,
+    PaletteVisu, StyleTheme, ThemeBinamp, Zone,
 };
 use toile::{Image, Toile};
 
@@ -95,14 +95,28 @@ pub fn peindre_menu_visu(
     let boite = Zone::new(bx, by, mw, mh);
     geo.boite = boite;
 
-    ombre_portee(img, rep, boite, clair);
-    cadre(img, rep, boite, theme.surface, theme.bord_fort, 1.0);
-    rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    let _ = clair;
+    ombre_portee_theme(img, rep, theme, boite);
+    cadre_theme(img, rep, theme, boite, theme.surface, theme.bord_fort, 1.2, theme.rayon_panneau);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    }
 
     // En-tête
     let ent = Zone::new(boite.x, boite.y + 2.0, boite.l, 28.0);
-    rect(img, rep, ent, theme.surface_haute);
-    ligne(img, rep, ent.x, ent.bas(), ent.droite(), ent.bas(), theme.bord, 1.0);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, ent, theme.surface_haute);
+    }
+    ligne(
+        img,
+        rep,
+        ent.x + if theme.style == StyleTheme::Papier { 10.0 } else { 0.0 },
+        ent.bas(),
+        ent.droite() - if theme.style == StyleTheme::Papier { 10.0 } else { 0.0 },
+        ent.bas(),
+        theme.bord,
+        1.0,
+    );
     texte(
         toile,
         img,

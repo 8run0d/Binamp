@@ -7,8 +7,8 @@
 use crate::reglages::PresetEqPerso;
 use binamp_audio::PrereglageEq;
 use binamp_visuel::{
-    bouton_texte, cadre, ligne, ombre_portee, rect, texte, texte_centre, tronquer, ModeFormeOnde,
-    ModeTheme, StyleDisque, ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, rect, texte, texte_centre,
+    tronquer, ModeFormeOnde, ModeTheme, StyleDisque, StyleTheme, ThemeBinamp, Zone,
 };
 use toile::{Image, Toile};
 
@@ -190,13 +190,27 @@ fn cadre_menu(
     let by = ancre[1].clamp(ecran.y + 10.0, (ecran.bas() - h - 10.0).max(ecran.y + 10.0));
     let boite = Zone::new(bx, by, w, h);
 
-    ombre_portee(img, rep, boite, clair);
-    cadre(img, rep, boite, theme.surface, theme.bord_fort, 1.0);
-    rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    let _ = clair;
+    ombre_portee_theme(img, rep, theme, boite);
+    cadre_theme(img, rep, theme, boite, theme.surface, theme.bord_fort, 1.2, theme.rayon_panneau);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    }
 
     let ent = Zone::new(boite.x, boite.y + 2.0, boite.l, 26.0);
-    rect(img, rep, ent, theme.surface_haute);
-    ligne(img, rep, ent.x, ent.bas(), ent.droite(), ent.bas(), theme.bord, 1.0);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, ent, theme.surface_haute);
+    }
+    ligne(
+        img,
+        rep,
+        ent.x + if theme.style == StyleTheme::Papier { 10.0 } else { 0.0 },
+        ent.bas(),
+        ent.droite() - if theme.style == StyleTheme::Papier { 10.0 } else { 0.0 },
+        ent.bas(),
+        theme.bord,
+        1.0,
+    );
     texte(
         toile,
         img,

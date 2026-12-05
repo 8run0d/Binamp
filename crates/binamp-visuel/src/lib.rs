@@ -23,10 +23,10 @@ pub mod visu;
 
 pub use apercu_audio::{ActionApercu, ApercuAudio, StyleApercu};
 pub use dessin::{
-    bouton_texte, cadre, cadre_materiel, coins_visee, enregistrer_polices, entete_modale,
-    entete_panneau, grip_perfore, ligne, lueur_rect, ombre_portee, onglet_minimal,
-    peindre_logo_binamp, poignet_redim_perfore, rect, texte, texte_centre, texte_droite, tronquer,
-    Zone,
+    bouton_texte, cadre, cadre_arrondi, cadre_materiel, cadre_theme, coins_visee,
+    enregistrer_polices, entete_modale, entete_panneau, grip_perfore, ligne, lueur_rect,
+    ombre_portee, ombre_portee_theme, onglet_minimal, peindre_logo_binamp, poignet_redim_perfore,
+    rect, rect_arrondi, rect_theme, texte, texte_centre, texte_droite, tronquer, Zone,
 };
 pub use disque::{
     peindre_disque, peindre_disque_avec_titre, peindre_disque_complet, EtatDisque, GeometrieDisque,
@@ -46,8 +46,8 @@ pub use rack_fx::{
     GeometriePanneauFx, GeometrieRackSeul, RackFxId,
 };
 pub use theme::{
-    melanger, AccentPreset, BudgetGraphique, ModeTheme, ThemeBinamp, ACCENTS_PROPOSES,
-    INDEX_ACCENT_DEFAUT,
+    melanger, AccentPreset, BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp, ACCENTS_PAPIER,
+    ACCENTS_PROPOSES, INDEX_ACCENT_DEFAUT,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{

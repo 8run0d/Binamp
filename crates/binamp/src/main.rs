@@ -16,7 +16,7 @@ mod reglages;
 
 use app::{BinampApp, OptionsApp};
 use binamp_audio::ModeBandesEq;
-use binamp_visuel::{ModeFormeOnde, ModeVisualiseur, PaletteVisu, RackFxId};
+use binamp_visuel::{ModeFormeOnde, ModeVisualiseur, PaletteVisu, RackFxId, StyleTheme};
 use hote::{capturer, lancer, OptionsFenetre};
 use ipc::MessageIpc;
 use std::env;
@@ -79,7 +79,9 @@ fn afficher_aide() {
              --t S                           Temps simulé en mode démo (défaut 0.25)\n\
              --demo                          Données et signal de démonstration\n\
              --params                        Affiche le panneau Paramètres\n\
-             --clair                         Mode clair\n\
+             --clair                         Mode clair
+             --sombre                        Mode sombre
+             --theme classique|papier        Thème visuel (Binamp Classique ou Papier)\n\
              --mode-visu decibel|constellation|pulsar|cosmos|flux|grille3d|polygones|sinusoides|sismographe|relief|spectro|fft|oscillo\n\
              --palette accent|mono|nb|duo|gradient|halo\n\
            binamp --aide                     Affiche cette aide\n\n\
@@ -116,6 +118,17 @@ fn main() {
             "--tags" => opts.ouvrir_tags = true,
             "--aide-modale" => opts.ouvrir_aide = true,
             "--clair" => opts.forcer_clair = true,
+            "--sombre" => opts.forcer_sombre = true,
+            "--theme" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.style_theme_initial = match s.to_ascii_lowercase().as_str() {
+                        "classique" | "binamp" => Some(StyleTheme::Classique),
+                        "papier" | "paper" => Some(StyleTheme::Papier),
+                        _ => None,
+                    };
+                }
+            }
             "--ms" => opts.forcer_ms = true,
             "--fx" | "--fx-tous" => opts.ouvrir_effets = true,
             "--fx-selecteur" => opts.ouvrir_selecteur_fx = true,

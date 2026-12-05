@@ -5,7 +5,8 @@ use binamp_biblio::{
     ecrire_tags, formater_duree, scanner_metadonnees, EditionTags, MetadonneesCompletes, Piste,
 };
 use binamp_visuel::{
-    bouton_texte, cadre, ligne, ombre_portee, rect, texte, tronquer, ModeTheme, ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, rect, texte, tronquer, ModeTheme,
+    StyleTheme, ThemeBinamp, Zone,
 };
 use std::path::PathBuf;
 use toile::{Couleur, Image, Toile};
@@ -231,17 +232,29 @@ pub fn peindre_modale_tags(
     );
     geo.boite = boite;
 
-    // Légère ombre portée multi-couches sous la modale
-    ombre_portee(img, rep, boite, clair);
-    cadre(img, rep, boite, theme.surface, theme.bord_fort, 1.0);
-    rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    ombre_portee_theme(img, rep, theme, boite);
+    cadre_theme(img, rep, theme, boite, theme.surface, theme.bord_fort, 1.2, theme.rayon_panneau);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    }
 
     let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
 
     // En-tête modale
     let ent = Zone::new(boite.x, boite.y + 2.0, boite.l, 32.0);
-    rect(img, rep, ent, theme.surface_haute);
-    ligne(img, rep, ent.x, ent.bas(), ent.droite(), ent.bas(), theme.bord, 1.0);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, ent, theme.surface_haute);
+    }
+    ligne(
+        img,
+        rep,
+        ent.x + if theme.style == StyleTheme::Papier { 12.0 } else { 0.0 },
+        ent.bas(),
+        ent.droite() - if theme.style == StyleTheme::Papier { 12.0 } else { 0.0 },
+        ent.bas(),
+        theme.bord,
+        1.0,
+    );
     texte(
         toile,
         img,
@@ -481,13 +494,26 @@ pub fn peindre_modale_aide(
     let mh = 392.0_f32.min(ecran.h - 48.0);
     let boite = Zone::new((ecran.l - mw) * 0.5, (ecran.h - mh) * 0.5, mw, mh);
 
-    ombre_portee(img, rep, boite, clair);
-    cadre(img, rep, boite, theme.surface, theme.bord_fort, 1.0);
-    rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    ombre_portee_theme(img, rep, theme, boite);
+    cadre_theme(img, rep, theme, boite, theme.surface, theme.bord_fort, 1.2, theme.rayon_panneau);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    }
 
     let ent = Zone::new(boite.x, boite.y + 2.0, boite.l, 32.0);
-    rect(img, rep, ent, theme.surface_haute);
-    ligne(img, rep, ent.x, ent.bas(), ent.droite(), ent.bas(), theme.bord, 1.0);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, ent, theme.surface_haute);
+    }
+    ligne(
+        img,
+        rep,
+        ent.x + if theme.style == StyleTheme::Papier { 12.0 } else { 0.0 },
+        ent.bas(),
+        ent.droite() - if theme.style == StyleTheme::Papier { 12.0 } else { 0.0 },
+        ent.bas(),
+        theme.bord,
+        1.0,
+    );
     texte(
         toile,
         img,

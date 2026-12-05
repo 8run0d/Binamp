@@ -2,7 +2,7 @@
 //! textures ergonomiques micro-perforées, boutons pleins au survol vif et typographie
 //! embarquée (Hanken Grotesk + chasse fixe).
 
-use crate::theme::{BudgetGraphique, ModeTheme, ThemeBinamp};
+use crate::theme::{BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
 use glam::{Vec2, Vec3};
 use toile::{Boite, Couleur, Disque, Image, Melange, StyleTexte, Toile};
 
@@ -78,6 +78,69 @@ pub fn cadre(img: &mut Image, rep: u32, z: Zone, fond: Couleur, bord: Couleur, e
     });
 }
 
+/// Rectangle plein aux coins arrondis (rayon en pixels CSS).
+#[inline]
+pub fn rect_arrondi(img: &mut Image, rep: u32, z: Zone, fond: Couleur, rayon: f32) {
+    img.boite(Boite {
+        rect: [z.x, z.y, z.l, z.h],
+        fond,
+        bord: Couleur::TRANSPARENT,
+        forme: [0.0, rayon.max(0.0)],
+        repere: rep,
+    });
+}
+
+/// Cadre aux coins arrondis avec bordure nette de `ep` pixels.
+#[inline]
+pub fn cadre_arrondi(
+    img: &mut Image,
+    rep: u32,
+    z: Zone,
+    fond: Couleur,
+    bord: Couleur,
+    ep: f32,
+    rayon: f32,
+) {
+    img.boite(Boite {
+        rect: [z.x, z.y, z.l, z.h],
+        fond,
+        bord,
+        forme: [ep, rayon.max(0.0)],
+        repere: rep,
+    });
+}
+
+/// Cadre qui s'adapte automatiquement au thème actif (`Binamp Classique` = angles droits,
+/// `Papier` = coins arrondis proportionnés).
+#[inline]
+pub fn cadre_theme(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    fond: Couleur,
+    bord: Couleur,
+    ep: f32,
+    rayon_base: f32,
+) {
+    let r = theme.rayon_boite(z.l, z.h, rayon_base);
+    cadre_arrondi(img, rep, z, fond, bord, ep, r);
+}
+
+/// Rectangle plein qui s'adapte automatiquement au thème actif.
+#[inline]
+pub fn rect_theme(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    fond: Couleur,
+    rayon_base: f32,
+) {
+    let r = theme.rayon_boite(z.l, z.h, rayon_base);
+    rect_arrondi(img, rep, z, fond, r);
+}
+
 /// Segment droit 2D dans le repère écran.
 #[inline]
 pub fn ligne(img: &mut Image, rep: u32, x0: f32, y0: f32, x1: f32, y1: f32, c: Couleur, ep: f32) {
@@ -92,9 +155,22 @@ pub fn coins_visee(img: &mut Image, rep: u32, z: Zone, c: Couleur, taille: f32, 
     let _ = (img, rep, z, c, taille, ep);
 }
 
-/// Châssis matériel sobre : fond, bordure externe, fin biseau supérieur éclairé
-/// et lèvre inférieure ombrée (lumière venant du haut).
+/// Châssis matériel sobre : en `Binamp Classique`, fond droit avec fin biseau supérieur
+/// et lèvre inférieure ; en `Papier`, fiche papier arrondie avec ombre douce d'encre.
 pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, fond: Couleur) {
+    if theme.style == StyleTheme::Papier {
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_panneau);
+        // Légère ombre portée imprimée façon fiche posée sur la table
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(z.x + 2.0, z.y + 2.5, z.l, z.h),
+            theme.ombre_encre.alpha(0.32),
+            r,
+        );
+        cadre_arrondi(img, rep, z, fond, theme.bord, 1.15, r);
+        return;
+    }
     cadre(img, rep, z, fond, theme.bord, 1.0);
     if z.l <= 2.0 || z.h <= 2.0 {
         return;
@@ -167,7 +243,7 @@ pub fn grip_perfore(
     rangees: usize,
     quinconce: bool,
 ) {
-    if colonnes == 0 || rangees == 0 || z.l < 4.0 || z.h < 4.0 {
+    if theme.style == StyleTheme::Papier || colonnes == 0 || rangees == 0 || z.l < 4.0 || z.h < 4.0 {
         return;
     }
     let clair = theme.mode == ModeTheme::Clair;
@@ -241,8 +317,15 @@ pub fn poignet_redim_perfore(
     theme: &ThemeBinamp,
     coin_bas_droite: [f32; 2],
 ) {
-    let clair = theme.mode == ModeTheme::Clair;
     let [x1, y1] = coin_bas_droite;
+    if theme.style == StyleTheme::Papier {
+        // Deux fins traits obliques d'encre douce dans le coin bas-droit (sobre et lisible)
+        let c = theme.texte_discret.alpha(0.65);
+        ligne(img, rep, x1 - 11.0, y1 - 4.0, x1 - 4.0, y1 - 11.0, c, 1.15);
+        ligne(img, rep, x1 - 7.0, y1 - 4.0, x1 - 4.0, y1 - 7.0, c, 1.15);
+        return;
+    }
+    let clair = theme.mode == ModeTheme::Clair;
     let marge = 3.5_f32;
     let pas = 3.3_f32;
     let r = 0.82_f32;
@@ -363,8 +446,26 @@ pub fn ombre_portee(img: &mut Image, rep: u32, z: Zone, clair: bool) {
     }
 }
 
+/// Ombre portée adaptée au thème actif :
+/// - `Binamp Classique` : ombre multi-couches douce.
+/// - `Papier` : ombre d'imprimerie nette décalée (style affiche / Timplanning).
+pub fn ombre_portee_theme(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone) {
+    if theme.style == StyleTheme::Papier {
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_panneau);
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(z.x + 4.5, z.y + 5.0, z.l, z.h),
+            theme.ombre_encre,
+            r,
+        );
+        return;
+    }
+    ombre_portee(img, rep, z, theme.mode == ModeTheme::Clair);
+}
+
 /// Légère lueur douce (glow) autour d'un élément couleur d'accent (bouton, indicateur,
-/// barre ou repère), pilotée par `theme.glow_accent` et désactivée en budget Sobre.
+/// barre ou repère), pilotée par `theme.glow_accent` et désactivée en budget Sobre ou thème Papier.
 pub fn lueur_rect(
     img: &mut Image,
     rep: u32,
@@ -373,6 +474,9 @@ pub fn lueur_rect(
     couleur: Couleur,
     intensite: f32,
 ) {
+    if theme.style == StyleTheme::Papier {
+        return;
+    }
     let g = (theme.glow_accent * intensite).clamp(0.0, 1.2);
     if g <= 0.02 || theme.budget == BudgetGraphique::Sobre || z.l <= 0.5 || z.h <= 0.5 {
         return;
@@ -397,8 +501,7 @@ pub fn lueur_rect(
     }
 }
 
-/// Onglet / bascule minimaliste : fond neutre (ou très léger), fin repère bas couleur d'accent
-/// quand il est actif (avec lueur douce), survol vif. Évite la surcharge de pavés rouges concurrents.
+/// Onglet / bascule : minimaliste droit en `Binamp Classique`, pastille papier arrondie en `Papier`.
 #[allow(clippy::too_many_arguments)]
 pub fn onglet_minimal(
     toile: &mut Toile,
@@ -411,6 +514,54 @@ pub fn onglet_minimal(
     survole: bool,
     densite: f32,
 ) {
+    if theme.style == StyleTheme::Papier {
+        let r = theme.rayon_boite(z.l, z.h, 8.0);
+        let (fond, bord, encre) = if survole {
+            (theme.bouton_survol, theme.accent, theme.bouton_texte_survol)
+        } else if actif {
+            (theme.surface_haute, theme.bord_fort, theme.texte)
+        } else {
+            (Couleur::TRANSPARENT, Couleur::TRANSPARENT, theme.texte_secondaire)
+        };
+        if fond != Couleur::TRANSPARENT || bord != Couleur::TRANSPARENT {
+            cadre_arrondi(img, rep, z, fond, bord, if actif { 1.1 } else { 0.0 }, r);
+        }
+        if actif && !survole && z.l >= 28.0 {
+            // Petit point d'encre accent discret au bord gauche de l'onglet actif
+            img.disque(
+                Disque::plein([z.x + 6.0, z.y + z.h * 0.5], 2.2, theme.accent, rep),
+                Melange::Normal,
+            );
+            let z_txt = Zone::new(z.x + 6.0, z.y, (z.l - 6.0).max(8.0), z.h);
+            texte_centre(
+                toile,
+                img,
+                rep,
+                libelle,
+                &theme.police_sans,
+                9.8,
+                700.0,
+                z_txt,
+                encre,
+                densite,
+            );
+        } else {
+            texte_centre(
+                toile,
+                img,
+                rep,
+                libelle,
+                &theme.police_sans,
+                9.8,
+                if actif { 700.0 } else { 600.0 },
+                z,
+                encre,
+                densite,
+            );
+        }
+        return;
+    }
+
     let (fond, encre) = if survole {
         (theme.bouton_survol, theme.bouton_texte_survol)
     } else if actif {
@@ -443,7 +594,7 @@ pub fn onglet_minimal(
     );
 }
 
-/// Bouton militaire plein, sans arrondi, survol très vif et glow accent réglable (V10.33).
+/// Bouton plein : angles droits + glow en `Binamp Classique`, pastille organique imprimée en `Papier`.
 #[allow(clippy::too_many_arguments)]
 pub fn bouton_texte(
     toile: &mut Toile,
@@ -468,8 +619,10 @@ pub fn bouton_texte(
     if actif || survole {
         lueur_rect(img, rep, theme, z, theme.accent, if survole { 1.0 } else { 0.8 });
     }
-    cadre(img, rep, z, fond, bord, 1.0);
-    let fam = if mono {
+    let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+    let ep = if theme.style == StyleTheme::Papier { 1.1 } else { 1.0 };
+    cadre_arrondi(img, rep, z, fond, bord, ep, r);
+    let fam = if mono && theme.style != StyleTheme::Papier {
         &theme.police_mono
     } else {
         &theme.police_sans
@@ -537,7 +690,8 @@ fn bouton_icone_detacher(
     } else {
         (theme.bouton_fond, theme.texte_secondaire, theme.bord)
     };
-    cadre(img, rep, z, fond, bord, 1.0);
+    let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+    cadre_arrondi(img, rep, z, fond, bord, 1.0, r);
 
     let [cx, cy] = z.centre();
     let s = (z.l.min(z.h) * 0.28).clamp(3.6, 5.4);
@@ -574,7 +728,7 @@ fn bouton_icone_detacher(
     }
 }
 
-/// En-tête d'un panneau modulaire avec titre entre crochets, bouton icône détacher et bouton masquer.
+/// En-tête d'un panneau modulaire avec titre, bouton icône détacher et bouton masquer.
 /// Retourne `(zone_detacher, zone_masquer)`.
 #[allow(clippy::too_many_arguments)]
 pub fn entete_panneau(
@@ -589,6 +743,50 @@ pub fn entete_panneau(
     survol: Option<[f32; 2]>,
     densite: f32,
 ) -> (Zone, Zone) {
+    let bh = (z.h - 6.0).max(16.0);
+    let by = z.y + (z.h - bh) * 0.5;
+    let z_masquer = Zone::new(z.droite() - 26.0, by, 22.0, bh);
+    let z_detacher = Zone::new(z_masquer.x - 26.0, by, 22.0, bh);
+    let s_det = survol.is_some_and(|[px, py]| z_detacher.contient(px, py));
+    let s_mas = survol.is_some_and(|[px, py]| z_masquer.contient(px, py));
+
+    if theme.style == StyleTheme::Papier {
+        // En-tête papier éditorial : pastille ronde accent + titre sans crochets + fin filet en retrait
+        ligne(
+            img,
+            rep,
+            z.x + 10.0,
+            z.bas(),
+            z.droite() - 10.0,
+            z.bas(),
+            theme.bord,
+            1.0,
+        );
+        img.disque(
+            Disque::plein([z.x + 15.0, z.y + z.h * 0.5], 3.8, theme.accent, rep),
+            Melange::Normal,
+        );
+        let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+        texte(
+            toile,
+            img,
+            rep,
+            titre_propre,
+            &theme.police_sans,
+            11.5,
+            700.0,
+            z.x + 25.0,
+            z.y + (z.h - 14.0) * 0.5,
+            theme.texte,
+            densite,
+        );
+        bouton_icone_detacher(img, rep, theme, z_detacher, est_detache, s_det);
+        bouton_texte(
+            toile, img, rep, theme, z_masquer, "×", false, s_mas, false, 12.0, densite,
+        );
+        return (z_detacher, z_masquer);
+    }
+
     rect(img, rep, z, theme.surface_haute);
     let biseau_haut = if theme.mode == ModeTheme::Clair {
         Couleur([255, 255, 255, 166])
@@ -639,14 +837,6 @@ pub fn entete_panneau(
         densite,
     );
 
-    let bh = (z.h - 6.0).max(16.0);
-    let by = z.y + (z.h - bh) * 0.5;
-    let z_masquer = Zone::new(z.droite() - 26.0, by, 22.0, bh);
-    let z_detacher = Zone::new(z_masquer.x - 26.0, by, 22.0, bh);
-
-    let s_det = survol.is_some_and(|[px, py]| z_detacher.contient(px, py));
-    let s_mas = survol.is_some_and(|[px, py]| z_masquer.contient(px, py));
-
     bouton_icone_detacher(img, rep, theme, z_detacher, est_detache, s_det);
     bouton_texte(
         toile, img, rep, theme, z_masquer, "×", false, s_mas, true, 12.0, densite,
@@ -669,6 +859,46 @@ pub fn entete_modale(
     survol: Option<[f32; 2]>,
     densite: f32,
 ) -> Zone {
+    let bh = (z.h - 6.0).max(16.0);
+    let by = z.y + (z.h - bh) * 0.5;
+    let z_fermer = Zone::new(z.droite() - 26.0, by, 22.0, bh);
+    let s_fer = survol.is_some_and(|[px, py]| z_fermer.contient(px, py));
+
+    if theme.style == StyleTheme::Papier {
+        ligne(
+            img,
+            rep,
+            z.x + 12.0,
+            z.bas(),
+            z.droite() - 12.0,
+            z.bas(),
+            theme.bord,
+            1.0,
+        );
+        img.disque(
+            Disque::plein([z.x + 16.0, z.y + z.h * 0.5], 4.2, theme.accent, rep),
+            Melange::Normal,
+        );
+        let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+        texte(
+            toile,
+            img,
+            rep,
+            titre_propre,
+            &theme.police_sans,
+            12.0,
+            700.0,
+            z.x + 28.0,
+            z.y + (z.h - 14.5) * 0.5,
+            theme.texte,
+            densite,
+        );
+        bouton_texte(
+            toile, img, rep, theme, z_fermer, "×", false, s_fer, false, 12.0, densite,
+        );
+        return z_fermer;
+    }
+
     rect(img, rep, z, theme.surface_haute);
     let biseau_haut = if theme.mode == ModeTheme::Clair {
         Couleur([255, 255, 255, 166])
@@ -717,10 +947,6 @@ pub fn entete_modale(
         densite,
     );
 
-    let bh = (z.h - 6.0).max(16.0);
-    let by = z.y + (z.h - bh) * 0.5;
-    let z_fermer = Zone::new(z.droite() - 26.0, by, 22.0, bh);
-    let s_fer = survol.is_some_and(|[px, py]| z_fermer.contient(px, py));
     bouton_texte(
         toile, img, rep, theme, z_fermer, "×", false, s_fer, true, 12.0, densite,
     );

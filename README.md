@@ -1,6 +1,10 @@
-# Binamp
+<p align="center">
+  <img src="./outils/binamp.svg" alt="Binamp" width="96" />
+</p>
 
-Lecteur de musique desktop natif, rapide et modulable, dans l'esprit de Winamp.
+<h1 align="center">Binamp</h1>
+
+<p align="center">Lecteur de musique desktop natif, rapide et modulable, dans l'esprit de Winamp.</p>
 
 Double-cliquez sur un morceau, la lecture démarre instantanément. Pas de compte, pas de télémétrie, pas de requête réseau au lancement : Binamp reste un lecteur de musique léger et réactif, utilisable 100 % hors-ligne.
 
@@ -35,7 +39,7 @@ Le bouton `+` permet d'ajouter uniquement les appareils souhaités (chacun activ
 ### Interface modulable
 - Panneaux **Visualisation**, **FX** et **Playlist** affichables, masquables ou détachables en fenêtres indépendantes.
 - **Mode Léger** : mini-lecteur compact en une barre.
-- Thèmes **sombre** et **clair**, couleur d'accent libre, intensité de lueur et budget graphique réglable (`Sobre` 30 ips, `Équilibré` 60 ips, `Riche` 120 ips). Rendu mis en pause dès que la fenêtre est masquée.
+- Deux thèmes intégrés (**Binamp Classique** et **Papier**), chacun en mode **sombre** et **clair**, couleur d'accent libre, intensité de lueur et budget graphique réglable (`Sobre` 30 ips, `Équilibré` 60 ips, `Riche` 120 ips). Rendu mis en pause dès que la fenêtre est masquée.
 
 
 ## Structure du code

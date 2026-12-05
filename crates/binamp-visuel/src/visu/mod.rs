@@ -29,8 +29,8 @@ pub use jauges::{
 pub use palette::{CouleursVisu, PaletteVisu};
 pub use spectro::SpectrogrammeGpu;
 
-use crate::dessin::{cadre, rect, texte, texte_droite, Zone};
-use crate::theme::{ModeTheme, ThemeBinamp};
+use crate::dessin::{cadre_theme, rect, texte, texte_droite, Zone};
+use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use binamp_audio::TrameAnalyse;
 use serde::{Deserialize, Serialize};
 use toile::{Couleur, Image, Toile};
@@ -537,7 +537,13 @@ pub fn peindre_module_visu(
         return geo;
     }
 
-    let z_ecran = if plein_ecran { z } else { z.retrait(4.0) };
+    let z_ecran = if plein_ecran {
+        z
+    } else if theme.style == StyleTheme::Papier {
+        z.retrait(7.0)
+    } else {
+        z.retrait(4.0)
+    };
     geo.zone_ecran = z_ecran;
 
     peindre_visualiseur(
@@ -663,7 +669,7 @@ pub fn peindre_visualiseur(
     }
 
     let c = palette.couleurs(theme);
-    cadre(img, rep, z, c.fond, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, z, c.fond, theme.bord, 1.0, 8.0);
 
     let inner = z.retrait(1.0);
     match mode {

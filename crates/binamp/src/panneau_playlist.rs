@@ -2,7 +2,8 @@
 
 use binamp_biblio::{formater_duree, Playlist};
 use binamp_visuel::{
-    bouton_texte, cadre, ligne, rect, texte, texte_droite, tronquer, ModeTheme, ThemeBinamp, Zone,
+    bouton_texte, cadre_theme, ligne, rect, rect_theme, texte, texte_droite, tronquer, ModeTheme,
+    StyleTheme, ThemeBinamp, Zone,
 };
 use toile::{Couleur, Image, Toile};
 
@@ -119,15 +120,27 @@ pub fn peindre_playlist(
         );
     }
 
-    // Fond de liste adapté au climat (sombre ou clair)
-    let (fond_liste, fond_pair, fond_sel, texte_courant) = match theme.mode {
-        ModeTheme::Sombre => (
+    // Fond de liste adapté au style de thème et au climat (sombre ou clair)
+    let (fond_liste, fond_pair, fond_sel, texte_courant) = match (theme.style, theme.mode) {
+        (StyleTheme::Papier, ModeTheme::Clair) => (
+            Couleur([252, 249, 242, 255]),
+            Couleur([244, 238, 224, 255]),
+            Couleur([232, 223, 202, 255]),
+            theme.texte,
+        ),
+        (StyleTheme::Papier, ModeTheme::Sombre) => (
+            Couleur([30, 32, 38, 255]),
+            Couleur([38, 41, 48, 255]),
+            Couleur([56, 60, 70, 255]),
+            theme.texte,
+        ),
+        (StyleTheme::Classique, ModeTheme::Sombre) => (
             theme.surface_ecran,
             Couleur([11, 13, 17, 255]),
             Couleur([28, 32, 40, 255]),
             Couleur([255, 255, 255, 255]),
         ),
-        ModeTheme::Clair => (
+        (StyleTheme::Classique, ModeTheme::Clair) => (
             theme.surface_ecran,
             Couleur([210, 206, 198, 255]),
             Couleur([190, 186, 178, 255]),
@@ -138,9 +151,10 @@ pub fn peindre_playlist(
     // Champ de filtre
     let y_filtre = inner.y + bh + 6.0;
     geo.champ_filtre = Zone::new(inner.x, y_filtre, inner.l, 24.0);
-    cadre(
+    cadre_theme(
         img,
         rep,
+        theme,
         geo.champ_filtre,
         fond_liste,
         if ui.filtre_actif {
@@ -148,7 +162,8 @@ pub fn peindre_playlist(
         } else {
             theme.bord
         },
-        1.0,
+        1.1,
+        theme.rayon_bouton,
     );
     let txt_filtre = if ui.filtre.is_empty() && !ui.filtre_actif {
         "Filtrer la playlist (Ctrl+F)…"
@@ -194,7 +209,7 @@ pub fn peindre_playlist(
     let h_pied = 20.0;
     let h_liste = (inner.bas() - y_liste - h_pied - 4.0).max(32.0);
     geo.zone_liste = Zone::new(inner.x, y_liste, inner.l, h_liste);
-    cadre(img, rep, geo.zone_liste, fond_liste, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, geo.zone_liste, fond_liste, theme.bord, 1.1, 8.0);
 
     let indices = playlist.filtrer(&ui.filtre);
     let h_ligne = 28.0;
@@ -259,7 +274,15 @@ pub fn peindre_playlist(
             rect(img, rep, zl, fond);
 
             if est_courante {
-                rect(img, rep, Zone::new(zl.x, zl.y, 3.0, zl.h), theme.accent_vif);
+                let dy = if theme.style == StyleTheme::Papier { 3.0 } else { 0.0 };
+                rect_theme(
+                    img,
+                    rep,
+                    theme,
+                    Zone::new(zl.x + if theme.style == StyleTheme::Papier { 2.0 } else { 0.0 }, zl.y + dy, 3.5, (zl.h - 2.0 * dy).max(4.0)),
+                    theme.accent,
+                    2.0,
+                );
             }
 
             // Numéro ou symbole lecture

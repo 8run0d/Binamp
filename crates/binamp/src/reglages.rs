@@ -4,7 +4,8 @@
 use binamp_audio::{ReglageEffets, ReglageEq};
 use binamp_visuel::{
     BudgetGraphique, ConfigShowcase, EtatRacksFx, ModeFormeOnde, ModeTheme, ModeVisualiseur,
-    PaletteVisu, RackFxId, StyleDisque, ThemeBinamp, ACCENTS_PROPOSES, INDEX_ACCENT_DEFAUT,
+    PaletteVisu, RackFxId, StyleDisque, StyleTheme, ThemeBinamp, ACCENTS_PROPOSES,
+    INDEX_ACCENT_DEFAUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fs;
@@ -108,7 +109,7 @@ impl PanneauId {
             Self::Visu => [680.0, 320.0],
             Self::Fx => [720.0, 380.0],
             Self::Playlist => [520.0, 480.0],
-            Self::Parametres => [480.0, 380.0],
+            Self::Parametres => [480.0, 446.0],
             Self::RackEq => [660.0, 310.0],
             Self::RackSpatial => [480.0, 230.0],
             Self::RackComp => [580.0, 260.0],
@@ -212,6 +213,8 @@ fn glow_defaut() -> f32 {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReglagesBinamp {
+    #[serde(default)]
+    pub style_theme: StyleTheme,
     pub mode_theme: ModeTheme,
     pub budget: BudgetGraphique,
     pub accent_sombre: [u8; 3],
@@ -264,6 +267,7 @@ pub struct ReglagesBinamp {
 impl Default for ReglagesBinamp {
     fn default() -> Self {
         Self {
+            style_theme: StyleTheme::Classique,
             mode_theme: ModeTheme::Sombre,
             budget: BudgetGraphique::Equilibre,
             accent_sombre: ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT].sombre,
@@ -298,13 +302,29 @@ impl Default for ReglagesBinamp {
 
 impl ReglagesBinamp {
     pub fn theme(&self) -> ThemeBinamp {
-        ThemeBinamp::construire(
+        ThemeBinamp::construire_avec_style(
+            self.style_theme,
             self.mode_theme,
             self.budget,
             self.accent_sombre,
             self.accent_clair,
         )
         .avec_glow(self.glow_accent)
+    }
+
+    /// Change de famille de thème (`Binamp Classique` ↔ `Papier`) en adoptant son climat naturel
+    /// et son accent signature si aucune teinte libre personnalisée n'était choisie.
+    pub fn appliquer_style_theme(&mut self, style: StyleTheme) {
+        if self.style_theme == style {
+            return;
+        }
+        self.style_theme = style;
+        self.mode_theme = style.mode_defaut();
+        if self.teinte_libre.is_none() {
+            let def = style.accent_defaut();
+            self.accent_sombre = def.sombre;
+            self.accent_clair = def.clair;
+        }
     }
 
     pub fn appliquer_teinte_libre(&mut self, teinte_deg: f32) {
@@ -358,7 +378,9 @@ impl ReglagesBinamp {
             ModeTheme::Clair => self.accent_clair,
         };
         let hex = format!("#{r:02X}{g:02X}{b:02X}");
-        let svg = include_str!("../../../outils/binamp.svg").replace("#FF2222", &hex);
+        let svg = include_str!("../../../outils/binamp.svg")
+            .replace("#FACC15", &hex)
+            .replace("#FF2222", &hex);
         let svg_dest = icone_dir.join("binamp.svg");
         // Éviter de relancer 6× ImageMagick + kbuildsycoca6 au démarrage si l'icône est déjà à jour.
         if fs::read_to_string(&svg_dest).ok().as_deref() == Some(svg.as_str()) {

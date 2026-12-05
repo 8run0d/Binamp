@@ -8,7 +8,8 @@
 //!   4. **Tonalité** : note fondamentale instantanée (YIN) + tonalité globale & chromagramme (ébène OLED)
 
 use crate::dessin::{
-    bouton_texte, cadre, ligne, lueur_rect, rect, texte, texte_centre, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte, texte_centre,
+    Zone,
 };
 use crate::effets::{
     clic_rack_effets, peindre_corps_compresseur, peindre_corps_spatial, CurseurEffetActif,
@@ -17,7 +18,7 @@ use crate::effets::{
 use crate::eq::{
     clic_egaliseur, peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
-use crate::theme::{ModeTheme, ThemeBinamp};
+use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use crate::tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 use binamp_audio::{ReglageEffets, ReglageEq, TrameAnalyse};
 use serde::{Deserialize, Serialize};
@@ -281,6 +282,89 @@ struct PaletteRackStudio {
 
 fn palette_rack(id: RackFxId, theme: &ThemeBinamp) -> PaletteRackStudio {
     let clair = theme.mode == ModeTheme::Clair;
+    if theme.style == StyleTheme::Papier {
+        return match id {
+            RackFxId::Egaliseur => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([252, 249, 242, 255]),
+                        oreille: Couleur([238, 231, 214, 255]),
+                        bord: Couleur([192, 184, 168, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([244, 238, 224, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([40, 43, 50, 255]),
+                        oreille: Couleur([30, 32, 38, 255]),
+                        bord: Couleur([76, 80, 90, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([48, 51, 59, 255]),
+                    }
+                }
+            }
+            RackFxId::Compresseur => {
+                // Papier bleu-ardoise doux (palette Timpanu)
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([236, 240, 246, 255]),
+                        oreille: Couleur([218, 225, 236, 255]),
+                        bord: Couleur([142, 158, 184, 255]),
+                        accent: Couleur([69, 87, 124, 255]),
+                        entete: Couleur([226, 232, 242, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([36, 42, 54, 255]),
+                        oreille: Couleur([26, 31, 42, 255]),
+                        bord: Couleur([78, 92, 118, 255]),
+                        accent: Couleur([163, 187, 245, 255]),
+                        entete: Couleur([44, 52, 66, 255]),
+                    }
+                }
+            }
+            RackFxId::Spatial => {
+                // Papier ocre / ambre chaud
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([250, 242, 228, 255]),
+                        oreille: Couleur([236, 224, 204, 255]),
+                        bord: Couleur([194, 166, 132, 255]),
+                        accent: Couleur([212, 104, 18, 255]),
+                        entete: Couleur([244, 232, 214, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([48, 42, 36, 255]),
+                        oreille: Couleur([36, 31, 26, 255]),
+                        bord: Couleur([98, 84, 68, 255]),
+                        accent: Couleur([255, 157, 69, 255]),
+                        entete: Couleur([58, 50, 42, 255]),
+                    }
+                }
+            }
+            RackFxId::Tonalite => {
+                // Papier sauge / vert prairie
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([238, 245, 232, 255]),
+                        oreille: Couleur([222, 233, 214, 255]),
+                        bord: Couleur([148, 174, 134, 255]),
+                        accent: Couleur([96, 152, 46, 255]),
+                        entete: Couleur([228, 238, 220, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([34, 44, 38, 255]),
+                        oreille: Couleur([24, 32, 28, 255]),
+                        bord: Couleur([74, 96, 78, 255]),
+                        accent: Couleur([156, 222, 61, 255]),
+                        entete: Couleur([42, 54, 46, 255]),
+                    }
+                }
+            }
+        };
+    }
     match id {
         RackFxId::Egaliseur => {
             // Console graphique noire mate / papier technique sobre
@@ -607,7 +691,7 @@ fn peindre_panneau_vide_plus(
     if surv {
         lueur_rect(img, rep, theme, zb, theme.accent, 0.85);
     }
-    cadre(img, rep, zb, fond, bord, if surv { 1.5 } else { 1.0 });
+    cadre_theme(img, rep, theme, zb, fond, bord, if surv { 1.5 } else { 1.1 }, 10.0);
 
     // Gros symbole `+` vectoriel centré au-dessus de l'étiquette
     let cx = zb.x + zb.l * 0.5;
@@ -617,13 +701,18 @@ fn peindre_panneau_vide_plus(
     ligne(img, rep, cx - demi, cy, cx + demi, cy, c_plus, 3.0);
     ligne(img, rep, cx, cy - demi, cx, cy + demi, c_plus, 3.0);
 
+    let (lbl_vide, fam_vide) = if theme.style == StyleTheme::Papier {
+        ("Ajouter un rack FX", theme.police_sans.as_str())
+    } else {
+        ("[ AJOUTER UN RACK FX ]", theme.police_mono.as_str())
+    };
     texte_centre(
         toile,
         img,
         rep,
-        "[ AJOUTER UN RACK FX ]",
-        &theme.police_mono,
-        9.5,
+        lbl_vide,
+        fam_vide,
+        if theme.style == StyleTheme::Papier { 10.5 } else { 9.5 },
         700.0,
         Zone::new(zb.x + 8.0, zb.y + zb.h * 0.65, zb.l - 16.0, 18.0),
         encre,
@@ -723,9 +812,17 @@ fn peindre_selecteur_racks(
         if surv {
             lueur_rect(img, rep, theme, zc, pal.accent, 0.7);
         }
-        cadre(img, rep, zc, pal.facade, bord, if surv { 1.5 } else { 1.0 });
+        cadre_theme(img, rep, theme, zc, pal.facade, bord, if surv { 1.5 } else { 1.1 }, 8.0);
         // Bande latérale couleur de la machine physique
-        rect(img, rep, Zone::new(zc.x + 1.0, zc.y + 1.0, 4.0, (zc.h - 2.0).max(0.0)), pal.accent);
+        let dy_b = if theme.style == StyleTheme::Papier { 6.0 } else { 1.0 };
+        rect_theme(
+            img,
+            rep,
+            theme,
+            Zone::new(zc.x + 2.0, zc.y + dy_b, 4.0, (zc.h - 2.0 * dy_b).max(0.0)),
+            pal.accent,
+            2.0,
+        );
 
         let tx = zc.x + 12.0;
         let ty = zc.y + (zc.h * 0.24).max(6.0);
@@ -846,22 +943,22 @@ fn peindre_bandeau_actifs(
         } else {
             (theme.surface_ecran, theme.bord, theme.texte_secondaire)
         };
-        cadre(img, rep, zp, fond, bord, 1.0);
-        if en_vue && !surv {
+        cadre_theme(img, rep, theme, zp, fond, bord, 1.0, theme.rayon_bouton);
+        if en_vue && !surv && theme.style != StyleTheme::Papier {
             rect(img, rep, Zone::new(zp.x + 1.0, zp.bas() - 2.0, (zp.l - 2.0).max(0.0), 2.0), pal.accent);
         }
 
         let led = Zone::new(zp.x + 6.0, zp.y + (zp.h - 5.0) * 0.5, 5.0, 5.0);
-        rect(
-            img,
-            rep,
-            led,
-            if est_on {
-                if surv { theme.bouton_texte_survol } else { pal.accent }
-            } else {
-                theme.texte_discret.alpha(0.55)
-            },
-        );
+        let c_led_p = if est_on {
+            if surv { theme.bouton_texte_survol } else { pal.accent }
+        } else {
+            theme.texte_discret.alpha(0.55)
+        };
+        if theme.style == StyleTheme::Papier {
+            img.disque(Disque::plein(led.centre(), 2.8, c_led_p, rep), Melange::Normal);
+        } else {
+            rect(img, rep, led, c_led_p);
+        }
         texte(
             toile,
             img,
@@ -977,11 +1074,15 @@ fn peindre_rack_complet(
     let clair = theme.mode == ModeTheme::Clair;
     let actif = audio_actif(id, eq, effets);
 
-    // Châssis 19" complet
-    cadre(img, rep, z, pal.facade, pal.bord, 1.0);
+    // Châssis 19" complet (arrondi sobre en thème Papier)
+    cadre_theme(img, rep, theme, z, pal.facade, pal.bord, 1.1, 8.0);
 
     // Oreilles de fixation 19" (gauche et droite) avec vis aux 4 coins si largeur suffisante
-    let w_oreille = if z.l >= 240.0 { 11.0 } else { 0.0 };
+    let w_oreille = if z.l >= 240.0 && theme.style != StyleTheme::Papier {
+        11.0
+    } else {
+        0.0
+    };
     if w_oreille > 0.0 {
         let z_og = Zone::new(z.x + 1.0, z.y + 1.0, w_oreille, (z.h - 2.0).max(0.0));
         let z_od = Zone::new(z.droite() - w_oreille - 1.0, z.y + 1.0, w_oreille, (z.h - 2.0).max(0.0));
@@ -1008,7 +1109,7 @@ fn peindre_rack_complet(
     }
 
     // Filet supérieur lumineux propre à la machine quand active
-    if actif {
+    if actif && theme.style != StyleTheme::Papier {
         let filet = Zone::new(z_facade.x, z_facade.y, z_facade.l, 2.0);
         lueur_rect(img, rep, theme, filet, pal.accent, 0.55);
         rect(img, rep, filet, pal.accent);
@@ -1017,12 +1118,28 @@ fn peindre_rack_complet(
     // En-tête sérigraphié du rack
     let h_ent = 22.0;
     let z_ent = Zone::new(z_facade.x, z_facade.y + 2.0, z_facade.l, h_ent);
-    rect(img, rep, z_ent, pal.entete);
-    ligne(img, rep, z_ent.x, z_ent.bas(), z_ent.droite(), z_ent.bas(), pal.bord, 1.0);
+    if theme.style == StyleTheme::Papier {
+        ligne(
+            img,
+            rep,
+            z_ent.x + 8.0,
+            z_ent.bas(),
+            z_ent.droite() - 8.0,
+            z_ent.bas(),
+            pal.bord,
+            1.0,
+        );
+    } else {
+        rect(img, rep, z_ent, pal.entete);
+        ligne(img, rep, z_ent.x, z_ent.bas(), z_ent.droite(), z_ent.bas(), pal.bord, 1.0);
+    }
 
     // LED d'alimentation de l'appareil
     let led = Zone::new(z_ent.x + 8.0, z_ent.y + (h_ent - 6.0) * 0.5, 6.0, 6.0);
-    if actif {
+    if theme.style == StyleTheme::Papier {
+        let c_led = if actif { pal.accent } else { theme.texte_discret.alpha(0.45) };
+        img.disque(Disque::plein(led.centre(), 3.4, c_led, rep), Melange::Normal);
+    } else if actif {
         lueur_rect(img, rep, theme, led, pal.accent, 0.85);
         rect(img, rep, led, pal.accent);
     } else {
@@ -1088,8 +1205,13 @@ fn peindre_rack_complet(
         rx -= 6.0;
     }
 
-    // Titre de la machine sérigraphié
-    let titre = format!("[ {} ]", id.titre_rack(eq.mode_bandes.nb_bandes()));
+    // Titre de la machine sérigraphié (sans crochets en thème Papier)
+    let nom_rack = id.titre_rack(eq.mode_bandes.nb_bandes());
+    let (titre, fam_t, taille_t) = if theme.style == StyleTheme::Papier {
+        (nom_rack, theme.police_sans.as_str(), 10.0)
+    } else {
+        (format!("[ {nom_rack} ]"), theme.police_mono.as_str(), 9.0)
+    };
     let x_titre = led.droite() + 7.0;
     if rx > x_titre + 32.0 {
         texte(
@@ -1097,11 +1219,11 @@ fn peindre_rack_complet(
             img,
             rep,
             &titre,
-            &theme.police_mono,
-            9.0,
+            fam_t,
+            taille_t,
             700.0,
             x_titre,
-            z_ent.y + (h_ent - 11.0) * 0.5,
+            z_ent.y + (h_ent - 11.5) * 0.5,
             if actif { theme.texte } else { theme.texte_secondaire },
             densite,
         );

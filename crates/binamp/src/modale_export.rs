@@ -5,8 +5,8 @@
 
 use binamp_audio::FormatExportAudio;
 use binamp_visuel::{
-    bouton_texte, cadre, entete_modale, ligne, ombre_portee, onglet_minimal, rect, texte,
-    texte_centre, ModeTheme, ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_theme, entete_modale, ligne, ombre_portee_theme, onglet_minimal,
+    rect, texte, texte_centre, ModeTheme, StyleTheme, ThemeBinamp, Zone,
 };
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -115,9 +115,11 @@ pub fn peindre_modale_export(
     let boite = Zone::new((ecran.l - mw) * 0.5, (ecran.h - mh) * 0.5, mw, mh);
     geo.boite = boite;
 
-    ombre_portee(img, rep, boite, clair);
-    cadre(img, rep, boite, theme.surface, theme.bord_fort, 1.0);
-    rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    ombre_portee_theme(img, rep, theme, boite);
+    cadre_theme(img, rep, theme, boite, theme.surface, theme.bord_fort, 1.2, theme.rayon_panneau);
+    if theme.style != StyleTheme::Papier {
+        rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+    }
 
     let z_ent = Zone::new(boite.x, boite.y + 2.0, boite.l, 28.0);
     geo.fermer = entete_modale(

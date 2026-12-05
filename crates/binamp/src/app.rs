@@ -34,16 +34,17 @@ use binamp_audio::{
 };
 use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
-    bouton_texte, cadre, cadre_materiel, clic_droit_panneau_fx, clic_panneau_fx,
+    bouton_texte, cadre, cadre_materiel, cadre_theme, clic_droit_panneau_fx, clic_panneau_fx,
     clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur,
     glisser_potard_effet, grip_perfore, ligne, lueur_rect, molette_egaliseur, molette_rack_effets,
-    ombre_portee, onglet_minimal, peindre_barre_legere, peindre_logo_binamp, peindre_module_visu,
-    peindre_panneau_fx, peindre_rack_fx_seul, peindre_transport, poignet_redim_perfore, rect,
-    texte, texte_centre, valeur_norm_effet, ActionEq, ActionPanneauFx, AffichageRackFx,
-    BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
-    EtatVisualiseur, GeometrieLegere, GeometriePanneauFx, GeometrieRackSeul, GeometrieTransport,
-    GeometrieVisu, ModeFormeOnde, ModeRotationVisu, ModeTheme, ModeVisualiseur, OptionsDisque,
-    PaletteVisu, RackFxId, ThemeBinamp, Zone, ACCENTS_PROPOSES,
+    ombre_portee_theme, onglet_minimal, peindre_barre_legere, peindre_logo_binamp,
+    peindre_module_visu, peindre_panneau_fx, peindre_rack_fx_seul, peindre_transport,
+    poignet_redim_perfore, rect, rect_theme, texte, texte_centre, valeur_norm_effet, ActionEq,
+    ActionPanneauFx, AffichageRackFx, BudgetGraphique, CurseurEffetActif, CurseurEqActif,
+    DonneesTransport, EtatDisque, EtatRacksFx, EtatVisualiseur, GeometrieLegere,
+    GeometriePanneauFx, GeometrieRackSeul, GeometrieTransport, GeometrieVisu, ModeFormeOnde,
+    ModeRotationVisu, ModeTheme, ModeVisualiseur, OptionsDisque, PaletteVisu, RackFxId, StyleTheme,
+    ThemeBinamp, Zone,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -73,6 +74,8 @@ pub struct OptionsApp {
     pub ouvrir_tags: bool,
     pub ouvrir_aide: bool,
     pub forcer_clair: bool,
+    pub forcer_sombre: bool,
+    pub style_theme_initial: Option<StyleTheme>,
     pub forcer_riche: bool,
     pub forcer_ms: bool,
     pub ouvrir_effets: bool,
@@ -262,8 +265,14 @@ impl BinampApp {
         if opts.forcer_leger {
             reglages.mode_leger = true;
         }
+        if let Some(st) = opts.style_theme_initial {
+            reglages.appliquer_style_theme(st);
+        }
         if opts.forcer_clair {
             reglages.mode_theme = ModeTheme::Clair;
+        }
+        if opts.forcer_sombre {
+            reglages.mode_theme = ModeTheme::Sombre;
         }
         if opts.forcer_riche {
             reglages.budget = BudgetGraphique::Riche;
@@ -2105,26 +2114,44 @@ impl BinampApp {
         let z = Zone::new(0.0, 0.0, w, h);
         rect(img, rep, z, self.theme.surface);
         ligne(img, rep, 0.0, h, w, h, self.theme.bord_fort, 1.0);
-        // Repère vertical d'accent (avec glow) + logotype ondelette large et tassé sur fond transparent
-        let z_rep_haut = Zone::new(0.0, 0.0, 4.0, h);
-        lueur_rect(img, rep, &self.theme, z_rep_haut, self.theme.accent, 0.75);
-        rect(img, rep, z_rep_haut, self.theme.accent);
+        // Repère vertical d'accent en Classique ; en Papier, identité épurée sans bande militaire
+        if self.theme.style != StyleTheme::Papier {
+            let z_rep_haut = Zone::new(0.0, 0.0, 4.0, h);
+            lueur_rect(img, rep, &self.theme, z_rep_haut, self.theme.accent, 0.75);
+            rect(img, rep, z_rep_haut, self.theme.accent);
+        }
         peindre_logo_binamp(img, rep, &self.theme, Zone::new(10.0, 6.0, 30.0, 22.0));
 
-        // Logotype typographique BINAMP
-        texte(
-            toile,
-            img,
-            rep,
-            "BINAMP",
-            &self.theme.police_mono,
-            13.5,
-            700.0,
-            46.0,
-            9.0,
-            self.theme.texte,
-            densite,
-        );
+        // Logotype typographique (mono technique en Classique, éditorial sans-serif en Papier)
+        if self.theme.style == StyleTheme::Papier {
+            texte(
+                toile,
+                img,
+                rep,
+                "Binamp",
+                &self.theme.police_sans,
+                15.0,
+                700.0,
+                46.0,
+                8.0,
+                self.theme.texte,
+                densite,
+            );
+        } else {
+            texte(
+                toile,
+                img,
+                rep,
+                "BINAMP",
+                &self.theme.police_mono,
+                13.5,
+                700.0,
+                46.0,
+                9.0,
+                self.theme.texte,
+                densite,
+            );
+        }
 
         let sur = |zone: Zone| self.survol.is_some_and(|[px, py]| zone.contient(px, py));
         let bh = 22.0;
@@ -2174,8 +2201,15 @@ impl BinampApp {
                 || (pid == PanneauId::Fx && (fx_traitement_actif || rack_fx_detache))
             {
                 let z_dot = Zone::new(zb.droite() - 5.0, zb.y + 3.0, 3.0, 3.0);
-                lueur_rect(img, rep, &self.theme, z_dot, self.theme.accent, 0.85);
-                rect(img, rep, z_dot, self.theme.accent);
+                if self.theme.style == StyleTheme::Papier {
+                    img.disque(
+                        Disque::plein(z_dot.centre(), 2.2, self.theme.accent, rep),
+                        Melange::Normal,
+                    );
+                } else {
+                    lueur_rect(img, rep, &self.theme, z_dot, self.theme.accent, 0.85);
+                    rect(img, rep, z_dot, self.theme.accent);
+                }
             }
             match pid {
                 PanneauId::Visu => gh.visu = zb,
@@ -2237,7 +2271,7 @@ impl BinampApp {
                 lueur_rect(img, rep, &self.theme, gh.params, self.theme.accent, 0.75);
             }
             if fond_p.0[3] > 0 {
-                rect(img, rep, gh.params, fond_p);
+                rect_theme(img, rep, &self.theme, gh.params, fond_p, self.theme.rayon_bouton);
             }
             // Icône engrenage vectorielle (centrée en mode compact, à gauche du texte sinon)
             let gcx = if w_params > 36.0 {
@@ -2296,8 +2330,12 @@ impl BinampApp {
                     Couleur([52, 224, 148, 255])
                 };
                 let z_led = Zone::new(gh.params.droite() - 6.0, gh.params.y + 3.0, 4.0, 4.0);
-                lueur_rect(img, rep, &self.theme, z_led, c_led, 0.9);
-                rect(img, rep, z_led, c_led);
+                if self.theme.style == StyleTheme::Papier {
+                    img.disque(Disque::plein(z_led.centre(), 2.6, c_led, rep), Melange::Normal);
+                } else {
+                    lueur_rect(img, rep, &self.theme, z_led, c_led, 0.9);
+                    rect(img, rep, z_led, c_led);
+                }
             }
         }
 
@@ -2323,7 +2361,7 @@ impl BinampApp {
                 lueur_rect(img, rep, &self.theme, gh.leger, self.theme.accent, 0.75);
             }
             if fond_l.0[3] > 0 {
-                rect(img, rep, gh.leger, fond_l);
+                rect_theme(img, rep, &self.theme, gh.leger, fond_l, self.theme.rayon_bouton);
             }
             // Icône vectorielle : petit cadre de fenêtre avec barre supérieure pleine + flèche de repli
             let ix = gh.leger.x + 6.0;
@@ -2402,7 +2440,7 @@ impl BinampApp {
             Couleur([0, 0, 0, if clair { 44 } else { 108 }]),
         );
         let mw = 480.0_f32.min((w - 32.0).max(260.0));
-        let h_cible = if self.reglages.reseau_autorise { 392.0_f32 } else { 362.0_f32 };
+        let h_cible = if self.reglages.reseau_autorise { 446.0_f32 } else { 416.0_f32 };
         let mh = h_cible.min((h - 32.0).max(220.0));
         let base_x = (w - mw) * 0.5;
         let base_y = (h - mh) * 0.5;
@@ -2413,14 +2451,25 @@ impl BinampApp {
         let z_pan = Zone::new(px, py, mw, mh);
         self.geo_boite_params = z_pan;
 
-        ombre_portee(image, rep, z_pan, clair);
-        cadre(image, rep, z_pan, self.theme.surface, self.theme.bord_fort, 1.0);
-        rect(
+        ombre_portee_theme(image, rep, &self.theme, z_pan);
+        cadre_theme(
             image,
             rep,
-            Zone::new(z_pan.x, z_pan.y, z_pan.l, 2.0),
-            self.theme.accent,
+            &self.theme,
+            z_pan,
+            self.theme.surface,
+            self.theme.bord_fort,
+            1.2,
+            self.theme.rayon_panneau,
         );
+        if self.theme.style != StyleTheme::Papier {
+            rect(
+                image,
+                rep,
+                Zone::new(z_pan.x, z_pan.y, z_pan.l, 2.0),
+                self.theme.accent,
+            );
+        }
         let z_ent = Zone::new(z_pan.x, z_pan.y + 2.0, z_pan.l, 28.0);
         let z_fermer = entete_modale(
             toile,
@@ -2514,6 +2563,14 @@ impl BinampApp {
     }
 
     fn traiter_clic_parametres(&mut self, geo: &GeometrieParametres, x: f32, y: f32) -> bool {
+        for (zb, st) in geo.boutons_style {
+            if zb.contient(x, y) {
+                self.reglages.appliquer_style_theme(st);
+                self.rafraichir_theme();
+                self.notifier_statut(format!("THÈME : {}", st.etiquette()));
+                return true;
+            }
+        }
         for (zb, m) in geo.boutons_mode {
             if zb.contient(x, y) {
                 self.reglages.mode_theme = m;
@@ -2528,7 +2585,8 @@ impl BinampApp {
         }
         for (zp, idx) in &geo.pastilles_accent {
             if zp.contient(x, y) {
-                let p = ACCENTS_PROPOSES[*idx];
+                let accents = self.reglages.style_theme.accents();
+                let p = accents[*idx % accents.len()];
                 self.reglages.accent_sombre = p.sombre;
                 self.reglages.accent_clair = p.clair;
                 self.reglages.teinte_libre = None;
@@ -3397,8 +3455,17 @@ impl Application for BinampApp {
             let bw = 380.0_f32.min((w - 40.0).max(200.0));
             let bh = 52.0;
             let zb = Zone::new((w - bw) * 0.5, (h - bh) * 0.5, bw, bh);
-            ombre_portee(image, rep, zb, clair);
-            cadre(image, rep, zb, self.theme.surface, self.theme.accent, 1.5);
+            ombre_portee_theme(image, rep, &self.theme, zb);
+            cadre_theme(
+                image,
+                rep,
+                &self.theme,
+                zb,
+                self.theme.surface,
+                self.theme.accent,
+                1.5,
+                self.theme.rayon_panneau,
+            );
             texte_centre(
                 toile,
                 image,

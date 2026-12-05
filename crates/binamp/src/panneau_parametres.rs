@@ -1,18 +1,19 @@
 //! Panneau Paramètres épuré avec icônes vectorielles :
-//! 1. Apparence (Climat sombre/clair + Lueur, Couleur d'accent, Budget graphique 3 crans)
-//! 2. Lecteur (Playlist au démarrage + Réancrer les panneaux)
+//! 1. Apparence (Thème Binamp Classique / Papier, Climat sombre/clair + Lueur, Couleur d'accent, Budget graphique)
+//! 2. Lecteur & Fenêtres (Playlist au démarrage + Réancrer les panneaux)
 //! 3. Réseau & Mises à jour (Hors-ligne total / Réseau autorisé, MAJ auto, Ignorer, Vérifier/Installer)
 
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::reglages::{tsl_vers_rvb, ReglagesBinamp};
 use binamp_visuel::{
-    bouton_texte, cadre, ligne, lueur_rect, rect, texte, texte_centre, BudgetGraphique, ModeTheme,
-    ThemeBinamp, Zone, ACCENTS_PROPOSES,
+    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte, texte_centre,
+    BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp, Zone,
 };
 use toile::{Couleur, Disque, Image, Melange, Toile};
 
 #[derive(Clone, Debug, Default)]
 pub struct GeometrieParametres {
+    pub boutons_style: [(Zone, StyleTheme); 2],
     pub boutons_mode: [(Zone, ModeTheme); 2],
     pub barre_budget: Zone,
     pub pastilles_accent: Vec<(Zone, usize)>,
@@ -47,6 +48,8 @@ pub fn budget_depuis_x(barre: Zone, x: f32) -> BudgetGraphique {
 
 #[derive(Clone, Copy)]
 enum IconeParam {
+    Classique,
+    Papier,
     Lune,
     Soleil,
     Liste,
@@ -70,6 +73,38 @@ fn peindre_icone_param(
     fond_bouton: Couleur,
 ) {
     match icone {
+        IconeParam::Classique => {
+            // Petit châssis technique + forme d'onde Binamp stylisée
+            cadre(
+                img,
+                rep,
+                Zone::new(cx - 5.2, cy - 4.0, 10.4, 8.0),
+                Couleur::TRANSPARENT,
+                encre,
+                1.1,
+            );
+            ligne(img, rep, cx - 3.6, cy + 0.5, cx - 1.5, cy + 0.5, encre, 1.2);
+            ligne(img, rep, cx - 1.5, cy + 0.5, cx, cy - 2.3, encre, 1.25);
+            ligne(img, rep, cx, cy - 2.3, cx + 1.5, cy + 2.1, encre, 1.25);
+            ligne(img, rep, cx + 1.5, cy + 2.1, cx + 3.6, cy + 0.5, encre, 1.2);
+        }
+        IconeParam::Papier => {
+            // Feuille de papier au coin supérieur droit plié
+            let x0 = cx - 4.0;
+            let x1 = cx + 4.0;
+            let y0 = cy - 4.8;
+            let y1 = cy + 4.8;
+            let pli = 2.8;
+            ligne(img, rep, x0, y0, x1 - pli, y0, encre, 1.15);
+            ligne(img, rep, x1 - pli, y0, x1, y0 + pli, encre, 1.15);
+            ligne(img, rep, x1, y0 + pli, x1, y1, encre, 1.15);
+            ligne(img, rep, x1, y1, x0, y1, encre, 1.15);
+            ligne(img, rep, x0, y1, x0, y0, encre, 1.15);
+            ligne(img, rep, x1 - pli, y0, x1 - pli, y0 + pli, encre, 1.0);
+            ligne(img, rep, x1 - pli, y0 + pli, x1, y0 + pli, encre, 1.0);
+            ligne(img, rep, x0 + 1.8, cy + 0.6, x1 - 1.8, cy + 0.6, encre, 0.95);
+            ligne(img, rep, x0 + 1.8, cy + 2.6, x1 - 2.6, cy + 2.6, encre, 0.95);
+        }
         IconeParam::Lune => {
             img.disque(Disque::plein([cx, cy], 4.6, encre, rep), Melange::Normal);
             img.disque(
@@ -249,9 +284,23 @@ fn bouton_icone_sobre(
         encre
     };
 
-    cadre(img, rep, z, fond, bord, if actif { 1.3 } else { 1.0 });
-    if actif && active_inter {
-        rect(img, rep, Zone::new(z.x + 1.0, z.bas() - 2.0, (z.l - 2.0).max(0.0), 2.0), theme.accent);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z,
+        fond,
+        bord,
+        if actif { 1.4 } else { 1.05 },
+        theme.rayon_bouton,
+    );
+    if actif && active_inter && theme.style != StyleTheme::Papier {
+        rect(
+            img,
+            rep,
+            Zone::new(z.x + 1.0, z.bas() - 2.0, (z.l - 2.0).max(0.0), 2.0),
+            theme.accent,
+        );
     }
 
     let icx = z.x + 13.0;
@@ -259,13 +308,18 @@ fn bouton_icone_sobre(
     peindre_icone_param(img, rep, icone, icx, icy, c_icone, fond);
 
     let z_txt = Zone::new(z.x + 22.0, z.y, (z.l - 25.0).max(12.0), z.h);
+    let fam = if theme.style == StyleTheme::Papier {
+        &theme.police_sans
+    } else {
+        &theme.police_mono
+    };
     texte_centre(
         toile,
         img,
         rep,
         libelle,
-        &theme.police_mono,
-        taille_txt,
+        fam,
+        if theme.style == StyleTheme::Papier { taille_txt + 0.5 } else { taille_txt },
         if actif { 700.0 } else { 600.0 },
         z_txt,
         encre,
@@ -300,6 +354,51 @@ pub fn peindre_parametres(
     let w_d = (inner.l - gap - w_g).max(80.0);
     let x_d = inner.x + w_g + gap;
 
+    // Rangée 0 : Sélecteur de Thème (Binamp Classique / Papier)
+    texte(
+        toile,
+        img,
+        rep,
+        "THÈME",
+        &theme.police_mono,
+        9.0,
+        700.0,
+        inner.x,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 15.0;
+
+    let styles = [
+        (StyleTheme::Classique, IconeParam::Classique, "BINAMP CLASSIQUE"),
+        (StyleTheme::Papier, IconeParam::Papier, "PAPIER"),
+    ];
+    for (i, (st, ic, lbl)) in styles.into_iter().enumerate() {
+        let zb = Zone::new(
+            inner.x + i as f32 * (w_g + gap),
+            cy,
+            if i == 0 { w_g } else { w_d },
+            26.0,
+        );
+        bouton_icone_sobre(
+            toile,
+            img,
+            rep,
+            theme,
+            zb,
+            ic,
+            lbl,
+            reglages.style_theme == st,
+            sur(zb),
+            true,
+            8.8,
+            densite,
+        );
+        geo.boutons_style[i] = (zb, st);
+    }
+    cy += 34.0;
+
     // Rangée 1 : Climat (gauche) + Lueur d'accent (droite) côte à côte
     texte(
         toile,
@@ -315,11 +414,16 @@ pub fn peindre_parametres(
         densite,
     );
     let pct_glow = (reglages.glow_accent.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let lbl_droite = if reglages.style_theme == StyleTheme::Papier {
+        "FINITION".to_string()
+    } else {
+        format!("LUEUR · {pct_glow}%")
+    };
     texte(
         toile,
         img,
         rep,
-        &format!("LUEUR · {pct_glow}%"),
+        &lbl_droite,
         &theme.police_mono,
         9.0,
         700.0,
@@ -354,43 +458,69 @@ pub fn peindre_parametres(
         geo.boutons_mode[i] = (zb, m);
     }
 
-    geo.bouton_glow_off = Zone::new(x_d, cy, 38.0, 24.0);
-    bouton_texte(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.bouton_glow_off,
-        "OFF",
-        reglages.glow_accent <= 0.01,
-        sur(geo.bouton_glow_off),
-        true,
-        8.5,
-        densite,
-    );
-    let x_bg = geo.bouton_glow_off.droite() + 6.0;
-    geo.barre_glow = Zone::new(x_bg, cy, (inner.droite() - x_bg).max(50.0), 24.0);
-    cadre(
-        img,
-        rep,
-        geo.barre_glow,
-        theme.surface_ecran,
-        if sur(geo.barre_glow) { theme.accent } else { theme.bord },
-        1.0,
-    );
-    let ig = geo.barre_glow.retrait(3.0);
-    let norm_g = reglages.glow_accent.clamp(0.0, 1.0);
-    if norm_g > 0.01 {
-        rect(
+    if reglages.style_theme == StyleTheme::Papier {
+        let z_fin = Zone::new(x_d, cy, w_d, 24.0);
+        cadre_theme(
             img,
             rep,
-            Zone::new(ig.x, ig.y, ig.l * norm_g, ig.h),
-            theme.accent.alpha(0.85),
+            theme,
+            z_fin,
+            theme.surface_ecran,
+            theme.bord,
+            1.0,
+            theme.rayon_bouton,
         );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            "Encre mate · sans lueur",
+            &theme.police_sans,
+            9.2,
+            500.0,
+            z_fin,
+            theme.texte_discret,
+            densite,
+        );
+    } else {
+        geo.bouton_glow_off = Zone::new(x_d, cy, 38.0, 24.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_glow_off,
+            "OFF",
+            reglages.glow_accent <= 0.01,
+            sur(geo.bouton_glow_off),
+            true,
+            8.5,
+            densite,
+        );
+        let x_bg = geo.bouton_glow_off.droite() + 6.0;
+        geo.barre_glow = Zone::new(x_bg, cy, (inner.droite() - x_bg).max(50.0), 24.0);
+        cadre(
+            img,
+            rep,
+            geo.barre_glow,
+            theme.surface_ecran,
+            if sur(geo.barre_glow) { theme.accent } else { theme.bord },
+            1.0,
+        );
+        let ig = geo.barre_glow.retrait(3.0);
+        let norm_g = reglages.glow_accent.clamp(0.0, 1.0);
+        if norm_g > 0.01 {
+            rect(
+                img,
+                rep,
+                Zone::new(ig.x, ig.y, ig.l * norm_g, ig.h),
+                theme.accent.alpha(0.85),
+            );
+        }
     }
     cy += 34.0;
 
-    // Couleur d'accent (pastilles + spectre continu)
+    // Couleur d'accent (pastilles propres au thème actif + spectre continu)
     texte(
         toile,
         img,
@@ -405,9 +535,10 @@ pub fn peindre_parametres(
         densite,
     );
     cy += 15.0;
-    let nb_p = ACCENTS_PROPOSES.len();
+    let accents_theme = reglages.style_theme.accents();
+    let nb_p = accents_theme.len();
     let pw = ((inner.l - (nb_p as f32 - 1.0) * 6.0) / nb_p as f32).clamp(26.0, 66.0);
-    for (i, preset) in ACCENTS_PROPOSES.iter().enumerate() {
+    for (i, preset) in accents_theme.iter().enumerate() {
         let zp = Zone::new(inner.x + i as f32 * (pw + 6.0), cy, pw, 22.0);
         let [r, g, b] = match reglages.mode_theme {
             ModeTheme::Sombre => preset.sombre,
@@ -420,13 +551,22 @@ pub fn peindre_parametres(
             Couleur([255, 255, 255, 255])
         };
         let bord = if actif || sur(zp) { bord_actif } else { theme.bord };
-        cadre(img, rep, zp, Couleur([r, g, b, 255]), bord, if actif { 2.0 } else { 1.0 });
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            zp,
+            Couleur([r, g, b, 255]),
+            bord,
+            if actif { 2.0 } else { 1.0 },
+            theme.rayon_bouton,
+        );
         geo.pastilles_accent.push((zp, i));
     }
     cy += 27.0;
 
     geo.barre_teinte = Zone::new(inner.x, cy, inner.l, 14.0);
-    cadre(img, rep, geo.barre_teinte, theme.surface_ecran, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, geo.barre_teinte, theme.surface_ecran, theme.bord, 1.0, 5.0);
     let inner_t = geo.barre_teinte.retrait(2.0);
     let segs = 72usize;
     let sw = inner_t.l / segs as f32;
@@ -473,13 +613,15 @@ pub fn peindre_parametres(
     );
     cy += 15.0;
     geo.barre_budget = Zone::new(inner.x, cy, inner.l, 18.0);
-    cadre(
+    cadre_theme(
         img,
         rep,
+        theme,
         geo.barre_budget,
         theme.surface_ecran,
         if sur(geo.barre_budget) { theme.accent } else { theme.bord },
         1.0,
+        6.0,
     );
     let ib = geo.barre_budget.retrait(6.0);
     let norm_b = match reglages.budget {
@@ -503,7 +645,7 @@ pub fn peindre_parametres(
         10.0,
         geo.barre_budget.h - 6.0,
     );
-    rect(img, rep, poignee, theme.accent);
+    rect_theme(img, rep, theme, poignee, theme.accent, 4.0);
     cy += 20.0;
     let lbls_b = ["SOBRE (30)", "ÉQUILIBRÉ (60)", "RICHE (120)"];
     for (i, lbl) in lbls_b.into_iter().enumerate() {
@@ -785,7 +927,7 @@ pub fn peindre_parametres(
                 if surv_i {
                     lueur_rect(img, rep, theme, geo.bouton_installer_maj, theme.accent, 0.8);
                 }
-                rect(img, rep, geo.bouton_installer_maj, fond_i);
+                rect_theme(img, rep, theme, geo.bouton_installer_maj, fond_i, theme.rayon_bouton);
                 peindre_icone_param(
                     img,
                     rep,
