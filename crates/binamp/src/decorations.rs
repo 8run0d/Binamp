@@ -131,6 +131,16 @@ impl RegleDecorations {
         self.etat = Etat::Repos;
     }
 
+    /// Bascule manuellement l'affichage verrouillé.
+    #[allow(dead_code)]
+    pub fn basculer(&mut self, t: f64) {
+        if self.visible(t) {
+            self.etat = Etat::Repos;
+        } else {
+            self.etat = Etat::Verrouillee;
+        }
+    }
+
     /// Les décorations doivent-elles être affichées à l'instant `t` ?
     pub fn visible(&self, t: f64) -> bool {
         match self.etat {
@@ -185,5 +195,15 @@ mod tests {
         assert!(!r.visible(1.5));
         r.relache(CleMod::Alt, 1.6);
         assert!(!r.visible(1.7));
+    }
+
+    #[test]
+    fn bascule_manuelle_affiche_et_cache() {
+        let mut r = RegleDecorations::new(ToucheDecorations::LesDeux);
+        assert!(!r.visible(0.0));
+        r.basculer(0.5);
+        assert!(r.visible(0.6));
+        r.basculer(1.0);
+        assert!(!r.visible(1.1));
     }
 }

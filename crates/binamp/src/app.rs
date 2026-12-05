@@ -4187,10 +4187,15 @@ impl Application for BinampApp {
         let t = self.inst_demarrage.elapsed().as_secs_f64();
         let cle = CleMod::depuis_hote(touche);
         if appuyee {
-            let seule = !self.mods_courants.ctrl
-                && !self.mods_courants.maj
-                && !self.mods_courants.logo
-                && (cle == CleMod::Alt || !self.mods_courants.alt);
+            let seule = if cle == CleMod::AltGr {
+                // Sous Windows, winit peut positionner ctrl+alt avec AltGr : on n'exclut que Maj/Logo
+                !self.mods_courants.maj && !self.mods_courants.logo
+            } else {
+                !self.mods_courants.ctrl
+                    && !self.mods_courants.maj
+                    && !self.mods_courants.logo
+                    && (cle == CleMod::Alt || !self.mods_courants.alt)
+            };
             self.decorations.appui(cle, t, seule);
         } else {
             self.decorations.relache(cle, t);
@@ -6291,7 +6296,17 @@ impl Application for BinampApp {
                 if *nommee == Some(Nommee::Echap) && self.decorations.echap(t_deco) {
                     return;
                 }
-                self.decorations.autre_touche(mods.alt);
+                // Ctrl+, ouvre directement Paramètres ; la touche de modification (Alt / AltGr)
+                // arrive aussi en frappe sans nom ni texte : l'ignorer pour ne pas annuler Alt/AltGr
+                if mods.ctrl && !mods.alt && texte.as_deref() == Some(",") {
+                    self.decorations.cacher();
+                    self.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if nommee.is_some() || texte.is_some() {
+                    self.decorations.autre_touche(mods.alt);
+                }
                 // Apprentissage clavier actif : Échap annule, toute autre touche s'assigne
                 if let Some(cible) = self.params_ui.apprentissage {
                     if *nommee == Some(Nommee::Echap) {
@@ -7274,7 +7289,10 @@ impl Application for BinampApp {
                 if *nommee == Some(Nommee::Echap) && self.decorations.echap(t_deco) {
                     return;
                 }
-                self.decorations.autre_touche(mods.alt);
+                // La touche de modification (Alt / AltGr) arrive aussi en frappe sans nom ni texte : l'ignorer
+                if nommee.is_some() || texte.is_some() {
+                    self.decorations.autre_touche(mods.alt);
+                }
                 if !(pid == PanneauId::Fx || pid == PanneauId::RackEq) {
                     return;
                 }
