@@ -1,0 +1,61 @@
+//! `binamp-visuel` — composants graphiques natifs BVue de la brique audio.
+//!
+//! Fournit le thème minimalisme militaire paramétrable, le disque rotatif interactif multi-échelles,
+//! dix visualisations audio avec six palettes chromatiques, le module Visualisation autonome,
+//! l'égaliseur 10 bandes, les commandes de lecture (mode complet et mode léger) et la façade
+//! d'aperçu audio `ApercuAudio` réutilisable par Fichiers (GFB) et Eiko.
+
+/// Identifiant d'application badgeant les modules visuels partagés par Binamp (V03.30).
+pub const MODULE_VISU_BADGE: &str = "Binamp";
+/// Version d'interface du module de visualisations partageable.
+pub const MODULE_VISU_VERSION: u32 = 1;
+
+pub mod apercu_audio;
+pub mod dessin;
+pub mod disque;
+pub mod effets;
+pub mod eq;
+pub mod rack_fx;
+pub mod theme;
+pub mod tonalite;
+pub mod transport;
+pub mod visu;
+
+pub use apercu_audio::{ActionApercu, ApercuAudio, StyleApercu};
+pub use dessin::{
+    bouton_texte, cadre, cadre_materiel, coins_visee, enregistrer_polices, entete_modale,
+    entete_panneau, grip_perfore, ligne, lueur_rect, ombre_portee, onglet_minimal,
+    peindre_logo_binamp, poignet_redim_perfore, rect, texte, texte_centre, texte_droite, tronquer,
+    Zone,
+};
+pub use disque::{
+    peindre_disque, peindre_disque_avec_titre, peindre_disque_complet, EtatDisque, GeometrieDisque,
+    OptionsDisque, StyleDisque, VITESSE_ANGULAIRE_BASE,
+};
+pub use effets::{
+    clic_rack_effets, glisser_potard_effet, molette_rack_effets, peindre_corps_compresseur,
+    peindre_corps_spatial, valeur_norm_effet, CurseurEffetActif, GeometrieEffets,
+};
+pub use eq::{
+    clic_egaliseur, glisser_egaliseur, molette_egaliseur, peindre_egaliseur,
+    peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
+};
+pub use rack_fx::{
+    clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, peindre_panneau_fx,
+    peindre_rack_fx_seul, ActionPanneauFx, AffichageRackFx, EtatRacksFx, GeometrieEnteteRack,
+    GeometriePanneauFx, GeometrieRackSeul, RackFxId,
+};
+pub use theme::{
+    melanger, AccentPreset, BudgetGraphique, ModeTheme, ThemeBinamp, ACCENTS_PROPOSES,
+    INDEX_ACCENT_DEFAUT,
+};
+pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
+pub use transport::{
+    peindre_barre_legere, peindre_transport, DonneesTransport, GeometrieLegere, GeometrieTransport,
+};
+pub use visu::{
+    peindre_barre_navigation, peindre_forme_onde_piste, peindre_mini_spectre, peindre_module_visu,
+    peindre_visualiseur, peindre_vumetres, peindre_vumetres_verticaux, CategorieVisu,
+    ConfigShowcase, CouleursVisu, EtatVisualiseur, GeometrieVisu, ModeFormeOnde, ModeRotationVisu,
+    ModeVisualiseur, PaletteVisu, SpectrogrammeGpu,
+};

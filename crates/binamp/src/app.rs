@@ -1,0 +1,5092 @@
+//! Application desktop BVue `Binamp` : fenêtre mère modulaire, fenêtres filles détachables,
+//! variante légère/compacte, raccourcis clavier, IPC et MPRIS2.
+
+use crate::ipc::{self, MessageIpc};
+use crate::maj::{
+    horodatage_unix_sec, ouvrir_url_navigateur, telecharger_et_lancer_maj_windows,
+    verifier_mise_a_jour_sync, EtatMiseAJour, InfoMiseAJour, DELAI_VERIF_DIFFERE_SEC,
+    INTERVALLE_VERIF_AUTO_SEC,
+};
+use crate::menu_visu::{
+    clic_menu_visu, peindre_menu_visu, ActionMenuVisu, EtatMenuVisu, GeometrieMenuVisu,
+};
+use crate::menus_contextuels::{
+    clic_menu_contextuel, peindre_menu_contextuel, ActionMenuContextuel, GeometrieMenuContextuel,
+    MenuContextuel,
+};
+use crate::modale_export::{
+    clic_modale_export, peindre_modale_export, ActionModaleExport, EtatModaleExport,
+    GeometrieModaleExport, PorteeExport, ProgresExport,
+};
+use crate::modale_tags::{
+    peindre_modale_aide, peindre_modale_tags, EtatModaleTags, GeometrieModaleTags,
+};
+use crate::mpris::{self, CommandeMpris, EtatMpris};
+use crate::panneau_parametres::{budget_depuis_x, peindre_parametres, GeometrieParametres};
+use crate::panneau_playlist::{peindre_playlist, EtatPlaylistUi, GeometriePlaylist};
+use crate::reglages::{
+    EtatPanneau, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee,
+};
+use binamp_audio::{
+    exporter_piste, forme_onde_demonstration, nom_fichier_export, trame_demonstration,
+    EtatLecture, FormeOndePiste, FormatExportAudio, InfosFlux, InstantaneMoteur, ModeBandesEq,
+    MoteurAudio, OptionsExport, PrereglageEq, PresetCompresseur, ReglageEq, TrameAnalyse,
+};
+use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
+use binamp_visuel::{
+    bouton_texte, cadre, cadre_materiel, clic_droit_panneau_fx, clic_panneau_fx,
+    clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur,
+    glisser_potard_effet, grip_perfore, ligne, lueur_rect, molette_egaliseur, molette_rack_effets,
+    ombre_portee, onglet_minimal, peindre_barre_legere, peindre_logo_binamp, peindre_module_visu,
+    peindre_panneau_fx, peindre_rack_fx_seul, peindre_transport, poignet_redim_perfore, rect,
+    texte, texte_centre, valeur_norm_effet, ActionEq, ActionPanneauFx, AffichageRackFx,
+    BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
+    EtatVisualiseur, GeometrieLegere, GeometriePanneauFx, GeometrieRackSeul, GeometrieTransport,
+    GeometrieVisu, ModeFormeOnde, ModeRotationVisu, ModeTheme, ModeVisualiseur, OptionsDisque,
+    PaletteVisu, RackFxId, ThemeBinamp, Zone, ACCENTS_PROPOSES,
+};
+use glam::camera::rh::proj::directx::orthographic;
+use hote::{
+    demander_fenetre, fenetre_agrandie, Application, Bord, Bouton, Curseur, DemandeFenetre,
+    Evenement, FilleDeclaree, Modificateurs, Nommee, PhaseContact, PressePapiers, Reveil, Taille,
+    ZoneFenetre,
+};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Instant;
+use toile::{Couleur, FormatTexture, Image, Texture, Toile};
+
+/// Options de création de l'application (réelle ou capture hors écran).
+#[derive(Clone, Debug, Default)]
+pub struct OptionsApp {
+    pub chemins_initiaux: Vec<PathBuf>,
+    pub forcer_leger: bool,
+    pub mode_demo: bool,
+    pub ouvrir_parametres: bool,
+    pub simuler_maj_dispo: bool,
+    pub ouvrir_menu_visu: bool,
+    pub ouvrir_plein_ecran: bool,
+    pub ouvrir_tags: bool,
+    pub ouvrir_aide: bool,
+    pub forcer_clair: bool,
+    pub forcer_riche: bool,
+    pub forcer_ms: bool,
+    pub ouvrir_effets: bool,
+    pub ouvrir_selecteur_fx: bool,
+    pub ouvrir_export: bool,
+    pub zoom_fx_initial: Option<RackFxId>,
+    pub ouvrir_presets_eq: bool,
+    pub ouvrir_menu_disque: bool,
+    pub mode_eq_initial: Option<ModeBandesEq>,
+    pub mode_onde_initial: Option<ModeFormeOnde>,
+    pub mode_visu_initial: Option<ModeVisualiseur>,
+    pub palette_visu_initial: Option<PaletteVisu>,
+    pub detacher_initial: Vec<PanneauId>,
+    pub ne_pas_lancer_initial: bool,
+    pub sans_services: bool,
+}
+
+#[derive(Clone, Debug)]
+enum ResultatDialogue {
+    Ajouter { chemins: Vec<PathBuf>, lancer_direct: bool },
+    OuvrirPlaylist(PathBuf),
+    SauverPlaylist(PathBuf),
+    ExporterPiste(PathBuf),
+    ExporterPlaylist(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GlisserActif {
+    Disque,
+    FormeOnde,
+    Volume,
+    Balance,
+    Budget,
+    Teinte,
+    Glow,
+    Eq(CurseurEqActif),
+    Effet {
+        curseur: CurseurEffetActif,
+        ancre_y: f32,
+        norm_init: f32,
+    },
+    ModaleParams {
+        ancre_souris: [f32; 2],
+        decalage_init: [f32; 2],
+    },
+}
+
+#[derive(Clone, Debug, Default)]
+struct ZonesBarreHaut {
+    barre: Zone,
+    visu: Zone,
+    fx: Zone,
+    playlist: Zone,
+    params: Zone,
+    aide: Zone,
+    leger: Zone,
+    reduire: Zone,
+    agrandir: Zone,
+    fermer: Zone,
+}
+
+#[derive(Clone, Debug, Default)]
+struct EntetesPanneaux {
+    visu_det: Zone,
+    visu_mas: Zone,
+    fx_det: Zone,
+    fx_mas: Zone,
+    pl_det: Zone,
+    pl_mas: Zone,
+    par_mas: Zone,
+}
+
+pub struct BinampApp {
+    moteur: MoteurAudio,
+    playlist: Playlist,
+    reglages: ReglagesBinamp,
+    theme: ThemeBinamp,
+    visu_mere: EtatVisualiseur,
+    visu_fille: EtatVisualiseur,
+    disque: EtatDisque,
+    dernier_dt: f32,
+    dt_en_attente: f32,
+    demo: bool,
+    temps_demo: f32,
+    forme_demo: FormeOndePiste,
+    forme_cachee: FormeOndePiste,
+    version_forme_cachee: u64,
+    dernier_sync_mpris: Instant,
+    visible: bool,
+    quitter: bool,
+    dernier_compte_fin: u64,
+
+    // États d'interaction mère & filles
+    survol: Option<[f32; 2]>,
+    survol_fille: HashMap<String, [f32; 2]>,
+    glisser: Option<GlisserActif>,
+    glisser_fille_eq: Option<CurseurEqActif>,
+    glisser_fille_effet: Option<(CurseurEffetActif, f32, f32)>,
+    glisser_fille_budget: bool,
+    glisser_fille_teinte: bool,
+    selecteur_fx_ouvert: bool,
+    selecteur_fx_fille_ouvert: bool,
+    playlist_ui: EtatPlaylistUi,
+    dernier_clic_piste: Option<(usize, Instant)>,
+    dernier_clic_barre: Option<Instant>,
+    dernier_clic_balance: Option<Instant>,
+    dernier_clic_eq: Option<(CurseurEqActif, Instant)>,
+    dernier_clic_visu: Option<Instant>,
+    visu_plein_ecran: bool,
+    etait_agrandie_avant_pe: bool,
+    menu_visu: EtatMenuVisu,
+    menu_visu_fille: EtatMenuVisu,
+    survol_depot_fichier: bool,
+    menu_ctx: MenuContextuel,
+    menu_ctx_fille: MenuContextuel,
+    modale_tags: EtatModaleTags,
+    modale_export: EtatModaleExport,
+    modale_aide: bool,
+    message_statut: Option<(String, Instant)>,
+    presse_papiers: Option<Box<dyn PressePapiers>>,
+    // Cache GPU unique pour la pochette d'album circulaire du disque
+    texture_pochette: Option<Texture>,
+    a_pochette_courante: bool,
+    pochette_chemin: Option<PathBuf>,
+
+    // Géométries du dernier rendu
+    geo_haut: ZonesBarreHaut,
+    geo_entetes: EntetesPanneaux,
+    geo_transport: GeometrieTransport,
+    geo_leger: GeometrieLegere,
+    geo_visu: GeometrieVisu,
+    geo_fx: GeometriePanneauFx,
+    geo_playlist: GeometriePlaylist,
+    geo_params: GeometrieParametres,
+    geo_boite_params: Zone,
+    geo_entete_params: Zone,
+    decalage_params: [f32; 2],
+    geo_tags: GeometrieModaleTags,
+    geo_export: GeometrieModaleExport,
+    geo_menu_visu: GeometrieMenuVisu,
+    geo_menu_visu_fille: GeometrieMenuVisu,
+    geo_menu_ctx: GeometrieMenuContextuel,
+    geo_menu_ctx_fille: GeometrieMenuContextuel,
+    geo_aide: (Zone, Zone),
+    geo_fille_visu: GeometrieVisu,
+    geo_fille_fx: GeometriePanneauFx,
+    geo_fille_rack_eq: GeometrieRackSeul,
+    geo_fille_rack_spatial: GeometrieRackSeul,
+    geo_fille_rack_comp: GeometrieRackSeul,
+    geo_fille_rack_tonalite: GeometrieRackSeul,
+    geo_fille_playlist: GeometriePlaylist,
+    geo_fille_params: GeometrieParametres,
+    geo_fille_entete: HashMap<String, (Zone, Zone, Zone)>, // (barre_titre, ancrer, fermer)
+
+    // Canaux de fond (IPC, MPRIS, sélecteur fichiers, sauvegarde différée)
+    sauvegarde: SauvegardeDifferee,
+    dernier_analyse_active: bool,
+    rx_ipc: Receiver<MessageIpc>,
+    rx_mpris: Receiver<CommandeMpris>,
+    etat_mpris: Arc<Mutex<EtatMpris>>,
+    tx_fichiers: Sender<ResultatDialogue>,
+    rx_fichiers: Receiver<ResultatDialogue>,
+    reveil: Option<Reveil>,
+    services_demarre: bool,
+    sans_services: bool,
+    tx_ipc_srv: Option<Sender<MessageIpc>>,
+    tx_mpris_srv: Option<Sender<CommandeMpris>>,
+    accum_dt_visu: f32,
+    taille_fenetre: [f32; 2],
+    inst_demarrage: Instant,
+    verif_auto_maj_declenchee: bool,
+    etat_maj: Arc<Mutex<EtatMiseAJour>>,
+    annule_maj: Arc<AtomicBool>,
+    derniere_verif_maj_a_sauver: Arc<AtomicBool>,
+}
+
+impl BinampApp {
+    pub fn nouvelle(toile: &mut Toile, opts: OptionsApp) -> Self {
+        enregistrer_polices(toile);
+
+        let mut reglages = if opts.mode_demo || opts.sans_services {
+            ReglagesBinamp::default()
+        } else {
+            ReglagesBinamp::charger()
+        };
+        if opts.forcer_leger {
+            reglages.mode_leger = true;
+        }
+        if opts.forcer_clair {
+            reglages.mode_theme = ModeTheme::Clair;
+        }
+        if opts.forcer_riche {
+            reglages.budget = BudgetGraphique::Riche;
+        }
+        if opts.forcer_ms {
+            reglages.minutage_millisecondes = true;
+        }
+        if let Some(mo) = opts.mode_onde_initial {
+            reglages.mode_forme_onde = mo;
+        }
+        if opts.ouvrir_effets {
+            reglages.panneaux.fx = EtatPanneau::Ancre;
+            reglages.racks_fx.egaliseur = AffichageRackFx::Visible;
+            reglages.racks_fx.compresseur = AffichageRackFx::Visible;
+            reglages.racks_fx.spatial = AffichageRackFx::Visible;
+            reglages.racks_fx.tonalite = AffichageRackFx::Visible;
+            reglages.racks_fx.zoom = None;
+        }
+        if opts.ouvrir_selecteur_fx {
+            reglages.panneaux.fx = EtatPanneau::Ancre;
+        }
+        if let Some(rz) = opts.zoom_fx_initial {
+            reglages.panneaux.fx = EtatPanneau::Ancre;
+            reglages.racks_fx.basculer_zoom(rz);
+        }
+        if opts.mode_demo {
+            // Courbe EQ musicale démonstrative pour illustrer la visualisation pleine
+            reglages.eq.bandes_db = [3.5, 2.5, 1.0, -1.5, -0.5, 1.5, 3.0, 4.0, 2.5, 1.0];
+            reglages.nom_preset_eq = Some("Studio".into());
+            if opts.ouvrir_effets || opts.zoom_fx_initial.is_some() {
+                reglages.effets.spatial.actif = true;
+                reglages.effets.spatial.largeur = 1.35;
+                reglages.effets.spatial.mono_basses_hz = 110.0;
+                reglages.effets.spatial.espace = 0.45;
+                reglages.effets.compresseur = PresetCompresseur::Vulf.reglage(true);
+            }
+        }
+        if let Some(mb) = opts.mode_eq_initial {
+            reglages.eq.changer_mode_bandes(mb);
+        }
+        if opts.ouvrir_parametres {
+            reglages.panneaux.parametres = EtatPanneau::Ancre;
+        }
+        // Paramètres est une fenêtre flottante déplaçable (jamais une fenêtre fille détachée)
+        if reglages.panneaux.parametres == EtatPanneau::Detache {
+            reglages.panneaux.parametres = EtatPanneau::Ancre;
+        }
+        if let Some(mv) = opts.mode_visu_initial {
+            reglages.mode_visu = mv;
+        }
+        if let Some(pv) = opts.palette_visu_initial {
+            reglages.palette_visu = pv;
+        }
+        for p in &opts.detacher_initial {
+            if let Some(rack) = p.vers_rack() {
+                reglages.racks_fx.definir_affichage(rack, AffichageRackFx::Detache);
+            } else if *p != PanneauId::Parametres {
+                reglages.panneaux.definir(*p, EtatPanneau::Detache);
+            }
+        }
+
+        let sans_services = opts.sans_services || opts.mode_demo;
+        let sauvegarde = SauvegardeDifferee::demarrer(!sans_services);
+        let theme = reglages.theme();
+        let moteur = MoteurAudio::demarrer(opts.mode_demo || opts.sans_services, None);
+        moteur.regler_volume(reglages.volume);
+        moteur.regler_balance(reglages.balance);
+        moteur.regler_eq(reglages.eq.clone());
+        moteur.regler_effets(reglages.effets.clone());
+
+        // Lecture immédiate façon Winamp : dès qu'un fichier média est ouvert en ligne de commande
+        // (double-clic explorateur), on lance le décodage audio AVANT même de scanner les métadonnées.
+        let mut deja_charge_direct = false;
+        if !opts.mode_demo && !opts.ne_pas_lancer_initial && !opts.chemins_initiaux.is_empty() {
+            let premier = &opts.chemins_initiaux[0];
+            let est_pl = premier
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "playlist" | "m3u" | "m3u8" | "pls"));
+            if !est_pl && premier.is_file() {
+                moteur.charger(premier, true);
+                deja_charge_direct = true;
+            }
+        }
+
+        let mut playlist = if opts.mode_demo {
+            Playlist::demonstration()
+        } else if opts.chemins_initiaux.len() == 1
+            && opts.chemins_initiaux[0]
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("playlist"))
+        {
+            Playlist::charger_fichier_playlist(&opts.chemins_initiaux[0]).unwrap_or_else(|_| {
+                let mut pl = Playlist::nouvelle("Session");
+                pl.ajouter_cible(&opts.chemins_initiaux[0]);
+                pl
+            })
+        } else if !opts.chemins_initiaux.is_empty() {
+            let mut pl = if opts.ne_pas_lancer_initial && reglages.conserver_playlist {
+                Playlist::charger_defaut()
+            } else {
+                Playlist::nouvelle("Session")
+            };
+            for c in &opts.chemins_initiaux {
+                pl.ajouter_cible(c);
+            }
+            pl
+        } else if reglages.conserver_playlist {
+            Playlist::charger_defaut()
+        } else {
+            Playlist::nouvelle("Principale")
+        };
+
+        if !opts.mode_demo
+            && !opts.ne_pas_lancer_initial
+            && !playlist.est_vide()
+            && !opts.chemins_initiaux.is_empty()
+        {
+            if let Some(p) = playlist.choisir(0).cloned() {
+                if !deja_charge_direct || p.chemin != opts.chemins_initiaux[0] {
+                    moteur.charger(&p.chemin, true);
+                }
+            }
+        }
+
+        let mut visu_mere = EtatVisualiseur::nouveau();
+        let mut visu_fille = EtatVisualiseur::nouveau();
+        if opts.mode_demo {
+            visu_mere.pre_remplir_demo(toile, &theme, reglages.palette_visu, 4.2);
+            visu_fille.pre_remplir_demo(toile, &theme, reglages.palette_visu, 4.2);
+        }
+
+        let mut modale_tags = EtatModaleTags::default();
+        if opts.ouvrir_tags {
+            if let Some(idx) = playlist
+                .index_courant
+                .or_else(|| if !playlist.est_vide() { Some(0) } else { None })
+            {
+                if let Some(p) = playlist.pistes.get(idx).cloned() {
+                    modale_tags.ouvrir_pour_piste(idx, &p, None, opts.mode_demo);
+                }
+            }
+        }
+
+        let mut menu_visu = EtatMenuVisu::default();
+        if opts.ouvrir_menu_visu {
+            menu_visu.ouvrir(420.0, 260.0);
+        }
+
+        let menu_ctx = if opts.ouvrir_presets_eq {
+            MenuContextuel::PresetsEq {
+                ancre: [160.0, 460.0],
+                defilement: 0.0,
+                saisie_nom: String::new(),
+                champ_actif: false,
+            }
+        } else if opts.ouvrir_menu_disque {
+            MenuContextuel::Disque {
+                ancre: [190.0, 120.0],
+            }
+        } else {
+            MenuContextuel::Aucun
+        };
+
+        let mut disque = EtatDisque::default();
+        if opts.mode_demo {
+            disque.vitesse_courante = 1.0;
+        }
+
+        let mut modale_export = EtatModaleExport::default();
+        if opts.ouvrir_export {
+            modale_export.ouverte = true;
+        }
+
+        let etat_maj_init = if opts.simuler_maj_dispo {
+            EtatMiseAJour::Disponible(InfoMiseAJour {
+                version: "0.2.0".into(),
+                url_page: crate::maj::URL_RELEASES_GITHUB.into(),
+                url_installeur_win: Some(
+                    "https://github.com/8run0d/Binamp/releases/latest/download/Binamp-Setup.exe"
+                        .into(),
+                ),
+                taille_installeur: 7_400_000,
+                url_sha256: None,
+                resume: "Nouveaux racks FX studio et export audio".into(),
+            })
+        } else {
+            EtatMiseAJour::Inconnu
+        };
+
+        let (tx_ipc, rx_ipc) = mpsc::channel();
+        let (tx_mpris, rx_mpris) = mpsc::channel();
+        let (tx_fichiers, rx_fichiers) = mpsc::channel();
+
+        Self {
+            moteur,
+            playlist,
+            reglages,
+            theme,
+            visu_mere,
+            visu_fille,
+            disque,
+            dernier_dt: 1.0 / 60.0,
+            dt_en_attente: 0.0,
+            demo: opts.mode_demo,
+            temps_demo: 4.2,
+            forme_demo: if opts.mode_demo {
+                forme_onde_demonstration(384)
+            } else {
+                FormeOndePiste::default()
+            },
+            forme_cachee: FormeOndePiste::default(),
+            version_forme_cachee: 0,
+            dernier_sync_mpris: Instant::now(),
+            visible: true,
+            quitter: false,
+            dernier_compte_fin: 0,
+            survol: None,
+            survol_fille: HashMap::new(),
+            glisser: None,
+            glisser_fille_eq: None,
+            glisser_fille_effet: None,
+            glisser_fille_budget: false,
+            glisser_fille_teinte: false,
+            selecteur_fx_ouvert: opts.ouvrir_selecteur_fx,
+            selecteur_fx_fille_ouvert: false,
+            playlist_ui: EtatPlaylistUi::default(),
+            dernier_clic_piste: None,
+            dernier_clic_barre: None,
+            dernier_clic_balance: None,
+            dernier_clic_eq: None,
+            dernier_clic_visu: None,
+            visu_plein_ecran: opts.ouvrir_plein_ecran,
+            etait_agrandie_avant_pe: false,
+            menu_visu,
+            menu_visu_fille: EtatMenuVisu::default(),
+            survol_depot_fichier: false,
+            menu_ctx,
+            menu_ctx_fille: MenuContextuel::Aucun,
+            modale_tags,
+            modale_export,
+            modale_aide: opts.ouvrir_aide,
+            message_statut: None,
+            presse_papiers: None,
+            texture_pochette: None,
+            a_pochette_courante: false,
+            pochette_chemin: None,
+            geo_haut: ZonesBarreHaut::default(),
+            geo_entetes: EntetesPanneaux::default(),
+            geo_transport: GeometrieTransport::default(),
+            geo_leger: GeometrieLegere::default(),
+            geo_visu: GeometrieVisu::default(),
+            geo_fx: GeometriePanneauFx::default(),
+            geo_playlist: GeometriePlaylist::default(),
+            geo_params: GeometrieParametres::default(),
+            geo_boite_params: Zone::default(),
+            geo_entete_params: Zone::default(),
+            decalage_params: [0.0, 0.0],
+            geo_tags: GeometrieModaleTags::default(),
+            geo_export: GeometrieModaleExport::default(),
+            geo_menu_visu: GeometrieMenuVisu::default(),
+            geo_menu_visu_fille: GeometrieMenuVisu::default(),
+            geo_menu_ctx: GeometrieMenuContextuel::default(),
+            geo_menu_ctx_fille: GeometrieMenuContextuel::default(),
+            geo_aide: (Zone::default(), Zone::default()),
+            geo_fille_visu: GeometrieVisu::default(),
+            geo_fille_fx: GeometriePanneauFx::default(),
+            geo_fille_rack_eq: GeometrieRackSeul::default(),
+            geo_fille_rack_spatial: GeometrieRackSeul::default(),
+            geo_fille_rack_comp: GeometrieRackSeul::default(),
+            geo_fille_rack_tonalite: GeometrieRackSeul::default(),
+            geo_fille_playlist: GeometriePlaylist::default(),
+            geo_fille_params: GeometrieParametres::default(),
+            geo_fille_entete: HashMap::new(),
+            sauvegarde,
+            dernier_analyse_active: true,
+            rx_ipc,
+            rx_mpris,
+            etat_mpris: Arc::new(Mutex::new(EtatMpris::default())),
+            tx_fichiers,
+            rx_fichiers,
+            reveil: None,
+            services_demarre: false,
+            sans_services,
+            tx_ipc_srv: Some(tx_ipc),
+            tx_mpris_srv: Some(tx_mpris),
+            accum_dt_visu: 0.0,
+            taille_fenetre: [1360.0, 820.0],
+            inst_demarrage: Instant::now(),
+            verif_auto_maj_declenchee: false,
+            etat_maj: Arc::new(Mutex::new(etat_maj_init)),
+            annule_maj: Arc::new(AtomicBool::new(false)),
+            derniere_verif_maj_a_sauver: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Détermine le bord de redimensionnement sous `(x, y)` pour une fenêtre sans bordure OS.
+    fn bord_redimensionnement(&self, x: f32, y: f32) -> Option<Bord> {
+        if self.visu_plein_ecran || fenetre_agrandie() {
+            return None;
+        }
+        let [l, h] = self.taille_fenetre;
+        if l <= 40.0 || h <= 40.0 {
+            return None;
+        }
+        const M: f32 = 6.0;
+        const C: f32 = 16.0;
+        let gauche = x <= M;
+        let droite = x >= l - M;
+        let haut = y <= M;
+        let bas = y >= h - M;
+        if (gauche && y <= C) || (haut && x <= C) {
+            Some(Bord::HautGauche)
+        } else if (droite && y <= C) || (haut && x >= l - C) {
+            Some(Bord::HautDroite)
+        } else if (gauche && y >= h - C) || (bas && x <= C) {
+            Some(Bord::BasGauche)
+        } else if (droite && y >= h - C) || (bas && x >= l - C) {
+            Some(Bord::BasDroite)
+        } else if haut {
+            Some(Bord::Haut)
+        } else if bas {
+            Some(Bord::Bas)
+        } else if gauche {
+            Some(Bord::Gauche)
+        } else if droite {
+            Some(Bord::Droite)
+        } else {
+            None
+        }
+    }
+
+    fn planifier_sauvegarde(&self, avec_icone: bool) {
+        if !self.sans_services {
+            self.sauvegarde.planifier(&self.reglages, avec_icone);
+        }
+    }
+
+    fn a_fille_analyse(&self) -> bool {
+        let fx_det = self.reglages.panneaux.fx == EtatPanneau::Detache;
+        self.reglages.panneaux.visu == EtatPanneau::Detache
+            || self.reglages.racks_fx.egaliseur == AffichageRackFx::Detache
+            || self.reglages.racks_fx.spatial == AffichageRackFx::Detache
+            || self.reglages.racks_fx.tonalite == AffichageRackFx::Detache
+            || (fx_det
+                && (self.reglages.racks_fx.egaliseur == AffichageRackFx::Visible
+                    || self.reglages.racks_fx.spatial == AffichageRackFx::Visible
+                    || self.reglages.racks_fx.tonalite == AffichageRackFx::Visible))
+    }
+
+    fn visu_visible_courante(&self) -> bool {
+        self.visu_plein_ecran
+            || self.reglages.panneaux.visu == EtatPanneau::Detache
+            || (!self.reglages.mode_leger && self.reglages.panneaux.visu == EtatPanneau::Ancre)
+    }
+
+    /// Vrai si le panneau Visualisation demande une animation fluide même à l'arrêt
+    /// (visualiseurs à ambiance continue ou transition en fondu en cours).
+    fn visu_ambiance_active(&self) -> bool {
+        if !self.visu_visible_courante() {
+            return false;
+        }
+        if self.visu_mere.en_transition() || self.visu_fille.en_transition() {
+            return true;
+        }
+        !matches!(
+            self.reglages.mode_visu,
+            ModeVisualiseur::Spectrogramme
+                | ModeVisualiseur::SpectreFft
+                | ModeVisualiseur::Oscilloscope
+        )
+    }
+
+    fn rack_analyse_visible_courant(&self) -> bool {
+        for id in [RackFxId::Egaliseur, RackFxId::Spatial, RackFxId::Tonalite] {
+            let aff = self.reglages.racks_fx.affichage(id);
+            if aff == AffichageRackFx::Detache {
+                return true;
+            }
+            if aff != AffichageRackFx::Visible {
+                continue;
+            }
+            if let Some(z) = self.reglages.racks_fx.zoom {
+                if z != id {
+                    continue;
+                }
+            }
+            if self.reglages.panneaux.fx == EtatPanneau::Detache
+                || (!self.reglages.mode_leger
+                    && !self.visu_plein_ecran
+                    && self.reglages.panneaux.fx == EtatPanneau::Ancre)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn besoin_analyse_courant(&self) -> bool {
+        if self.demo {
+            return false;
+        }
+        if !self.visible && !self.a_fille_analyse() {
+            return false;
+        }
+        if self.visu_visible_courante() || self.rack_analyse_visible_courant() {
+            return true;
+        }
+        if self.reglages.mode_leger {
+            return false;
+        }
+        // En mode complet visible, le vumètre vertical du transport ou une onde dynamique consomment l'analyse
+        self.visible
+    }
+
+    fn synchroniser_analyse_moteur(&mut self) {
+        let besoin = self.besoin_analyse_courant();
+        if besoin != self.dernier_analyse_active {
+            self.dernier_analyse_active = besoin;
+            self.moteur.definir_analyse_active(besoin);
+        }
+    }
+
+    fn basculer_audio_rack(&mut self, id: RackFxId) {
+        match id {
+            RackFxId::Egaliseur => {
+                self.reglages.eq.actif = !self.reglages.eq.actif;
+                self.moteur.regler_eq(self.reglages.eq.clone());
+                self.notifier_statut(if self.reglages.eq.actif {
+                    "ÉGALISEUR : ON"
+                } else {
+                    "ÉGALISEUR : BYPASS"
+                });
+            }
+            RackFxId::Spatial => {
+                self.reglages.effets.spatial.actif = !self.reglages.effets.spatial.actif;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+                self.notifier_statut(if self.reglages.effets.spatial.actif {
+                    "IMAGERIE STÉRÉO : ON"
+                } else {
+                    "IMAGERIE STÉRÉO : OFF"
+                });
+            }
+            RackFxId::Compresseur => {
+                self.reglages.effets.compresseur.actif = !self.reglages.effets.compresseur.actif;
+                self.moteur.regler_effets(self.reglages.effets.clone());
+                self.notifier_statut(if self.reglages.effets.compresseur.actif {
+                    "COMPRESSEUR : ON"
+                } else {
+                    "COMPRESSEUR : OFF"
+                });
+            }
+            RackFxId::Tonalite => return,
+        }
+        self.planifier_sauvegarde(false);
+    }
+
+    fn appliquer_action_fx(
+        &mut self,
+        act: ActionPanneauFx,
+        est_fille: bool,
+        ancre_presets: Zone,
+        clic_y: f32,
+    ) -> bool {
+        match act {
+            ActionPanneauFx::Aucune => false,
+            ActionPanneauFx::OuvrirSelecteur => {
+                if est_fille {
+                    self.selecteur_fx_fille_ouvert = true;
+                } else {
+                    self.selecteur_fx_ouvert = true;
+                }
+                true
+            }
+            ActionPanneauFx::FermerSelecteur => {
+                if est_fille {
+                    self.selecteur_fx_fille_ouvert = false;
+                } else {
+                    self.selecteur_fx_ouvert = false;
+                }
+                true
+            }
+            ActionPanneauFx::AjouterRack(id) => {
+                self.reglages.racks_fx.definir_affichage(id, AffichageRackFx::Visible);
+                if est_fille {
+                    self.selecteur_fx_fille_ouvert = false;
+                } else {
+                    self.selecteur_fx_ouvert = false;
+                }
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("RACK AJOUTÉ : {}", id.nom_complet()));
+                true
+            }
+            ActionPanneauFx::BasculerPuce(id) => {
+                self.reglages.racks_fx.basculer_visible(id);
+                self.planifier_sauvegarde(false);
+                true
+            }
+            ActionPanneauFx::BasculerAudio(id) => {
+                self.basculer_audio_rack(id);
+                true
+            }
+            ActionPanneauFx::Zoomer(id) => {
+                self.reglages.racks_fx.basculer_zoom(id);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!(
+                    "ZOOM RACK : {}",
+                    id.titre_rack(self.reglages.eq.mode_bandes.nb_bandes())
+                ));
+                true
+            }
+            ActionPanneauFx::Dezoomer => {
+                self.reglages.racks_fx.zoom = None;
+                self.planifier_sauvegarde(false);
+                true
+            }
+            ActionPanneauFx::Separer(id) => {
+                self.reglages.racks_fx.definir_affichage(id, AffichageRackFx::Detache);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!(
+                    "RACK SÉPARÉ : {}",
+                    id.etiquette_courte()
+                ));
+                true
+            }
+            ActionPanneauFx::Masquer(id) => {
+                self.reglages.racks_fx.definir_affichage(id, AffichageRackFx::Masque);
+                self.planifier_sauvegarde(false);
+                true
+            }
+            ActionPanneauFx::RazTonalite => {
+                self.moteur.raz_tonalite();
+                self.notifier_statut("ANALYSE TONALITÉ RÉINITIALISÉE");
+                true
+            }
+            ActionPanneauFx::Eq(act_eq, curs) => {
+                match act_eq {
+                    ActionEq::Aucune => {}
+                    ActionEq::BasculerMenuPresets => {
+                        let menu = if est_fille {
+                            &mut self.menu_ctx_fille
+                        } else {
+                            &mut self.menu_ctx
+                        };
+                        if menu.est_presets_eq() {
+                            menu.fermer();
+                        } else {
+                            if !est_fille {
+                                self.menu_visu.fermer();
+                            }
+                            *menu = MenuContextuel::PresetsEq {
+                                ancre: [ancre_presets.x, ancre_presets.bas() + 4.0],
+                                defilement: 0.0,
+                                saisie_nom: String::new(),
+                                champ_actif: false,
+                            };
+                        }
+                    }
+                    ActionEq::Modifie(mut n) => {
+                        if let Some(c) = curs {
+                            let maintenant = Instant::now();
+                            let double_clic = self.dernier_clic_eq.is_some_and(|(anc, t)| {
+                                anc == c && maintenant.duration_since(t).as_millis() < 360
+                            });
+                            self.dernier_clic_eq = Some((c, maintenant));
+                            if double_clic {
+                                match c {
+                                    CurseurEqActif::Preampli => n.preampli_db = 0.0,
+                                    CurseurEqActif::Bande(i) => {
+                                        if let Some(g) = n.gains_actifs_mut().get_mut(i) {
+                                            *g = 0.0;
+                                        }
+                                    }
+                                }
+                                self.notifier_statut("FADER EQ REMIS À 0 dB");
+                                self.planifier_sauvegarde(false);
+                            } else if est_fille {
+                                self.glisser_fille_eq = Some(c);
+                            } else {
+                                self.glisser = Some(GlisserActif::Eq(c));
+                            }
+                        } else {
+                            self.planifier_sauvegarde(false);
+                        }
+                        self.reglages.nom_preset_eq = None;
+                        self.reglages.eq = n.clone();
+                        self.moteur.regler_eq(n);
+                    }
+                }
+                true
+            }
+            ActionPanneauFx::Effets(n, curs) => {
+                self.reglages.effets = n.clone();
+                self.moteur.regler_effets(n);
+                if let Some(c) = curs {
+                    let norm_init = valeur_norm_effet(&self.reglages.effets, c);
+                    if est_fille {
+                        self.glisser_fille_effet = Some((c, clic_y, norm_init));
+                    } else {
+                        self.glisser = Some(GlisserActif::Effet {
+                            curseur: c,
+                            ancre_y: clic_y,
+                            norm_init,
+                        });
+                    }
+                } else {
+                    self.planifier_sauvegarde(false);
+                }
+                true
+            }
+        }
+    }
+
+    fn deposer_chemin(&mut self, chemin: PathBuf) {
+        let ext = chemin
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(ext.as_str(), "playlist" | "m3u" | "m3u8" | "pls") {
+            self.charger_collection_playlist(&chemin);
+            return;
+        }
+        let ajoutes = self.playlist.ajouter_cible(&chemin);
+        if ajoutes > 0 {
+            if !self.demo {
+                let _ = self.playlist.sauvegarder_defaut();
+            }
+            self.notifier_statut(if ajoutes == 1 {
+                "1 PISTE AJOUTÉE À LA PLAYLIST".into()
+            } else {
+                format!("{ajoutes} PISTES AJOUTÉES À LA PLAYLIST")
+            });
+        } else {
+            self.notifier_statut("FORMAT NON PRIS EN CHARGE");
+        }
+    }
+
+    fn charger_piste_courante(&mut self, lire: bool) {
+        if let Some(p) = self.playlist.piste_courante().cloned() {
+            self.moteur.charger(&p.chemin, lire);
+            if !self.demo {
+                let _ = self.playlist.sauvegarder_defaut();
+            }
+        }
+    }
+
+    fn jouer_index(&mut self, index: usize) {
+        if self.playlist.choisir(index).is_some() {
+            self.charger_piste_courante(true);
+        }
+    }
+
+    fn piste_suivante(&mut self, fin_naturelle: bool) {
+        if self.playlist.suivante(fin_naturelle).is_some() {
+            self.charger_piste_courante(true);
+        }
+    }
+
+    fn piste_precedente(&mut self) {
+        let etat = self.moteur.etat();
+        if etat.position_sec > 3.5 {
+            self.moteur.aller_a(0.0);
+        } else if self.playlist.precedente().is_some() {
+            self.charger_piste_courante(true);
+        }
+    }
+
+    fn ouvrir_selecteur(&self, dossier: bool, lancer_direct: bool) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let _ = thread::Builder::new()
+            .name("binamp-selecteur".into())
+            .spawn(move || {
+                let chemins = lancer_dialogue_systeme(dossier);
+                if !chemins.is_empty() {
+                    let _ = tx.send(ResultatDialogue::Ajouter { chemins, lancer_direct });
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn ouvrir_selecteur_playlist(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let depart = self
+            .playlist
+            .fichier_source
+            .as_ref()
+            .and_then(|p| p.parent().map(PathBuf::from));
+        let _ = thread::Builder::new()
+            .name("binamp-ouvrir-pl".into())
+            .spawn(move || {
+                if let Some(chemin) = lancer_dialogue_ouvrir_playlist(depart.as_deref()) {
+                    let _ = tx.send(ResultatDialogue::OuvrirPlaylist(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn ouvrir_selecteur_sauver_playlist(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let depart = self.playlist.fichier_source.clone();
+        let nom_defaut = if self.playlist.nom.is_empty()
+            || self.playlist.nom == "Principale"
+            || self.playlist.nom == "Session"
+        {
+            "ma-collection.playlist".to_string()
+        } else {
+            let propre: String = self
+                .playlist
+                .nom
+                .chars()
+                .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '-' })
+                .collect();
+            format!("{}.playlist", propre.trim())
+        };
+        let _ = thread::Builder::new()
+            .name("binamp-sauver-pl".into())
+            .spawn(move || {
+                if let Some(chemin) =
+                    lancer_dialogue_sauver_playlist(depart.as_deref(), &nom_defaut)
+                {
+                    let _ = tx.send(ResultatDialogue::SauverPlaylist(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn charger_collection_playlist(&mut self, chemin: &std::path::Path) {
+        let ext = chemin
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext == "playlist" {
+            match Playlist::charger_fichier_playlist(chemin) {
+                Ok(pl) => {
+                    let nom = pl.nom.clone();
+                    let n = pl.len();
+                    self.playlist = pl;
+                    self.playlist_ui.selection = None;
+                    self.playlist_ui.defilement = 0.0;
+                    if !self.demo {
+                        let _ = self.playlist.sauvegarder_defaut();
+                    }
+                    if n > 0 {
+                        self.jouer_index(0);
+                    }
+                    self.notifier_statut(format!(
+                        "PLAYLIST CHARGÉE : {} ({n} PISTES)",
+                        nom.to_ascii_uppercase()
+                    ));
+                }
+                Err(err) => {
+                    self.notifier_statut(format!("ERREUR PLAYLIST : {err}"));
+                }
+            }
+        } else {
+            let nom = chemin
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Playlist")
+                .to_string();
+            let mut pl = Playlist::nouvelle(nom.clone());
+            let n = pl.importer_playlist(chemin);
+            if n > 0 {
+                self.playlist = pl;
+                self.playlist_ui.selection = None;
+                self.playlist_ui.defilement = 0.0;
+                if !self.demo {
+                    let _ = self.playlist.sauvegarder_defaut();
+                }
+                self.jouer_index(0);
+                self.notifier_statut(format!(
+                    "PLAYLIST CHARGÉE : {} ({n} PISTES)",
+                    nom.to_ascii_uppercase()
+                ));
+            } else {
+                self.notifier_statut("AUCUNE PISTE TROUVÉE DANS CETTE PLAYLIST");
+            }
+        }
+    }
+
+    fn enregistrer_playlist_vers(&mut self, mut chemin: PathBuf) {
+        let ext = chemin
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext.is_empty() {
+            chemin.set_extension("playlist");
+        }
+        let ext_eff = chemin
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext_eff == "m3u" || ext_eff == "m3u8" {
+            match self.playlist.exporter_m3u8(&chemin) {
+                Ok(()) => self.notifier_statut(format!("M3U8 EXPORTÉE : {}", chemin.display())),
+                Err(e) => self.notifier_statut(format!("ERREUR EXPORT : {e}")),
+            }
+        } else {
+            if let Some(stem) = chemin.file_stem().and_then(|s| s.to_str()) {
+                if !stem.trim().is_empty() {
+                    self.playlist.nom = stem.trim().to_string();
+                }
+            }
+            match self.playlist.enregistrer_playlist(&chemin) {
+                Ok(()) => {
+                    self.playlist.fichier_source = Some(chemin.clone());
+                    if !self.demo {
+                        let _ = self.playlist.sauvegarder_defaut();
+                    }
+                    self.notifier_statut(format!(
+                        "PLAYLIST ENREGISTRÉE : {}",
+                        chemin
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("collection.playlist")
+                    ));
+                }
+                Err(e) => self.notifier_statut(format!("ERREUR SAUVEGARDE : {e}")),
+            }
+        }
+    }
+
+    fn titre_entete_playlist(&self) -> String {
+        let nom = self.playlist.nom.trim();
+        if nom.is_empty() || nom.eq_ignore_ascii_case("principale") || nom.eq_ignore_ascii_case("session") {
+            format!("[ PLAYLIST · {} ]", self.playlist.len())
+        } else {
+            format!("[ PLAYLIST · {} · {} ]", nom.to_ascii_uppercase(), self.playlist.len())
+        }
+    }
+
+    fn notifier_statut(&mut self, msg: impl Into<String>) {
+        self.message_statut = Some((msg.into(), Instant::now()));
+    }
+
+    fn ouvrir_modale_tags_courante(&mut self) {
+        let idx = self
+            .playlist
+            .index_courant
+            .or(self.playlist_ui.selection)
+            .or_else(|| if !self.playlist.est_vide() { Some(0) } else { None });
+        if let Some(i) = idx {
+            if let Some(p) = self.playlist.pistes.get(i).cloned() {
+                let infos_flux = self.moteur.etat().infos;
+                let flux_ref = if infos_flux.frequence_hz > 0 {
+                    Some(&infos_flux)
+                } else {
+                    None
+                };
+                self.modale_tags.ouvrir_pour_piste(i, &p, flux_ref, self.demo);
+                self.modale_aide = false;
+                if self.reglages.panneaux.parametres == EtatPanneau::Ancre {
+                    self.reglages.panneaux.parametres = EtatPanneau::Masque;
+                }
+            }
+        } else {
+            self.notifier_statut("AUCUNE PISTE À INSPECTER");
+        }
+    }
+
+    fn ouvrir_modale_export(&mut self, portee_preferee: Option<PorteeExport>) {
+        if let Ok(mut p) = self.modale_export.progres.lock() {
+            if !p.en_cours {
+                p.erreur = None;
+                p.message_fin = None;
+            }
+        }
+        self.modale_export.portee = match portee_preferee {
+            Some(p) => p,
+            None => {
+                if self.piste_cible_export().is_some() {
+                    PorteeExport::PisteCourante
+                } else {
+                    PorteeExport::PlaylistComplete
+                }
+            }
+        };
+        self.modale_export.ouverte = true;
+        self.modale_aide = false;
+        self.modale_tags.ouverte = false;
+        if self.reglages.panneaux.parametres == EtatPanneau::Ancre {
+            self.reglages.panneaux.parametres = EtatPanneau::Masque;
+        }
+    }
+
+    fn piste_cible_export(&self) -> Option<binamp_biblio::Piste> {
+        self.playlist
+            .piste_courante()
+            .or_else(|| {
+                self.playlist_ui
+                    .selection
+                    .and_then(|i| self.playlist.pistes.get(i))
+            })
+            .or_else(|| self.playlist.pistes.first())
+            .cloned()
+    }
+
+    fn export_en_cours(&self) -> bool {
+        self.modale_export
+            .progres
+            .lock()
+            .map(|p| p.en_cours)
+            .unwrap_or(false)
+    }
+
+    fn ouvrir_selecteur_export(&mut self) {
+        if self.demo {
+            self.notifier_statut("EXPORT AUDIO DÉSACTIVÉ EN MODE DÉMO");
+            return;
+        }
+        let fmt = self.modale_export.format;
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        match self.modale_export.portee {
+            PorteeExport::PisteCourante => {
+                let Some(piste) = self.piste_cible_export() else {
+                    self.notifier_statut("AUCUNE PISTE À EXPORTER");
+                    return;
+                };
+                let depart = piste.chemin.parent().map(PathBuf::from);
+                let base = if !piste.titre.is_empty() {
+                    if piste.artiste.is_empty() {
+                        piste.titre.clone()
+                    } else {
+                        format!("{} - {}", piste.artiste, piste.titre)
+                    }
+                } else {
+                    piste
+                        .chemin
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "piste".into())
+                };
+                let nom_defaut = nom_fichier_export(None, &base, fmt);
+                let _ = thread::Builder::new()
+                    .name("binamp-dlg-export".into())
+                    .spawn(move || {
+                        if let Some(chemin) =
+                            lancer_dialogue_export_fichier(depart.as_deref(), &nom_defaut, fmt)
+                        {
+                            let _ = tx.send(ResultatDialogue::ExporterPiste(chemin));
+                            if let Some(r) = reveil {
+                                r.reveiller();
+                            }
+                        }
+                    });
+            }
+            PorteeExport::PlaylistComplete => {
+                if self.playlist.est_vide() {
+                    self.notifier_statut("LA PLAYLIST EST VIDE");
+                    return;
+                }
+                let depart = self
+                    .playlist
+                    .pistes
+                    .first()
+                    .and_then(|p| p.chemin.parent().map(PathBuf::from));
+                let _ = thread::Builder::new()
+                    .name("binamp-dlg-export-pl".into())
+                    .spawn(move || {
+                        if let Some(dossier) = lancer_dialogue_export_dossier(depart.as_deref()) {
+                            let _ = tx.send(ResultatDialogue::ExporterPlaylist(dossier));
+                            if let Some(r) = reveil {
+                                r.reveiller();
+                            }
+                        }
+                    });
+            }
+        }
+    }
+
+    fn lancer_tache_export(&mut self, taches: Vec<(PathBuf, PathBuf, String)>) {
+        if taches.is_empty() || self.export_en_cours() {
+            return;
+        }
+        let options = OptionsExport {
+            format: self.modale_export.format,
+            appliquer_fx: self.modale_export.appliquer_fx,
+            eq: self.reglages.eq.clone(),
+            effets: self.reglages.effets.clone(),
+        };
+        let progres = Arc::clone(&self.modale_export.progres);
+        let annule = Arc::clone(&self.modale_export.annule);
+        annule.store(false, Ordering::Relaxed);
+        let total = taches.len();
+        if let Ok(mut p) = progres.lock() {
+            *p = ProgresExport {
+                en_cours: true,
+                index_piste: 0,
+                total_pistes: total,
+                nom_piste: taches[0].2.clone(),
+                progression_piste: 0.0,
+                message_fin: None,
+                erreur: None,
+            };
+        }
+        let reveil = self.reveil.clone();
+        let _ = thread::Builder::new()
+            .name("binamp-export".into())
+            .spawn(move || {
+                let mut reussies = 0usize;
+                let mut derniere_erreur: Option<String> = None;
+                for (idx, (src, dst, nom)) in taches.into_iter().enumerate() {
+                    if annule.load(Ordering::Relaxed) {
+                        derniere_erreur = Some("Export annulé par l'utilisateur.".into());
+                        break;
+                    }
+                    if let Ok(mut p) = progres.lock() {
+                        p.index_piste = idx;
+                        p.nom_piste = nom.clone();
+                        p.progression_piste = 0.0;
+                    }
+                    if let Some(ref r) = reveil {
+                        r.reveiller();
+                    }
+                    let prog_cb = Arc::clone(&progres);
+                    let rev_cb = reveil.clone();
+                    match exporter_piste(&src, &dst, &options, &annule, |part| {
+                        if let Ok(mut p) = prog_cb.lock() {
+                            p.progression_piste = part;
+                        }
+                        if let Some(ref r) = rev_cb {
+                            r.reveiller();
+                        }
+                    }) {
+                        Ok(()) => reussies += 1,
+                        Err(e) => {
+                            derniere_erreur = Some(format!("{nom} : {e}"));
+                            if annule.load(Ordering::Relaxed) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut p) = progres.lock() {
+                    p.en_cours = false;
+                    p.progression_piste = 1.0;
+                    if let Some(err) = derniere_erreur {
+                        p.erreur = Some(err);
+                    } else if reussies == 1 {
+                        p.message_fin = Some(format!(
+                            "EXPORT TERMINÉ ({})",
+                            options.format.etiquette()
+                        ));
+                    } else {
+                        p.message_fin = Some(format!(
+                            "{reussies}/{total} PISTES EXPORTÉES ({})",
+                            options.format.etiquette()
+                        ));
+                    }
+                }
+                if let Some(r) = reveil {
+                    r.reveiller();
+                }
+            });
+    }
+
+    fn a_modale_ouverte(&self) -> bool {
+        self.menu_visu.ouvert
+            || self.menu_ctx.est_ouvert()
+            || self.modale_tags.ouverte
+            || self.modale_export.ouverte
+            || self.modale_aide
+            || self.reglages.panneaux.parametres != EtatPanneau::Masque
+    }
+
+    fn synchroniser_pochette(&mut self, toile: &mut Toile) {
+        if self.demo {
+            if !self.a_pochette_courante {
+                let poch = generer_pochette_demo();
+                let tex = match self.texture_pochette {
+                    Some(t) => t,
+                    None => {
+                        let t = toile.creer_texture(
+                            poch.largeur,
+                            poch.hauteur,
+                            FormatTexture::Couleur,
+                            false,
+                        );
+                        self.texture_pochette = Some(t);
+                        t
+                    }
+                };
+                toile.ecrire_texture(tex, [0, 0, poch.largeur, poch.hauteur], &poch.rgba);
+                self.a_pochette_courante = true;
+            }
+            return;
+        }
+
+        let chemin_actuel = self.playlist.piste_courante().map(|p| p.chemin.clone());
+        if chemin_actuel == self.pochette_chemin {
+            return;
+        }
+        self.pochette_chemin = chemin_actuel.clone();
+        self.a_pochette_courante = false;
+
+        let Some(chemin) = chemin_actuel else {
+            return;
+        };
+        if let Some(poch) = charger_pochette_disque(&chemin) {
+            let tex = match self.texture_pochette {
+                Some(t) => t,
+                None => {
+                    let t = toile.creer_texture(
+                        poch.largeur,
+                        poch.hauteur,
+                        FormatTexture::Couleur,
+                        false,
+                    );
+                    self.texture_pochette = Some(t);
+                    t
+                }
+            };
+            toile.ecrire_texture(tex, [0, 0, poch.largeur, poch.hauteur], &poch.rgba);
+            self.a_pochette_courante = true;
+        }
+    }
+
+    fn options_disque_courantes(&self) -> OptionsDisque {
+        OptionsDisque {
+            style: self.reglages.style_disque,
+            glow_rotation: self.reglages.glow_disque,
+            texture_pochette: if self.a_pochette_courante {
+                self.texture_pochette
+            } else {
+                None
+            },
+        }
+    }
+
+    fn nom_preset_eq_courant(&self, eq: &ReglageEq) -> String {
+        let gains = eq.gains_actifs();
+        if let Some(ref nom) = self.reglages.nom_preset_eq {
+            if let Some(p) = self.reglages.presets_eq.iter().find(|p| &p.nom == nom) {
+                if p.reglage.mode_bandes == eq.mode_bandes
+                    && p.reglage.gains_actifs() == gains
+                    && (p.reglage.preampli_db - eq.preampli_db).abs() < 0.05
+                {
+                    return nom.clone();
+                }
+            }
+            if let Some(&p) = PrereglageEq::TOUS
+                .iter()
+                .find(|p| p.nom().eq_ignore_ascii_case(nom))
+            {
+                if p.reglage_pour_mode(eq.mode_bandes).gains_actifs() == gains {
+                    return p.nom().to_string();
+                }
+            }
+        }
+        for p in PrereglageEq::TOUS {
+            if p.reglage_pour_mode(eq.mode_bandes).gains_actifs() == gains {
+                return p.nom().to_string();
+            }
+        }
+        for p in &self.reglages.presets_eq {
+            if p.reglage.mode_bandes == eq.mode_bandes
+                && p.reglage.gains_actifs() == gains
+                && (p.reglage.preampli_db - eq.preampli_db).abs() < 0.05
+            {
+                return p.nom.clone();
+            }
+        }
+        "PERSONNALISÉ".into()
+    }
+
+    fn appliquer_action_menu_contextuel(
+        &mut self,
+        act: ActionMenuContextuel,
+        est_fille: bool,
+    ) {
+        let menu = if est_fille {
+            &mut self.menu_ctx_fille
+        } else {
+            &mut self.menu_ctx
+        };
+        match act {
+            ActionMenuContextuel::Aucune => {}
+            ActionMenuContextuel::Fermer => {
+                menu.fermer();
+            }
+            ActionMenuContextuel::BasculerGlowDisque => {
+                self.reglages.glow_disque = !self.reglages.glow_disque;
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(if self.reglages.glow_disque {
+                    "GLOW DISQUE : ACTIVÉ"
+                } else {
+                    "GLOW DISQUE : DÉSACTIVÉ"
+                });
+            }
+            ActionMenuContextuel::ChoisirStyleDisque(st) => {
+                self.reglages.style_disque = st;
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("DISQUE : {}", st.etiquette()));
+            }
+            ActionMenuContextuel::ChoisirModeOnde(m) => {
+                self.reglages.mode_forme_onde = m;
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("NAVIGATION : {}", m.etiquette()));
+            }
+            ActionMenuContextuel::DefinirMinutageRestant(restant) => {
+                self.reglages.minutage_restant = restant;
+                self.planifier_sauvegarde(false);
+            }
+            ActionMenuContextuel::BasculerMinutageMs => {
+                self.reglages.minutage_millisecondes = !self.reglages.minutage_millisecondes;
+                self.planifier_sauvegarde(false);
+            }
+            ActionMenuContextuel::ChargerPresetEqIntegre(p) => {
+                let mut n = p.reglage_pour_mode(self.reglages.eq.mode_bandes);
+                n.preampli_db = self.reglages.eq.preampli_db;
+                self.reglages.eq = n.clone();
+                self.reglages.nom_preset_eq = Some(p.nom().to_string());
+                self.moteur.regler_eq(n);
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("PRÉRÉGLAGE EQ : {}", p.nom().to_ascii_uppercase()));
+            }
+            ActionMenuContextuel::ChargerPresetEqPerso(idx) => {
+                if let Some(p) = self.reglages.presets_eq.get(idx).cloned() {
+                    self.reglages.eq = p.reglage.clone();
+                    self.reglages.nom_preset_eq = Some(p.nom.clone());
+                    self.moteur.regler_eq(p.reglage);
+                    menu.fermer();
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(format!("PRÉRÉGLAGE EQ : {}", p.nom.to_ascii_uppercase()));
+                }
+            }
+            ActionMenuContextuel::SupprimerPresetEqPerso(idx) => {
+                if idx < self.reglages.presets_eq.len() {
+                    let nom = self.reglages.presets_eq.remove(idx).nom;
+                    if self.reglages.nom_preset_eq.as_deref() == Some(nom.as_str()) {
+                        self.reglages.nom_preset_eq = None;
+                    }
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(format!("PRÉRÉGLAGE SUPPRIMÉ : {}", nom.to_ascii_uppercase()));
+                }
+            }
+            ActionMenuContextuel::ActiverChampPresetEq => {
+                if let MenuContextuel::PresetsEq { champ_actif, .. } = menu {
+                    *champ_actif = true;
+                }
+            }
+            ActionMenuContextuel::SauverPresetEqPerso => {
+                let nom_brut = if let MenuContextuel::PresetsEq { saisie_nom, .. } = menu {
+                    saisie_nom.trim().to_string()
+                } else {
+                    String::new()
+                };
+                if nom_brut.is_empty() {
+                    if let MenuContextuel::PresetsEq { champ_actif, .. } = menu {
+                        *champ_actif = true;
+                    }
+                    self.notifier_statut("SAISISSEZ UN NOM POUR LE PRÉRÉGLAGE");
+                    return;
+                }
+                let reg = self.reglages.eq.clone();
+                if let Some(existant) = self
+                    .reglages
+                    .presets_eq
+                    .iter_mut()
+                    .find(|p| p.nom.eq_ignore_ascii_case(&nom_brut))
+                {
+                    existant.nom = nom_brut.clone();
+                    existant.reglage = reg;
+                } else {
+                    self.reglages.presets_eq.push(PresetEqPerso {
+                        nom: nom_brut.clone(),
+                        reglage: reg,
+                    });
+                }
+                self.reglages.nom_preset_eq = Some(nom_brut.clone());
+                if let MenuContextuel::PresetsEq {
+                    saisie_nom,
+                    champ_actif,
+                    ..
+                } = menu
+                {
+                    saisie_nom.clear();
+                    *champ_actif = false;
+                }
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!(
+                    "PRÉRÉGLAGE EQ ENREGISTRÉ : {}",
+                    nom_brut.to_ascii_uppercase()
+                ));
+            }
+        }
+    }
+
+    fn basculer_plein_ecran_visu(&mut self) {
+        if self.visu_plein_ecran {
+            self.visu_plein_ecran = false;
+            self.menu_visu.fermer();
+            demander_fenetre(DemandeFenetre::PleinEcran(false));
+            if self.etait_agrandie_avant_pe {
+                demander_fenetre(DemandeFenetre::Agrandir(true));
+            }
+        } else {
+            self.etait_agrandie_avant_pe = fenetre_agrandie();
+            self.visu_plein_ecran = true;
+            self.menu_visu.fermer();
+            self.reglages.mode_leger = false;
+            demander_fenetre(DemandeFenetre::PleinEcran(true));
+        }
+    }
+
+    fn fermer_modale_active(&mut self) -> bool {
+        if self.menu_ctx.est_ouvert() {
+            self.menu_ctx.fermer();
+            return true;
+        }
+        if self.menu_visu.ouvert {
+            self.menu_visu.fermer();
+            return true;
+        }
+        if self.modale_export.ouverte {
+            if self.export_en_cours() {
+                self.modale_export.annule.store(true, Ordering::Relaxed);
+            }
+            self.modale_export.ouverte = false;
+            return true;
+        }
+        if self.modale_tags.ouverte {
+            self.modale_tags.ouverte = false;
+            return true;
+        }
+        if self.modale_aide {
+            self.modale_aide = false;
+            return true;
+        }
+        if self.reglages.panneaux.parametres != EtatPanneau::Masque {
+            self.reglages.panneaux.parametres = EtatPanneau::Masque;
+            if !self.sans_services {
+                self.reglages.sauvegarder();
+            }
+            return true;
+        }
+        if self.visu_plein_ecran {
+            self.basculer_plein_ecran_visu();
+            return true;
+        }
+        false
+    }
+
+    fn etat_maj_courant(&self) -> EtatMiseAJour {
+        self.etat_maj
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    fn maj_a_signaler(&self) -> bool {
+        self.reglages.reseau_autorise
+            && !self.reglages.ignorer_toutes_maj
+            && self.etat_maj_courant().disponible().is_some()
+    }
+
+    fn lancer_verif_maj(&mut self, manuelle: bool) {
+        if !self.reglages.reseau_autorise {
+            if manuelle {
+                self.notifier_statut("MODE HORS-LIGNE ACTIF");
+            }
+            return;
+        }
+        if self.etat_maj_courant().est_occupe() {
+            return;
+        }
+        if let Ok(mut e) = self.etat_maj.lock() {
+            *e = EtatMiseAJour::VerificationEnCours;
+        }
+        let etat_maj = Arc::clone(&self.etat_maj);
+        let flag_sauver = Arc::clone(&self.derniere_verif_maj_a_sauver);
+        let reveil = self.reveil.clone();
+        let _ = thread::Builder::new()
+            .name("binamp-maj-verif".into())
+            .spawn(move || {
+                let res = verifier_mise_a_jour_sync();
+                if let Ok(mut e) = etat_maj.lock() {
+                    match res {
+                        Ok(Some(info)) => {
+                            *e = EtatMiseAJour::Disponible(info);
+                            flag_sauver.store(true, Ordering::Relaxed);
+                        }
+                        Ok(None) => {
+                            *e = EtatMiseAJour::AJour;
+                            flag_sauver.store(true, Ordering::Relaxed);
+                        }
+                        Err(err) => {
+                            if manuelle {
+                                *e = EtatMiseAJour::Erreur(err);
+                            } else {
+                                *e = EtatMiseAJour::Inconnu;
+                            }
+                        }
+                    }
+                }
+                if let Some(r) = reveil {
+                    r.reveiller();
+                }
+            });
+    }
+
+    fn lancer_installation_maj(&mut self) {
+        if !self.reglages.reseau_autorise {
+            return;
+        }
+        let Some(info) = self.etat_maj_courant().disponible().cloned() else {
+            return;
+        };
+        if self.demo {
+            self.notifier_statut("INSTALLATION MAJ DÉSACTIVÉE EN MODE DÉMO");
+            return;
+        }
+        if cfg!(windows) && info.url_installeur_win.is_some() {
+            self.annule_maj.store(false, Ordering::Relaxed);
+            if let Ok(mut e) = self.etat_maj.lock() {
+                *e = EtatMiseAJour::Telechargement {
+                    version: info.version.clone(),
+                    progression: 0.0,
+                };
+            }
+            let etat_maj = Arc::clone(&self.etat_maj);
+            let annule = Arc::clone(&self.annule_maj);
+            let reveil = self.reveil.clone();
+            let _ = thread::Builder::new()
+                .name("binamp-maj-dl".into())
+                .spawn(move || {
+                    let etat_cb = Arc::clone(&etat_maj);
+                    let rev_cb = reveil.clone();
+                    let ver_cb = info.version.clone();
+                    let res = telecharger_et_lancer_maj_windows(&info, &annule, move |p| {
+                        if let Ok(mut e) = etat_cb.lock() {
+                            *e = EtatMiseAJour::Telechargement {
+                                version: ver_cb.clone(),
+                                progression: p,
+                            };
+                        }
+                        if let Some(ref r) = rev_cb {
+                            r.reveiller();
+                        }
+                    });
+                    if let Ok(mut e) = etat_maj.lock() {
+                        match res {
+                            Ok(()) => *e = EtatMiseAJour::RelanceEnCours(info.version.clone()),
+                            Err(err) => *e = EtatMiseAJour::Erreur(err),
+                        }
+                    }
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                });
+        } else {
+            ouvrir_url_navigateur(&info.url_page);
+            self.notifier_statut(format!("PAGE RELEASE v{} OUVERTE", info.version));
+        }
+    }
+
+    fn rafraichir_theme(&mut self) {
+        self.theme = self.reglages.theme();
+        self.planifier_sauvegarde(true);
+    }
+
+    fn traiter_messages_fond(&mut self, etat: &InstantaneMoteur) {
+        while let Ok(res) = self.rx_fichiers.try_recv() {
+            match res {
+                ResultatDialogue::Ajouter { chemins, lancer_direct } => {
+                    if chemins.len() == 1
+                        && chemins[0]
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "playlist" | "m3u" | "m3u8" | "pls"))
+                    {
+                        self.charger_collection_playlist(&chemins[0]);
+                    } else {
+                        let index_depart = self.playlist.len();
+                        let mut ajoutes = 0;
+                        for c in chemins {
+                            ajoutes += self.playlist.ajouter_cible(&c);
+                        }
+                        if ajoutes > 0 {
+                            if !self.demo {
+                                let _ = self.playlist.sauvegarder_defaut();
+                            }
+                            if lancer_direct {
+                                self.jouer_index(index_depart);
+                            }
+                            self.notifier_statut(if ajoutes == 1 {
+                                "1 PISTE AJOUTÉE À LA PLAYLIST".into()
+                            } else {
+                                format!("{ajoutes} PISTES AJOUTÉES À LA PLAYLIST")
+                            });
+                        } else {
+                            self.notifier_statut("FORMAT NON PRIS EN CHARGE");
+                        }
+                    }
+                }
+                ResultatDialogue::OuvrirPlaylist(chemin) => {
+                    self.charger_collection_playlist(&chemin);
+                }
+                ResultatDialogue::SauverPlaylist(chemin) => {
+                    self.enregistrer_playlist_vers(chemin);
+                }
+                ResultatDialogue::ExporterPiste(mut dest) => {
+                    let fmt = self.modale_export.format;
+                    if dest.extension().is_none() {
+                        dest.set_extension(fmt.extension());
+                    }
+                    if let Some(piste) = self.piste_cible_export() {
+                        let nom = if piste.titre.is_empty() {
+                            piste
+                                .chemin
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "Piste".into())
+                        } else {
+                            piste.titre.clone()
+                        };
+                        self.lancer_tache_export(vec![(piste.chemin, dest, nom)]);
+                    }
+                }
+                ResultatDialogue::ExporterPlaylist(dossier) => {
+                    let fmt = self.modale_export.format;
+                    let mut taches = Vec::with_capacity(self.playlist.pistes.len());
+                    for (i, p) in self.playlist.pistes.iter().enumerate() {
+                        let base = if !p.titre.is_empty() {
+                            if p.artiste.is_empty() {
+                                p.titre.clone()
+                            } else {
+                                format!("{} - {}", p.artiste, p.titre)
+                            }
+                        } else {
+                            p.chemin
+                                .file_stem()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| format!("piste-{}", i + 1))
+                        };
+                        let idx_opt = (self.playlist.pistes.len() > 1).then_some(i);
+                        let nom_f = nom_fichier_export(idx_opt, &base, fmt);
+                        let dst = dossier.join(nom_f);
+                        let label = if p.titre.is_empty() {
+                            p.chemin
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| format!("Piste {}", i + 1))
+                        } else {
+                            p.titre.clone()
+                        };
+                        taches.push((p.chemin.clone(), dst, label));
+                    }
+                    self.lancer_tache_export(taches);
+                }
+            }
+        }
+
+        while let Ok(msg) = self.rx_ipc.try_recv() {
+            match msg {
+                MessageIpc::Ouvrir {
+                    chemins,
+                    remplacer,
+                    lancer,
+                } => {
+                    if chemins.len() == 1
+                        && chemins[0]
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("playlist"))
+                    {
+                        self.charger_collection_playlist(&chemins[0]);
+                    } else {
+                        if remplacer {
+                            self.playlist.vider();
+                        }
+                        let premier = self.playlist.len();
+                        let mut aj = 0;
+                        for c in chemins {
+                            aj += self.playlist.ajouter_cible(&c);
+                        }
+                        if aj > 0 {
+                            if !self.demo {
+                                let _ = self.playlist.sauvegarder_defaut();
+                            }
+                            if lancer {
+                                self.jouer_index(if remplacer { 0 } else { premier });
+                            } else {
+                                self.notifier_statut(if aj == 1 {
+                                    "1 PISTE AJOUTÉE À LA PLAYLIST".into()
+                                } else {
+                                    format!("{aj} PISTES AJOUTÉES À LA PLAYLIST")
+                                });
+                            }
+                        }
+                    }
+                }
+                MessageIpc::PlayPause => self.moteur.basculer_lecture(),
+                MessageIpc::Stop => self.moteur.stop(),
+                MessageIpc::Suivant => self.piste_suivante(false),
+                MessageIpc::Precedent => self.piste_precedente(),
+                MessageIpc::BasculerLeger => {
+                    self.reglages.mode_leger = !self.reglages.mode_leger;
+                    self.planifier_sauvegarde(false);
+                }
+                MessageIpc::DemanderEtat => {}
+            }
+        }
+
+        while let Ok(cmd) = self.rx_mpris.try_recv() {
+            match cmd {
+                CommandeMpris::Lire => {
+                    if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
+                        self.jouer_index(self.playlist.index_courant.unwrap_or(0));
+                    } else {
+                        self.moteur.lire();
+                    }
+                }
+                CommandeMpris::Pause => self.moteur.pause(),
+                CommandeMpris::PlayPause => self.moteur.basculer_lecture(),
+                CommandeMpris::Stop => self.moteur.stop(),
+                CommandeMpris::Suivant => self.piste_suivante(false),
+                CommandeMpris::Precedent => self.piste_precedente(),
+                CommandeMpris::AllerA(s) => self.moteur.aller_a(s),
+                CommandeMpris::Volume(v) => {
+                    self.reglages.volume = v as f32;
+                    self.moteur.regler_volume(self.reglages.volume);
+                }
+            }
+        }
+
+        // Vérification différée des mises à jour : jamais au démarrage, 1× / 24 h max, uniquement si autorisé
+        if !self.demo
+            && !self.sans_services
+            && !self.verif_auto_maj_declenchee
+            && self.reglages.reseau_autorise
+            && self.reglages.maj_auto
+            && !self.reglages.ignorer_toutes_maj
+            && self.inst_demarrage.elapsed().as_secs() >= DELAI_VERIF_DIFFERE_SEC
+        {
+            self.verif_auto_maj_declenchee = true;
+            let maintenant = horodatage_unix_sec();
+            if maintenant.saturating_sub(self.reglages.derniere_verif_maj_sec)
+                >= INTERVALLE_VERIF_AUTO_SEC
+            {
+                self.lancer_verif_maj(false);
+            }
+        }
+        if self.derniere_verif_maj_a_sauver.swap(false, Ordering::Relaxed) {
+            self.reglages.derniere_verif_maj_sec = horodatage_unix_sec();
+            self.planifier_sauvegarde(false);
+        }
+        if matches!(self.etat_maj_courant(), EtatMiseAJour::RelanceEnCours(_)) {
+            self.quitter = true;
+        }
+
+        // Enchaînement automatique en fin de piste
+        if etat.pistes_terminees != self.dernier_compte_fin {
+            self.dernier_compte_fin = etat.pistes_terminees;
+            self.piste_suivante(true);
+        }
+
+        // Synchroniser l'état exposé par MPRIS toutes les 250 ms (évite 120 verrous/s)
+        if self.dernier_sync_mpris.elapsed().as_millis() >= 250 {
+            self.dernier_sync_mpris = Instant::now();
+            let (titre, artiste, album, duree) = self.infos_piste_courante(etat);
+            if let Ok(mut em) = self.etat_mpris.lock() {
+                *em = EtatMpris::depuis(
+                    etat.etat,
+                    &titre,
+                    &artiste,
+                    &album,
+                    duree,
+                    etat.position_sec,
+                    etat.volume,
+                );
+            }
+        }
+    }
+
+    fn infos_piste_courante(&self, etat: &binamp_audio::InstantaneMoteur) -> (String, String, String, f64) {
+        if let Some(p) = self.playlist.piste_courante() {
+            let duree = if etat.infos.duree_sec > 0.1 {
+                etat.infos.duree_sec
+            } else {
+                p.duree_sec
+            };
+            (p.titre.clone(), p.artiste.clone(), p.album.clone(), duree)
+        } else {
+            (String::new(), String::new(), String::new(), etat.infos.duree_sec)
+        }
+    }
+
+    fn trame_courante(&self) -> TrameAnalyse {
+        if self.demo {
+            trame_demonstration(self.temps_demo)
+        } else {
+            self.moteur.analyse()
+        }
+    }
+
+    fn forme_courante(&mut self) -> &FormeOndePiste {
+        if self.demo {
+            &self.forme_demo
+        } else {
+            let ver = self.moteur.version_forme_onde();
+            if ver != self.version_forme_cachee {
+                self.version_forme_cachee = ver;
+                self.forme_cachee = if ver == 0 {
+                    FormeOndePiste::default()
+                } else {
+                    self.moteur.forme_onde()
+                };
+            }
+            &self.forme_cachee
+        }
+    }
+
+    fn donnees_transport_courantes(
+        &self,
+        etat: &binamp_audio::InstantaneMoteur,
+    ) -> (String, String, String, InfosFlux, EtatLecture, f64, f64, String) {
+        let (titre, artiste, album, duree) = self.infos_piste_courante(etat);
+        if self.demo {
+            let infos = InfosFlux {
+                codec: "FLAC".into(),
+                frequence_hz: 48_000,
+                canaux: 2,
+                bits_par_echantillon: Some(24),
+                debit_kbps: Some(1536),
+                duree_sec: duree.max(194.0),
+            };
+            (
+                titre,
+                artiste,
+                album,
+                infos,
+                EtatLecture::EnLecture,
+                74.0 + (self.temps_demo as f64) % 10.0,
+                duree.max(194.0),
+                "PipeWire".into(),
+            )
+        } else {
+            (
+                titre,
+                artiste,
+                album,
+                etat.infos.clone(),
+                etat.etat,
+                etat.position_sec,
+                duree,
+                etat.backend.clone(),
+            )
+        }
+    }
+
+    fn peindre_barre_superieure(
+        &mut self,
+        toile: &mut Toile,
+        img: &mut Image,
+        rep: u32,
+        w: f32,
+        densite: f32,
+    ) {
+        let h = 34.0;
+        let z = Zone::new(0.0, 0.0, w, h);
+        rect(img, rep, z, self.theme.surface);
+        ligne(img, rep, 0.0, h, w, h, self.theme.bord_fort, 1.0);
+        // Repère vertical d'accent (avec glow) + logotype ondelette large et tassé sur fond transparent
+        let z_rep_haut = Zone::new(0.0, 0.0, 4.0, h);
+        lueur_rect(img, rep, &self.theme, z_rep_haut, self.theme.accent, 0.75);
+        rect(img, rep, z_rep_haut, self.theme.accent);
+        peindre_logo_binamp(img, rep, &self.theme, Zone::new(10.0, 6.0, 30.0, 22.0));
+
+        // Logotype typographique BINAMP
+        texte(
+            toile,
+            img,
+            rep,
+            "BINAMP",
+            &self.theme.police_mono,
+            13.5,
+            700.0,
+            46.0,
+            9.0,
+            self.theme.texte,
+            densite,
+        );
+
+        let sur = |zone: Zone| self.survol.is_some_and(|[px, py]| zone.contient(px, py));
+        let bh = 22.0;
+        let by = 6.0;
+        let mut bx = 120.0;
+
+        let mut gh = ZonesBarreHaut {
+            barre: z,
+            ..Default::default()
+        };
+
+        // Onglets minimalistes d'affichage/masquage des vues (3 panneaux principaux + PARAMS flottant)
+        let fx_traitement_actif = (self.reglages.eq.actif && !self.reglages.eq.est_plat())
+            || !self.reglages.effets.est_inactif();
+        let rack_fx_detache = RackFxId::TOUS
+            .iter()
+            .any(|&r| self.reglages.racks_fx.affichage(r) == AffichageRackFx::Detache);
+        let vues = [
+            (PanneauId::Visu, "VISU", 46.0),
+            (PanneauId::Fx, "FX", 36.0),
+            (PanneauId::Playlist, "PLAYLIST", 68.0),
+            (PanneauId::Parametres, "PARAMS", 58.0),
+        ];
+        for (pid, lbl, bw) in vues {
+            let zb = Zone::new(bx, by, bw, bh);
+            let st = self.reglages.panneaux.etat(pid);
+            let actif = st != EtatPanneau::Masque || (pid == PanneauId::Fx && rack_fx_detache);
+            onglet_minimal(
+                toile,
+                img,
+                rep,
+                &self.theme,
+                zb,
+                lbl,
+                actif,
+                sur(zb),
+                densite,
+            );
+            // Petit repère carré si la vue (ou un rack) est détachée en fenêtre fille, ou si un FX/EQ est enclenché
+            if st == EtatPanneau::Detache
+                || (pid == PanneauId::Fx && (fx_traitement_actif || rack_fx_detache))
+            {
+                let z_dot = Zone::new(zb.droite() - 5.0, zb.y + 3.0, 3.0, 3.0);
+                lueur_rect(img, rep, &self.theme, z_dot, self.theme.accent, 0.85);
+                rect(img, rep, z_dot, self.theme.accent);
+            }
+            // Petite lumière discrète sur PARAMS lorsqu'une mise à jour GitHub est disponible
+            if pid == PanneauId::Parametres && self.maj_a_signaler() {
+                let c_led = if self.theme.mode == ModeTheme::Clair {
+                    Couleur([20, 146, 94, 255])
+                } else {
+                    Couleur([52, 224, 148, 255])
+                };
+                let z_led = Zone::new(zb.droite() - 6.0, zb.y + 3.0, 4.0, 4.0);
+                lueur_rect(img, rep, &self.theme, z_led, c_led, 0.9);
+                rect(img, rep, z_led, c_led);
+            }
+            match pid {
+                PanneauId::Visu => gh.visu = zb,
+                PanneauId::Fx => gh.fx = zb,
+                PanneauId::Playlist => gh.playlist = zb,
+                PanneauId::Parametres => gh.params = zb,
+                _ => {}
+            }
+            bx += bw + 4.0;
+        }
+
+        // À droite : contrôles fenêtre (—, □, ×), Mode Léger (avec icône mini-barre) et bouton Aide unique (?)
+        gh.fermer = Zone::new(w - 28.0, by, 22.0, bh);
+        gh.agrandir = Zone::new(gh.fermer.x - 25.0, by, 22.0, bh);
+        gh.reduire = Zone::new(gh.agrandir.x - 25.0, by, 22.0, bh);
+        gh.leger = Zone::new(gh.reduire.x - 74.0, by, 68.0, bh);
+        let mut x_droite_barre = gh.leger.x;
+
+        if x_droite_barre - 28.0 > bx + 8.0 {
+            gh.aide = Zone::new(x_droite_barre - 28.0, by, 24.0, bh);
+            x_droite_barre = gh.aide.x;
+            onglet_minimal(
+                toile,
+                img,
+                rep,
+                &self.theme,
+                gh.aide,
+                "?",
+                self.modale_aide,
+                sur(gh.aide),
+                densite,
+            );
+        }
+
+        // Bouton Mode Léger : icône mini-lecteur compact (fenêtre repliée en barre supérieure) + texte LÉGER
+        {
+            let actif_l = self.reglages.mode_leger;
+            let surv_l = sur(gh.leger);
+            let fond_l = if actif_l {
+                self.theme.accent
+            } else if surv_l {
+                self.theme.bouton_survol
+            } else {
+                Couleur([0, 0, 0, 0])
+            };
+            let encre_l = if actif_l {
+                self.theme.bouton_texte_survol
+            } else if surv_l {
+                self.theme.bouton_texte_survol
+            } else {
+                self.theme.texte_secondaire
+            };
+            if actif_l {
+                lueur_rect(img, rep, &self.theme, gh.leger, self.theme.accent, 0.75);
+            }
+            if fond_l.0[3] > 0 {
+                rect(img, rep, gh.leger, fond_l);
+            }
+            // Icône vectorielle : petit cadre de fenêtre avec barre supérieure pleine + flèche de repli
+            let ix = gh.leger.x + 6.0;
+            let iy = gh.leger.y + 6.0;
+            let iw = 12.0;
+            let ih = 10.0;
+            cadre(img, rep, Zone::new(ix, iy, iw, ih), Couleur([0, 0, 0, 0]), encre_l, 1.0);
+            rect(img, rep, Zone::new(ix + 1.0, iy + 1.0, iw - 2.0, 3.5), if actif_l { encre_l } else { self.theme.accent });
+            ligne(img, rep, ix + 3.5, iy + 7.5, ix + iw * 0.5, iy + 5.8, encre_l, 1.0);
+            ligne(img, rep, ix + iw * 0.5, iy + 5.8, ix + iw - 3.5, iy + 7.5, encre_l, 1.0);
+            texte_centre(
+                toile,
+                img,
+                rep,
+                "LÉGER",
+                &self.theme.police_mono,
+                9.0,
+                700.0,
+                Zone::new(gh.leger.x + 19.0, gh.leger.y, gh.leger.l - 21.0, gh.leger.h),
+                encre_l,
+                densite,
+            );
+        }
+        onglet_minimal(toile, img, rep, &self.theme, gh.reduire, "—", false, sur(gh.reduire), densite);
+        onglet_minimal(toile, img, rep, &self.theme, gh.agrandir, "□", false, sur(gh.agrandir), densite);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            &self.theme,
+            gh.fermer,
+            "×",
+            false,
+            sur(gh.fermer),
+            true,
+            12.0,
+            densite,
+        );
+
+        // Motif micro-perforé fin et allongé centré dans la barre de titre, avec fondu aux bouts
+        let espace_centre = x_droite_barre - bx - 24.0;
+        if espace_centre >= 84.0 {
+            let gl = espace_centre.min(240.0);
+            let gx = bx + 12.0 + (espace_centre - gl) * 0.5;
+            grip_perfore(
+                img,
+                rep,
+                &self.theme,
+                Zone::new(gx, 12.0, gl, 10.0),
+                64,
+                2,
+                false,
+            );
+        }
+
+        self.geo_haut = gh;
+    }
+
+    /// Peint la fenêtre flottante déplaçable Paramètres & Thème (sans bouton Détacher)
+    /// aussi bien en mode normal qu'au-dessus du plein écran Visualisation.
+    fn peindre_modale_parametres(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        w: f32,
+        h: f32,
+        d: f32,
+    ) -> Zone {
+        let z_ecran = Zone::new(0.0, 0.0, w, h);
+        let clair = self.theme.mode == ModeTheme::Clair;
+        rect(
+            image,
+            rep,
+            z_ecran,
+            Couleur([0, 0, 0, if clair { 44 } else { 108 }]),
+        );
+        let mw = 470.0_f32.min((w - 32.0).max(260.0));
+        let h_cible = if self.reglages.reseau_autorise { 474.0_f32 } else { 444.0_f32 };
+        let mh = h_cible.min((h - 32.0).max(220.0));
+        let base_x = (w - mw) * 0.5;
+        let base_y = (h - mh) * 0.5;
+        let px = (base_x + self.decalage_params[0]).clamp(12.0, (w - mw - 12.0).max(12.0));
+        let py = (base_y + self.decalage_params[1]).clamp(12.0, (h - mh - 12.0).max(12.0));
+        self.decalage_params = [px - base_x, py - base_y];
+
+        let z_pan = Zone::new(px, py, mw, mh);
+        self.geo_boite_params = z_pan;
+
+        ombre_portee(image, rep, z_pan, clair);
+        cadre(image, rep, z_pan, self.theme.surface, self.theme.bord_fort, 1.0);
+        rect(
+            image,
+            rep,
+            Zone::new(z_pan.x, z_pan.y, z_pan.l, 2.0),
+            self.theme.accent,
+        );
+        let z_ent = Zone::new(z_pan.x, z_pan.y + 2.0, z_pan.l, 28.0);
+        let z_fermer = entete_modale(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            z_ent,
+            "05",
+            "[ PARAMÈTRES & THÈME ]",
+            self.survol,
+            d,
+        );
+        self.geo_entete_params = z_ent;
+        let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 30.0).max(40.0));
+        let etat_maj = self.etat_maj_courant();
+        self.geo_params = peindre_parametres(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            z_corps,
+            &self.reglages,
+            &etat_maj,
+            self.survol,
+            d,
+        );
+        z_fermer
+    }
+
+    fn appliquer_action_menu_visu(&mut self, act: ActionMenuVisu, est_fille: bool) {
+        match act {
+            ActionMenuVisu::Aucune => {}
+            ActionMenuVisu::Fermer => {
+                if est_fille {
+                    self.menu_visu_fille.fermer();
+                } else {
+                    self.menu_visu.fermer();
+                }
+            }
+            ActionMenuVisu::ChangerRotation(mr) => {
+                self.reglages.showcase.mode_rotation = mr;
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("MODE VISU : {}", mr.etiquette()));
+            }
+            ActionMenuVisu::ChangerDuree(dur) => {
+                self.reglages.showcase.duree_sec = dur;
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("ROTATION VISU : {} s", dur as u32));
+            }
+            ActionMenuVisu::BasculerShuffle => {
+                self.reglages.showcase.shuffle = !self.reglages.showcase.shuffle;
+                self.planifier_sauvegarde(false);
+            }
+            ActionMenuVisu::ChoisirVisu(m) => {
+                if m != self.reglages.mode_visu {
+                    self.visu_mere.declencher_transition(m);
+                    self.visu_fille.declencher_transition(m);
+                }
+                if self.reglages.showcase.mode_rotation == ModeRotationVisu::Fixe {
+                    self.reglages.mode_visu = m;
+                }
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("VISUALISATION : {}", m.etiquette()));
+            }
+            ActionMenuVisu::BasculerFavori(m) => {
+                let ajoute = self.reglages.showcase.basculer_favori(m);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(if ajoute {
+                    format!("★ {} AJOUTÉ AU SHOWCASE", m.etiquette())
+                } else {
+                    format!("☆ {} RETIRÉ DU SHOWCASE", m.etiquette())
+                });
+            }
+            ActionMenuVisu::ChangerPalette(p) => {
+                self.reglages.palette_visu = p;
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("PALETTE VISU : {}", p.etiquette()));
+            }
+            ActionMenuVisu::BasculerHud => {
+                self.reglages.showcase.afficher_hud = !self.reglages.showcase.afficher_hud;
+                self.planifier_sauvegarde(false);
+            }
+            ActionMenuVisu::BasculerPleinEcran => {
+                if est_fille {
+                    self.menu_visu_fille.fermer();
+                    self.reglages.panneaux.visu = EtatPanneau::Ancre;
+                }
+                self.basculer_plein_ecran_visu();
+            }
+        }
+    }
+
+    fn traiter_clic_parametres(&mut self, geo: &GeometrieParametres, x: f32, y: f32) -> bool {
+        for (zb, m) in geo.boutons_mode {
+            if zb.contient(x, y) {
+                self.reglages.mode_theme = m;
+                self.rafraichir_theme();
+                return true;
+            }
+        }
+        if geo.barre_budget.contient(x, y) {
+            self.reglages.budget = budget_depuis_x(geo.barre_budget, x);
+            self.rafraichir_theme();
+            return true;
+        }
+        for (zp, idx) in &geo.pastilles_accent {
+            if zp.contient(x, y) {
+                let p = ACCENTS_PROPOSES[*idx];
+                self.reglages.accent_sombre = p.sombre;
+                self.reglages.accent_clair = p.clair;
+                self.reglages.teinte_libre = None;
+                self.rafraichir_theme();
+                return true;
+            }
+        }
+        if geo.barre_teinte.contient(x, y) {
+            let part = ((x - geo.barre_teinte.x) / geo.barre_teinte.l).clamp(0.0, 1.0);
+            self.reglages.appliquer_teinte_libre(part * 360.0);
+            self.rafraichir_theme();
+            return true;
+        }
+        if geo.bouton_glow_off.contient(x, y) {
+            self.reglages.glow_accent = 0.0;
+            self.rafraichir_theme();
+            return true;
+        }
+        if geo.barre_glow.contient(x, y) {
+            let part = ((x - geo.barre_glow.x) / geo.barre_glow.l).clamp(0.0, 1.0);
+            self.reglages.glow_accent = part;
+            self.rafraichir_theme();
+            return true;
+        }
+        for (zb, conserver) in geo.boutons_playlist_demarrage {
+            if zb.contient(x, y) {
+                self.reglages.conserver_playlist = conserver;
+                if conserver && !self.demo {
+                    let _ = self.playlist.sauvegarder_defaut();
+                }
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(if conserver {
+                    "PLAYLIST CONSERVÉE AU DÉMARRAGE"
+                } else {
+                    "PLAYLIST VIDE AU DÉMARRAGE"
+                });
+                return true;
+            }
+        }
+        for (zb, autorise) in geo.boutons_reseau {
+            if zb.contient(x, y) && !self.etat_maj_courant().est_occupe() {
+                self.reglages.reseau_autorise = autorise;
+                if !autorise {
+                    self.annule_maj.store(true, Ordering::Relaxed);
+                    if let Ok(mut e) = self.etat_maj.lock() {
+                        *e = EtatMiseAJour::Inconnu;
+                    }
+                }
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(if autorise {
+                    "RÉSEAU AUTORISÉ (MISES À JOUR GITHUB)"
+                } else {
+                    "MODE HORS-LIGNE ACTIF (0 RÉSEAU)"
+                });
+                return true;
+            }
+        }
+        if geo.bouton_maj_auto.l > 0.0
+            && geo.bouton_maj_auto.contient(x, y)
+            && !self.reglages.ignorer_toutes_maj
+            && !self.etat_maj_courant().est_occupe()
+        {
+            self.reglages.maj_auto = !self.reglages.maj_auto;
+            self.planifier_sauvegarde(false);
+            self.notifier_statut(if self.reglages.maj_auto {
+                "VÉRIFICATION MAJ AUTO ACTIVÉE (DIFFÉRÉE)"
+            } else {
+                "VÉRIFICATION MAJ MANUELLE UNIQUEMENT"
+            });
+            return true;
+        }
+        if geo.bouton_ignorer_maj.l > 0.0
+            && geo.bouton_ignorer_maj.contient(x, y)
+            && !self.etat_maj_courant().est_occupe()
+        {
+            self.reglages.ignorer_toutes_maj = !self.reglages.ignorer_toutes_maj;
+            self.planifier_sauvegarde(false);
+            self.notifier_statut(if self.reglages.ignorer_toutes_maj {
+                "TOUTES LES MISES À JOUR IGNORÉES"
+            } else {
+                "ALERTES DE MISE À JOUR RÉACTIVÉES"
+            });
+            return true;
+        }
+        if geo.bouton_verifier_maj.l > 0.0 && geo.bouton_verifier_maj.contient(x, y) {
+            if matches!(self.etat_maj_courant(), EtatMiseAJour::Telechargement { .. }) {
+                self.annule_maj.store(true, Ordering::Relaxed);
+            } else {
+                self.lancer_verif_maj(true);
+            }
+            return true;
+        }
+        if geo.bouton_installer_maj.l > 0.0 && geo.bouton_installer_maj.contient(x, y) {
+            self.lancer_installation_maj();
+            return true;
+        }
+        if geo.bouton_raz_panneaux.contient(x, y) {
+            let etat_par = self.reglages.panneaux.parametres;
+            self.reglages.panneaux = Default::default();
+            self.reglages.panneaux.parametres = etat_par;
+            self.reglages.racks_fx = EtatRacksFx::default();
+            self.glisser = None;
+            self.glisser_fille_teinte = false;
+            self.planifier_sauvegarde(false);
+            self.notifier_statut("PANNEAUX RÉANCRÉS");
+            return true;
+        }
+        false
+    }
+
+    fn traiter_clic_playlist(&mut self, geo: &GeometriePlaylist, x: f32, y: f32) -> bool {
+        if geo.bouton_ajouter_fichiers.contient(x, y) {
+            self.ouvrir_selecteur(false, false);
+            return true;
+        }
+        if geo.bouton_ajouter_dossier.contient(x, y) {
+            self.ouvrir_selecteur(true, false);
+            return true;
+        }
+        if geo.bouton_ouvrir_playlist.contient(x, y) {
+            self.ouvrir_selecteur_playlist();
+            return true;
+        }
+        if geo.bouton_exporter.contient(x, y) {
+            self.ouvrir_selecteur_sauver_playlist();
+            return true;
+        }
+        if geo.bouton_convertir.contient(x, y) {
+            self.ouvrir_modale_export(None);
+            return true;
+        }
+        if geo.bouton_vider.contient(x, y) {
+            self.playlist.vider();
+            self.moteur.stop();
+            if !self.demo {
+                let _ = self.playlist.sauvegarder_defaut();
+            }
+            return true;
+        }
+        if geo.champ_filtre.contient(x, y) {
+            self.playlist_ui.filtre_actif = true;
+            return true;
+        } else {
+            self.playlist_ui.filtre_actif = false;
+        }
+
+        if geo.zone_liste.contient(x, y) {
+            for act in &geo.lignes {
+                if act.zone_ligne.contient(x, y) {
+                    let idx = act.index;
+                    if act.bouton_file.contient(x, y) {
+                        self.playlist.mettre_en_file(idx);
+                        self.notifier_statut("PISTE AJOUTÉE EN FILE D'ATTENTE");
+                        return true;
+                    }
+                    if act.bouton_monter.contient(x, y) {
+                        if idx > 0 {
+                            self.playlist.deplacer(idx, idx - 1);
+                            self.playlist_ui.selection = Some(idx - 1);
+                            if !self.demo {
+                                let _ = self.playlist.sauvegarder_defaut();
+                            }
+                        }
+                        return true;
+                    }
+                    if act.bouton_descendre.contient(x, y) {
+                        if idx + 1 < self.playlist.len() {
+                            self.playlist.deplacer(idx, idx + 1);
+                            self.playlist_ui.selection = Some(idx + 1);
+                            if !self.demo {
+                                let _ = self.playlist.sauvegarder_defaut();
+                            }
+                        }
+                        return true;
+                    }
+                    if act.bouton_retirer.contient(x, y) {
+                        self.playlist.retirer(idx);
+                        if self.playlist_ui.selection == Some(idx) {
+                            self.playlist_ui.selection = None;
+                        }
+                        if !self.demo {
+                            let _ = self.playlist.sauvegarder_defaut();
+                        }
+                        self.notifier_statut("PISTE RETIRÉE");
+                        return true;
+                    }
+
+                    let maintenant = Instant::now();
+                    let double_clic = self.dernier_clic_piste.is_some_and(|(anc, t)| {
+                        anc == idx && maintenant.duration_since(t).as_millis() < 420
+                    });
+                    self.playlist_ui.selection = Some(idx);
+                    self.dernier_clic_piste = Some((idx, maintenant));
+                    if double_clic {
+                        self.jouer_index(idx);
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+impl Application for BinampApp {
+    fn fond(&self) -> Couleur {
+        self.theme.fond
+    }
+
+    fn titre(&self) -> Option<String> {
+        if let Some(p) = self.playlist.piste_courante() {
+            if p.titre.is_empty() {
+                Some("Binamp".into())
+            } else if p.artiste.is_empty() {
+                Some(format!("{} — Binamp", p.titre))
+            } else {
+                Some(format!("{} — {} · Binamp", p.artiste, p.titre))
+            }
+        } else {
+            Some("Binamp".into())
+        }
+    }
+
+    fn quitter(&self) -> bool {
+        self.quitter
+    }
+
+    fn visible(&mut self, oui: bool) {
+        self.visible = oui;
+        if !oui {
+            self.glisser = None;
+            self.survol_depot_fichier = false;
+        }
+        self.synchroniser_analyse_moteur();
+    }
+
+    fn reprendre(&mut self, dormi: f32) {
+        self.dt_en_attente = (self.dt_en_attente + dormi).min(0.1);
+    }
+
+    fn presse_papiers(&mut self, pp: Box<dyn PressePapiers>) {
+        self.presse_papiers = Some(pp);
+    }
+
+    fn reveil(&mut self, r: Reveil) {
+        self.reveil = Some(r.clone());
+        if !self.services_demarre && !self.sans_services {
+            self.services_demarre = true;
+            let fn_reveil: Arc<dyn Fn() + Send + Sync> = Arc::new(move || r.reveiller());
+            if let Some(tx_ipc) = self.tx_ipc_srv.take() {
+                ipc::demarrer_serveur(tx_ipc, Arc::clone(&fn_reveil));
+            }
+            if let Some(tx_mpris) = self.tx_mpris_srv.take() {
+                mpris::demarrer_mpris(Arc::clone(&self.etat_mpris), tx_mpris, fn_reveil);
+            }
+        }
+    }
+
+    fn curseur(&self) -> Curseur {
+        let Some([x, y]) = self.survol else {
+            return Curseur::Defaut;
+        };
+        if self.glisser.is_some() || self.disque.saisi {
+            return Curseur::Saisie;
+        }
+        if let Some(bord) = self.bord_redimensionnement(x, y) {
+            return match bord {
+                Bord::Haut | Bord::Bas => Curseur::RedimV,
+                Bord::Gauche | Bord::Droite => Curseur::RedimH,
+                Bord::HautGauche | Bord::BasDroite => Curseur::RedimDiagonale,
+                Bord::HautDroite | Bord::BasGauche => Curseur::RedimContreDiagonale,
+            };
+        }
+        if self.reglages.panneaux.parametres != EtatPanneau::Masque
+            && self.geo_entete_params.contient(x, y)
+            && !self.geo_entetes.par_mas.contient(x, y)
+        {
+            return Curseur::Saisir;
+        }
+        if self.geo_transport.disque.contient(x, y) || self.geo_leger.disque.contient(x, y) {
+            return Curseur::Saisir;
+        }
+        if self.geo_playlist.champ_filtre.contient(x, y) {
+            return Curseur::Texte;
+        }
+        let interactifs = [
+            self.geo_haut.visu,
+            self.geo_haut.fx,
+            self.geo_haut.playlist,
+            self.geo_haut.params,
+            self.geo_haut.aide,
+            self.geo_haut.leger,
+            self.geo_haut.reduire,
+            self.geo_haut.agrandir,
+            self.geo_haut.fermer,
+            self.geo_transport.zone_titre,
+            self.geo_transport.precedent,
+            self.geo_transport.zone_minutage,
+            self.geo_transport.lecture,
+            self.geo_transport.stop,
+            self.geo_transport.suivant,
+            self.geo_transport.aleatoire,
+            self.geo_transport.repetition,
+            self.geo_transport.muet,
+            self.geo_transport.barre_volume,
+            self.geo_transport.barre_balance,
+            self.geo_transport.forme_onde,
+            self.geo_transport.bouton_tags,
+            self.geo_transport.bouton_ouvrir,
+            self.geo_leger.precedent,
+            self.geo_leger.zone_titre,
+            self.geo_leger.lecture,
+            self.geo_leger.stop,
+            self.geo_leger.suivant,
+            self.geo_leger.barre_prog,
+            self.geo_leger.barre_volume,
+            self.geo_leger.bouton_complet,
+        ];
+        if interactifs.iter().any(|z| z.contient(x, y)) {
+            return Curseur::Main;
+        }
+        Curseur::Defaut
+    }
+
+    fn image(&mut self, toile: &mut Toile, image: &mut Image, taille: Taille, dt: f32) -> bool {
+        let etat = self.moteur.etat();
+        self.traiter_messages_fond(&etat);
+        self.synchroniser_analyse_moteur();
+        let dt_eff = (dt + std::mem::take(&mut self.dt_en_attente)).clamp(0.001, 0.05);
+        self.dernier_dt = dt_eff;
+        if self.demo {
+            self.temps_demo += dt_eff;
+        }
+
+        let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+        self.taille_fenetre = [w, h];
+        let ecran_mat = orthographic(0.0, w, h, 0.0, -1.0, 1.0);
+        let rep = image.repere(ecran_mat);
+        rect(image, rep, Zone::new(0.0, 0.0, w, h), self.theme.fond);
+
+        self.synchroniser_pochette(toile);
+        let trame = if self.demo || self.dernier_analyse_active {
+            self.trame_courante()
+        } else {
+            TrameAnalyse::default()
+        };
+        let forme = self.forme_courante().clone();
+        let (titre, artiste, album, infos, etat_lect, pos_sec, duree_sec, backend) =
+            self.donnees_transport_courantes(&etat);
+
+        // Physique du disque rotatif (mode complet ET mode réduit/léger)
+        let en_lecture_visu = etat_lect == EtatLecture::EnLecture || self.demo;
+        if let Some(v_geste) = self.disque.avancer(dt_eff, en_lecture_visu) {
+            self.moteur.regler_vitesse_manuelle(Some(v_geste));
+        }
+
+        let options_disque = self.options_disque_courantes();
+        let donnees = DonneesTransport {
+            titre: &titre,
+            artiste: &artiste,
+            album: &album,
+            infos: &infos,
+            etat: etat_lect,
+            position_sec: pos_sec,
+            duree_sec,
+            volume: etat.volume,
+            balance: etat.balance,
+            muet: etat.muet,
+            aleatoire: self.playlist.aleatoire,
+            repetition: self.playlist.repetition,
+            backend: &backend,
+            options_disque,
+            mode_forme_onde: self.reglages.mode_forme_onde,
+            minutage_restant: self.reglages.minutage_restant,
+            minutage_millisecondes: self.reglages.minutage_millisecondes,
+        };
+
+        // Mode plein écran immersif de la visualisation (double-clic ou menu clic droit)
+        if self.visu_plein_ecran {
+            let z_ecran = Zone::new(0.0, 0.0, w, h);
+            let titre_hud = if artiste.is_empty() {
+                titre.clone()
+            } else {
+                format!("{artiste} — {titre}")
+            };
+            let par_ouvert = self.reglages.panneaux.parametres != EtatPanneau::Masque;
+            let surv_visu = self.survol.is_some() && !self.menu_visu.ouvert && !par_ouvert;
+            self.visu_mere.avancer_showcase(
+                self.dernier_dt,
+                &mut self.reglages.mode_visu,
+                &self.reglages.showcase,
+                &trame,
+                en_lecture_visu,
+            );
+            self.geo_visu = peindre_module_visu(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ecran,
+                self.reglages.mode_visu,
+                self.reglages.palette_visu,
+                &self.reglages.showcase,
+                &trame,
+                &mut self.visu_mere,
+                Some(&titre_hud),
+                true,
+                surv_visu,
+                d,
+            );
+            self.geo_params = GeometrieParametres::default();
+            self.geo_boite_params = Zone::default();
+            self.geo_entete_params = Zone::default();
+            self.geo_entetes.par_mas = Zone::default();
+            if par_ouvert {
+                self.geo_entetes.par_mas =
+                    self.peindre_modale_parametres(toile, image, rep, w, h, d);
+            }
+            self.geo_menu_visu = if self.menu_visu.ouvert {
+                peindre_menu_visu(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ecran,
+                    &mut self.menu_visu,
+                    self.reglages.mode_visu,
+                    self.reglages.palette_visu,
+                    &self.reglages.showcase,
+                    true,
+                    self.survol,
+                    d,
+                )
+            } else {
+                GeometrieMenuVisu::default()
+            };
+            return false;
+        }
+
+        // Mode léger / compact : barre Winamp haute densité
+        if self.reglages.mode_leger || h < 110.0 {
+            let z_barre = Zone::new(4.0, 4.0, (w - 8.0).max(120.0), (h - 8.0).clamp(46.0, 74.0));
+            self.geo_leger = peindre_barre_legere(
+                toile,
+                image,
+                rep,
+                ecran_mat,
+                &self.theme,
+                z_barre,
+                &donnees,
+                &self.disque,
+                &trame,
+                self.survol,
+                d,
+            );
+            self.geo_transport = GeometrieTransport::default();
+            if self.menu_ctx.est_ouvert() {
+                let z_ecran = Zone::new(0.0, 0.0, w, h);
+                let nom_eq = self.nom_preset_eq_courant(&etat.eq);
+                self.geo_menu_ctx = peindre_menu_contextuel(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ecran,
+                    &mut self.menu_ctx,
+                    self.reglages.glow_disque,
+                    self.reglages.style_disque,
+                    self.a_pochette_courante,
+                    self.reglages.mode_forme_onde,
+                    self.reglages.minutage_restant,
+                    self.reglages.minutage_millisecondes,
+                    &self.reglages.presets_eq,
+                    Some(&nom_eq),
+                    self.survol,
+                    d,
+                );
+            }
+            return false;
+        }
+
+        self.geo_leger = GeometrieLegere::default();
+        self.peindre_barre_superieure(toile, image, rep, w, d);
+
+        let marge = 12.0;
+        let h_pied = 22.0;
+        let y0 = 34.0 + marge;
+        let h_dispo = (h - y0 - marge - h_pied).max(120.0);
+        let w_dispo = (w - 2.0 * marge).max(240.0);
+
+        let pl_ancre = self.reglages.panneaux.playlist == EtatPanneau::Ancre;
+        let par_modale = self.reglages.panneaux.parametres == EtatPanneau::Ancre;
+        let visu_ancre = self.reglages.panneaux.visu == EtatPanneau::Ancre;
+        let fx_ancre = self.reglages.panneaux.fx == EtatPanneau::Ancre;
+
+        // La playlist occupe toute la colonne droite quand elle est ancrée ; Paramètres s'ouvre en modale ombrée
+        let colonne_droite = pl_ancre && w_dispo >= 740.0;
+        let w_gauche = if colonne_droite {
+            (w_dispo * 0.63).floor()
+        } else {
+            w_dispo
+        };
+        let x_droite = marge + w_gauche + marge;
+        let w_droite = (w - x_droite - marge).max(0.0);
+
+        // Survol masqué pour les calques sous une modale ouverte
+        let survol_fond = if self.a_modale_ouverte() { None } else { self.survol };
+
+        let mut entetes = EntetesPanneaux::default();
+
+        // Colonne gauche : bloc Transport + CD directement posé sur le fond de page (même fond que les commandes)
+        let h_transport = 186.0_f32.min(h_dispo);
+        let z_transport = Zone::new(marge, y0, w_gauche, h_transport);
+        self.geo_transport = peindre_transport(
+            toile,
+            image,
+            rep,
+            ecran_mat,
+            &self.theme,
+            z_transport,
+            &donnees,
+            &self.disque,
+            &forme,
+            &trame,
+            survol_fond,
+            d,
+        );
+        // Fin filet séparateur entre commandes et visualisation
+        ligne(
+            image,
+            rep,
+            z_transport.x,
+            z_transport.bas() + 2.0,
+            z_transport.droite(),
+            z_transport.bas() + 2.0,
+            self.theme.bord,
+            1.0,
+        );
+
+        let mut cy = z_transport.bas() + marge + 2.0;
+        let limite_bas = h - h_pied - marge;
+        let reste_gauche = (limite_bas - cy).max(0.0);
+
+        // Au plus 2 panneaux dans la colonne gauche sous le transport : VISU + FX unifié
+        let nb_racks_visibles = if self.reglages.racks_fx.zoom.is_some() {
+            1
+        } else {
+            self.reglages.racks_fx.visibles_dans_panneau().len()
+        };
+
+        if visu_ancre && reste_gauche > 80.0 {
+            let h_visu = if fx_ancre {
+                let part_visu = if nb_racks_visibles >= 2 { 0.42 } else { 0.50 };
+                ((reste_gauche - marge) * part_visu).floor().max(80.0)
+            } else {
+                reste_gauche
+            };
+            let z_pan = Zone::new(marge, cy, w_gauche, h_visu);
+            cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
+            let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
+            let titre_entete_visu = format!(
+                "[ VISUALISATION · {} · {} ]",
+                self.reglages.mode_visu.etiquette(),
+                self.reglages.showcase.mode_rotation.etiquette()
+            );
+            let (zd, zm) = entete_panneau(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "02",
+                &titre_entete_visu,
+                false,
+                survol_fond,
+                d,
+            );
+            entetes.visu_det = zd;
+            entetes.visu_mas = zm;
+            let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(40.0));
+            let surv_visu = survol_fond.is_some_and(|[px, py]| z_corps.contient(px, py));
+            self.visu_mere.avancer_showcase(
+                self.dernier_dt,
+                &mut self.reglages.mode_visu,
+                &self.reglages.showcase,
+                &trame,
+                en_lecture_visu,
+            );
+            self.geo_visu = peindre_module_visu(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_corps,
+                self.reglages.mode_visu,
+                self.reglages.palette_visu,
+                &self.reglages.showcase,
+                &trame,
+                &mut self.visu_mere,
+                None,
+                false,
+                surv_visu,
+                d,
+            );
+            cy = z_pan.bas() + marge;
+        } else {
+            self.geo_visu = GeometrieVisu::default();
+        }
+
+        let reste_fx = (limite_bas - cy).max(0.0);
+        if fx_ancre && reste_fx > 96.0 {
+            let z_pan = Zone::new(marge, cy, w_gauche, reste_fx);
+            cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
+            let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
+            let titre_fx = match self.reglages.racks_fx.zoom {
+                Some(rz) => format!(
+                    "[ RACK FX · FOCUS {} ]",
+                    rz.titre_rack(self.reglages.eq.mode_bandes.nb_bandes())
+                ),
+                None => "[ RACK FX ]".to_string(),
+            };
+            let (zd, zm) = entete_panneau(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "03",
+                &titre_fx,
+                false,
+                survol_fond,
+                d,
+            );
+            entetes.fx_det = zd;
+            entetes.fx_mas = zm;
+            let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(60.0));
+            let gr_db = if self.demo && self.reglages.effets.compresseur.actif {
+                -(3.5 + 3.2 * (self.temps_demo * 4.2).sin().abs())
+            } else {
+                etat.reduction_gain_db
+            };
+            let eq_courant = self.reglages.eq.clone();
+            let nom_preset = self.nom_preset_eq_courant(&eq_courant);
+            self.geo_fx = peindre_panneau_fx(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_corps,
+                &self.reglages.racks_fx,
+                self.selecteur_fx_ouvert,
+                &eq_courant,
+                &nom_preset,
+                self.menu_ctx.est_presets_eq(),
+                Some(&trame),
+                &self.reglages.effets,
+                gr_db,
+                survol_fond,
+                d,
+            );
+        } else {
+            self.geo_fx = GeometriePanneauFx::default();
+        }
+
+        // Colonne droite : Playlist pleine hauteur
+        self.geo_playlist = GeometriePlaylist::default();
+        if colonne_droite && w_droite > 160.0 {
+            let z_pan = Zone::new(x_droite, y0, w_droite, (limite_bas - y0).max(90.0));
+            cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
+            let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
+            let titre_pl = self.titre_entete_playlist();
+            let (zd, zm) = entete_panneau(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "04",
+                &titre_pl,
+                false,
+                survol_fond,
+                d,
+            );
+            entetes.pl_det = zd;
+            entetes.pl_mas = zm;
+            let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(40.0));
+            self.geo_playlist = peindre_playlist(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_corps,
+                &self.playlist,
+                &mut self.playlist_ui,
+                survol_fond,
+                d,
+            );
+        }
+
+        // Longues bandes ergonomiques micro-perforées fines sur les rebords latéraux (fondu aux bouts)
+        if h >= 320.0 {
+            let cy_bord = (y0 + limite_bas) * 0.5;
+            let h_bord = ((limite_bas - y0) * 0.42).clamp(96.0, 210.0);
+            grip_perfore(
+                image,
+                rep,
+                &self.theme,
+                Zone::new(2.0, cy_bord - h_bord * 0.5, 8.0, h_bord),
+                1,
+                56,
+                false,
+            );
+            grip_perfore(
+                image,
+                rep,
+                &self.theme,
+                Zone::new(w - 10.0, cy_bord - h_bord * 0.5, 8.0, h_bord),
+                1,
+                56,
+                false,
+            );
+        }
+
+        // Barre d'état technique discrète en bas de fenêtre
+        let z_pied = Zone::new(0.0, h - h_pied, w, h_pied);
+        rect(image, rep, z_pied, self.theme.surface);
+        ligne(image, rep, 0.0, z_pied.y, w, z_pied.y, self.theme.bord, 1.0);
+        poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
+        let msg_gauche = if self.disque.saisi {
+            format!("DISQUE MANUEL : {:+.2}×", self.disque.vitesse_courante)
+        } else if let Some((ref m, t)) = self.message_statut {
+            if t.elapsed().as_secs_f32() < 4.0 {
+                m.clone()
+            } else {
+                format!(
+                    "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  DISQUE GLISSER/RETENIR",
+                    if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
+                    etat.underflows
+                )
+            }
+        } else {
+            format!(
+                "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  DISQUE GLISSER/RETENIR",
+                if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
+                etat.underflows
+            )
+        };
+        texte(
+            toile,
+            image,
+            rep,
+            &msg_gauche,
+            &self.theme.police_mono,
+            8.5,
+            500.0,
+            10.0,
+            z_pied.y + 5.5,
+            self.theme.texte_discret,
+            d,
+        );
+
+        // ——— Calques supérieurs : Modales avec légère ombre portée ———
+        self.geo_params = GeometrieParametres::default();
+        self.geo_boite_params = Zone::default();
+        self.geo_entete_params = Zone::default();
+        self.geo_tags = GeometrieModaleTags::default();
+        self.geo_export = GeometrieModaleExport::default();
+        self.geo_aide = (Zone::default(), Zone::default());
+
+        let z_ecran = Zone::new(0.0, 0.0, w, h);
+
+        if par_modale {
+            entetes.par_mas = self.peindre_modale_parametres(toile, image, rep, w, h, d);
+        }
+
+        if self.modale_tags.ouverte {
+            self.geo_tags = peindre_modale_tags(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ecran,
+                &self.modale_tags,
+                self.survol,
+                d,
+            );
+        }
+
+        if self.modale_export.ouverte {
+            let nom_piste = self.piste_cible_export().map(|p| {
+                if !p.titre.is_empty() {
+                    if p.artiste.is_empty() {
+                        p.titre
+                    } else {
+                        format!("{} — {}", p.artiste, p.titre)
+                    }
+                } else {
+                    p.chemin
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                }
+            });
+            self.geo_export = peindre_modale_export(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ecran,
+                &self.modale_export,
+                nom_piste.as_deref(),
+                self.playlist.len(),
+                self.survol,
+                d,
+            );
+        }
+
+        if self.modale_aide {
+            self.geo_aide = peindre_modale_aide(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ecran,
+                self.survol,
+                d,
+            );
+        }
+
+        self.geo_menu_visu = if self.menu_visu.ouvert {
+            peindre_menu_visu(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ecran,
+                &mut self.menu_visu,
+                self.reglages.mode_visu,
+                self.reglages.palette_visu,
+                &self.reglages.showcase,
+                false,
+                self.survol,
+                d,
+            )
+        } else {
+            GeometrieMenuVisu::default()
+        };
+
+        if self.survol_depot_fichier {
+            let clair = self.theme.mode == ModeTheme::Clair;
+            rect(
+                image,
+                rep,
+                z_ecran,
+                Couleur([0, 0, 0, if clair { 54 } else { 112 }]),
+            );
+            let cadre_dep = z_ecran.retrait(10.0);
+            cadre(
+                image,
+                rep,
+                cadre_dep,
+                Couleur([0, 0, 0, 0]),
+                self.theme.accent,
+                2.5,
+            );
+            let bw = 380.0_f32.min((w - 40.0).max(200.0));
+            let bh = 52.0;
+            let zb = Zone::new((w - bw) * 0.5, (h - bh) * 0.5, bw, bh);
+            ombre_portee(image, rep, zb, clair);
+            cadre(image, rep, zb, self.theme.surface, self.theme.accent, 1.5);
+            texte_centre(
+                toile,
+                image,
+                rep,
+                "[ DÉPOSER FICHIERS AUDIO · VIDÉO · DOSSIER · PLAYLIST ]",
+                &self.theme.police_mono,
+                10.0,
+                700.0,
+                zb,
+                self.theme.texte,
+                d,
+            );
+        }
+
+        let nom_eq_actif = self.nom_preset_eq_courant(&self.reglages.eq);
+        self.geo_menu_ctx = if self.menu_ctx.est_ouvert() {
+            peindre_menu_contextuel(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ecran,
+                &mut self.menu_ctx,
+                self.reglages.glow_disque,
+                self.reglages.style_disque,
+                self.a_pochette_courante,
+                self.reglages.mode_forme_onde,
+                self.reglages.minutage_restant,
+                self.reglages.minutage_millisecondes,
+                &self.reglages.presets_eq,
+                Some(&nom_eq_actif),
+                self.survol,
+                d,
+            )
+        } else {
+            GeometrieMenuContextuel::default()
+        };
+
+        self.geo_entetes = entetes;
+
+        // Cadence stricte via `prochaine_image()` + `reprendre()` (sauf si fenêtre fille Visu détachée)
+        let _ = self.accum_dt_visu;
+        self.visible
+            && (en_lecture_visu || self.visu_ambiance_active())
+            && self.reglages.panneaux.visu == EtatPanneau::Detache
+    }
+
+    fn prochaine_image(&self) -> Option<f32> {
+        if !self.visible {
+            return None;
+        }
+        if self.export_en_cours() || self.etat_maj_courant().est_occupe() {
+            return Some(1.0 / 20.0);
+        }
+        let en_lecture = self.demo || self.moteur.est_en_lecture();
+        let disque_actif = self.disque.saisi || self.disque.vitesse_courante.abs() > 0.005;
+        let ips_max = self.reglages.budget.ips_cible();
+        if !en_lecture && !disque_actif {
+            return self.visu_ambiance_active().then(|| 1.0 / ips_max.min(60.0));
+        }
+        let besoin_haute_cadence = self.visu_visible_courante()
+            || disque_actif
+            || (!self.reglages.mode_leger && self.reglages.mode_forme_onde != ModeFormeOnde::PisteComplete);
+        let ips = if besoin_haute_cadence {
+            ips_max
+        } else if self.reglages.mode_leger {
+            ips_max.min(24.0)
+        } else {
+            ips_max.min(30.0)
+        };
+        Some(1.0 / ips)
+    }
+
+    fn evenement(&mut self, e: &Evenement) {
+        match e {
+            Evenement::Pointeur { x, y } => {
+                self.survol = Some([*x, *y]);
+                if let Some(gl) = self.glisser {
+                    let etat = self.moteur.etat();
+                    let (_, _, _, duree) = self.infos_piste_courante(&etat);
+                    match gl {
+                        GlisserActif::Disque => {
+                            let geo_d = if self.reglages.mode_leger {
+                                self.geo_leger.disque
+                            } else {
+                                self.geo_transport.disque
+                            };
+                            let v = self.disque.deplacer(geo_d.centre, *x, *y, self.dernier_dt);
+                            self.moteur.regler_vitesse_manuelle(Some(v));
+                        }
+                        GlisserActif::FormeOnde => {
+                            let zone = if self.reglages.mode_leger {
+                                self.geo_leger.barre_prog
+                            } else {
+                                self.geo_transport.forme_onde
+                            };
+                            if zone.l > 1.0 && duree > 0.1 {
+                                let part = ((*x - zone.x) / zone.l).clamp(0.0, 1.0) as f64;
+                                self.moteur.aller_a(part * duree);
+                            }
+                        }
+                        GlisserActif::Volume => {
+                            let zone = if self.reglages.mode_leger {
+                                self.geo_leger.barre_volume
+                            } else {
+                                self.geo_transport.barre_volume
+                            };
+                            if zone.l > 1.0 {
+                                let v = ((*x - zone.x) / zone.l).clamp(0.0, 1.0);
+                                self.reglages.volume = v;
+                                self.moteur.regler_volume(v);
+                            }
+                        }
+                        GlisserActif::Balance => {
+                            let zone = self.geo_transport.barre_balance;
+                            if zone.l > 1.0 {
+                                let mut b = (((*x - zone.x) / zone.l) * 2.0 - 1.0).clamp(-1.0, 1.0);
+                                if b.abs() < 0.06 {
+                                    b = 0.0;
+                                }
+                                self.reglages.balance = b;
+                                self.moteur.regler_balance(b);
+                            }
+                        }
+                        GlisserActif::Budget => {
+                            let zb = self.geo_params.barre_budget;
+                            if zb.l > 1.0 {
+                                let b = budget_depuis_x(zb, *x);
+                                if b != self.reglages.budget {
+                                    self.reglages.budget = b;
+                                    self.rafraichir_theme();
+                                }
+                            }
+                        }
+                        GlisserActif::Teinte => {
+                            let zt = self.geo_params.barre_teinte;
+                            if zt.l > 1.0 {
+                                let part = ((*x - zt.x) / zt.l).clamp(0.0, 1.0);
+                                self.reglages.appliquer_teinte_libre(part * 360.0);
+                                self.rafraichir_theme();
+                            }
+                        }
+                        GlisserActif::Glow => {
+                            let zg = self.geo_params.barre_glow;
+                            if zg.l > 1.0 {
+                                let part = ((*x - zg.x) / zg.l).clamp(0.0, 1.0);
+                                self.reglages.glow_accent = part;
+                                self.rafraichir_theme();
+                            }
+                        }
+                        GlisserActif::Eq(c) => {
+                            let n = glisser_egaliseur(&self.geo_fx.eq, &self.reglages.eq, c, *y);
+                            self.reglages.nom_preset_eq = None;
+                            self.reglages.eq = n.clone();
+                            self.moteur.regler_eq(n);
+                        }
+                        GlisserActif::Effet {
+                            curseur,
+                            ancre_y,
+                            norm_init,
+                        } => {
+                            let n = glisser_potard_effet(
+                                &self.reglages.effets,
+                                curseur,
+                                norm_init,
+                                *y - ancre_y,
+                            );
+                            self.reglages.effets = n.clone();
+                            self.moteur.regler_effets(n);
+                        }
+                        GlisserActif::ModaleParams {
+                            ancre_souris,
+                            decalage_init,
+                        } => {
+                            self.decalage_params = [
+                                decalage_init[0] + (*x - ancre_souris[0]),
+                                decalage_init[1] + (*y - ancre_souris[1]),
+                            ];
+                        }
+                    }
+                }
+            }
+            Evenement::Quitte => {
+                self.survol = None;
+            }
+            Evenement::SurvolFichier(oui) => {
+                self.survol_depot_fichier = *oui;
+            }
+            Evenement::FichierDepose(chemin) => {
+                self.survol_depot_fichier = false;
+                self.deposer_chemin(chemin.clone());
+            }
+            Evenement::Relache { bouton: Bouton::Gauche, .. } => {
+                if self.glisser == Some(GlisserActif::Disque) {
+                    self.disque.relacher();
+                    self.moteur.regler_vitesse_manuelle(None);
+                } else if self.glisser.is_some() {
+                    self.planifier_sauvegarde(false);
+                }
+                self.glisser = None;
+            }
+            Evenement::Contact { id, phase, x, y } => {
+                let geo_d = if self.reglages.mode_leger {
+                    self.geo_leger.disque
+                } else {
+                    self.geo_transport.disque
+                };
+                match phase {
+                    PhaseContact::Debut if geo_d.contient(*x, *y) => {
+                        self.disque.saisir(geo_d.centre, *x, *y, Some(*id));
+                        self.moteur.regler_vitesse_manuelle(Some(0.0));
+                    }
+                    PhaseContact::Mouvement if self.disque.contact_tactile == Some(*id) => {
+                        let v = self.disque.deplacer(geo_d.centre, *x, *y, self.dernier_dt);
+                        self.moteur.regler_vitesse_manuelle(Some(v));
+                    }
+                    PhaseContact::Fin | PhaseContact::Annule
+                        if self.disque.contact_tactile == Some(*id) =>
+                    {
+                        self.disque.relacher();
+                        self.moteur.regler_vitesse_manuelle(None);
+                    }
+                    _ => {}
+                }
+            }
+            Evenement::Appui { x, y, bouton: Bouton::Droit } => {
+                let (x, y) = (*x, *y);
+                if self.reglages.panneaux.parametres != EtatPanneau::Masque
+                    && self.geo_boite_params.contient(x, y)
+                {
+                    return;
+                }
+                if !self.visu_plein_ecran {
+                    if self.geo_transport.disque.contient(x, y)
+                        || self.geo_leger.disque.contient(x, y)
+                    {
+                        self.menu_visu.fermer();
+                        self.menu_ctx = MenuContextuel::Disque { ancre: [x, y] };
+                        return;
+                    }
+                    if self.geo_transport.forme_onde.contient(x, y) {
+                        self.menu_visu.fermer();
+                        self.menu_ctx = MenuContextuel::FormeOnde { ancre: [x, y] };
+                        return;
+                    }
+                    if self.geo_transport.zone_minutage.contient(x, y) {
+                        self.menu_visu.fermer();
+                        self.menu_ctx = MenuContextuel::Minutage { ancre: [x, y] };
+                        return;
+                    }
+                    if let Some(rack_id) = clic_droit_panneau_fx(&self.geo_fx, x, y) {
+                        self.menu_visu.fermer();
+                        self.menu_ctx.fermer();
+                        self.basculer_audio_rack(rack_id);
+                        return;
+                    }
+                }
+                if self.visu_plein_ecran || self.geo_visu.zone_ecran.contient(x, y) {
+                    self.menu_ctx.fermer();
+                    self.menu_visu.ouvrir(x, y);
+                } else {
+                    self.menu_visu.fermer();
+                    self.menu_ctx.fermer();
+                }
+            }
+            Evenement::Appui { x, y, bouton: Bouton::Gauche } => {
+                let (x, y) = (*x, *y);
+                self.glisser = None;
+
+                // Redimensionnement par les bords de la fenêtre sans décorations OS (hors boutons de fenêtre)
+                if !self.geo_haut.fermer.contient(x, y)
+                    && !self.geo_haut.agrandir.contient(x, y)
+                    && !self.geo_haut.reduire.contient(x, y)
+                {
+                    if let Some(bord) = self.bord_redimensionnement(x, y) {
+                        demander_fenetre(DemandeFenetre::Redimensionner(bord));
+                        return;
+                    }
+                }
+
+                // Menus contextuels (Disque, Forme d'onde, Minutage, Presets EQ) : priorité maximale
+                if self.menu_ctx.est_ouvert() {
+                    let geo_c = self.geo_menu_ctx.clone();
+                    let act = clic_menu_contextuel(&geo_c, &self.menu_ctx, x, y);
+                    self.appliquer_action_menu_contextuel(act, false);
+                    return;
+                }
+
+                // Menu contextuel Visualisation : priorité maximale sur tous les autres calques
+                if self.menu_visu.ouvert {
+                    let geo_m = self.geo_menu_visu.clone();
+                    let act = clic_menu_visu(&geo_m, x, y);
+                    self.appliquer_action_menu_visu(act, false);
+                    return;
+                }
+
+                // Modale Paramètres flottante et déplaçable (active en mode normal ET en plein écran)
+                if self.reglages.panneaux.parametres != EtatPanneau::Masque {
+                    if self.geo_entetes.par_mas.contient(x, y)
+                        || !self.geo_boite_params.contient(x, y)
+                    {
+                        self.reglages.panneaux.definir(PanneauId::Parametres, EtatPanneau::Masque);
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
+                    if self.geo_entete_params.contient(x, y) {
+                        self.glisser = Some(GlisserActif::ModaleParams {
+                            ancre_souris: [x, y],
+                            decalage_init: self.decalage_params,
+                        });
+                        return;
+                    }
+                    let geo_par = self.geo_params.clone();
+                    if self.traiter_clic_parametres(&geo_par, x, y) {
+                        if geo_par.barre_budget.contient(x, y) {
+                            self.glisser = Some(GlisserActif::Budget);
+                        } else if geo_par.barre_teinte.contient(x, y) {
+                            self.glisser = Some(GlisserActif::Teinte);
+                        } else if geo_par.barre_glow.contient(x, y) {
+                            self.glisser = Some(GlisserActif::Glow);
+                        }
+                    }
+                    return;
+                }
+
+                // Plein écran immersif : double-clic pour quitter
+                if self.visu_plein_ecran {
+                    let maintenant = Instant::now();
+                    let double_clic = self
+                        .dernier_clic_visu
+                        .is_some_and(|t| maintenant.duration_since(t).as_millis() < 380);
+                    self.dernier_clic_visu = Some(maintenant);
+                    if double_clic {
+                        self.dernier_clic_visu = None;
+                        self.basculer_plein_ecran_visu();
+                    }
+                    return;
+                }
+
+                // Mode léger
+                if self.reglages.mode_leger {
+                    if self.geo_leger.disque.contient(x, y) {
+                        self.disque.saisir(self.geo_leger.disque.centre, x, y, None);
+                        self.moteur.regler_vitesse_manuelle(Some(0.0));
+                        self.glisser = Some(GlisserActif::Disque);
+                        return;
+                    }
+                    if self.geo_leger.precedent.contient(x, y) {
+                        self.piste_precedente();
+                        return;
+                    }
+                    if self.geo_leger.lecture.contient(x, y) {
+                        if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
+                            self.jouer_index(self.playlist.index_courant.unwrap_or(0));
+                        } else {
+                            self.moteur.basculer_lecture();
+                        }
+                        return;
+                    }
+                    if self.geo_leger.stop.contient(x, y) {
+                        self.moteur.stop();
+                        return;
+                    }
+                    if self.geo_leger.suivant.contient(x, y) {
+                        self.piste_suivante(false);
+                        return;
+                    }
+                    if self.geo_leger.zone_titre.contient(x, y) {
+                        self.reglages.mode_leger = false;
+                        self.planifier_sauvegarde(false);
+                        self.ouvrir_modale_tags_courante();
+                        return;
+                    }
+                    if self.geo_leger.bouton_complet.contient(x, y) {
+                        self.reglages.mode_leger = false;
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
+                    if self.geo_leger.barre_prog.contient(x, y) {
+                        let etat = self.moteur.etat();
+                        let (_, _, _, duree) = self.infos_piste_courante(&etat);
+                        if duree > 0.1 {
+                            let p = ((x - self.geo_leger.barre_prog.x) / self.geo_leger.barre_prog.l).clamp(0.0, 1.0) as f64;
+                            self.moteur.aller_a(p * duree);
+                            self.glisser = Some(GlisserActif::FormeOnde);
+                        }
+                        return;
+                    }
+                    if self.geo_leger.barre_volume.contient(x, y) {
+                        let v = ((x - self.geo_leger.barre_volume.x) / self.geo_leger.barre_volume.l).clamp(0.0, 1.0);
+                        self.reglages.volume = v;
+                        self.moteur.regler_volume(v);
+                        self.glisser = Some(GlisserActif::Volume);
+                        return;
+                    }
+                    demander_fenetre(DemandeFenetre::Deplacer);
+                    return;
+                }
+
+                // ——— Hiérarchie de calques : les modales prennent tout en priorité ———
+                if self.modale_aide {
+                    let (boite, z_fermer) = self.geo_aide;
+                    if z_fermer.contient(x, y) || !boite.contient(x, y) {
+                        self.modale_aide = false;
+                    }
+                    return;
+                }
+
+                if self.modale_export.ouverte {
+                    let act = clic_modale_export(&self.geo_export, x, y);
+                    let en_cours = self.export_en_cours();
+                    match act {
+                        ActionModaleExport::Aucune => {}
+                        ActionModaleExport::Fermer => {
+                            if !en_cours {
+                                self.modale_export.ouverte = false;
+                            }
+                        }
+                        ActionModaleExport::ChoisirPortee(p) if !en_cours => {
+                            self.modale_export.portee = p;
+                        }
+                        ActionModaleExport::ChoisirFormat(f) if !en_cours => {
+                            self.modale_export.format = f;
+                        }
+                        ActionModaleExport::ChoisirFx(oui) if !en_cours => {
+                            self.modale_export.appliquer_fx = oui;
+                        }
+                        ActionModaleExport::Lancer if !en_cours => {
+                            self.ouvrir_selecteur_export();
+                        }
+                        ActionModaleExport::AnnulerExport => {
+                            self.modale_export.annule.store(true, Ordering::Relaxed);
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+
+                if self.modale_tags.ouverte {
+                    let geo_t = self.geo_tags.clone();
+                    if geo_t.fermer.contient(x, y) || !geo_t.boite.contient(x, y) {
+                        self.modale_tags.ouverte = false;
+                        return;
+                    }
+                    if geo_t.enregistrer.contient(x, y) {
+                        match self.modale_tags.enregistrer(self.demo) {
+                            Ok(()) => {
+                                if let Some(idx) = self.modale_tags.index_piste {
+                                    if let Some(p) = self.playlist.pistes.get_mut(idx) {
+                                        p.titre = self.modale_tags.titre.trim().to_string();
+                                        p.artiste = self.modale_tags.artiste.trim().to_string();
+                                        p.album = self.modale_tags.album.trim().to_string();
+                                        p.annee = self.modale_tags.annee.trim().parse().ok();
+                                    }
+                                    if !self.demo {
+                                        let _ = self.playlist.sauvegarder_defaut();
+                                    }
+                                }
+                                self.notifier_statut("TAGS ENREGISTRÉS");
+                            }
+                            Err(err) => {
+                                self.modale_tags.statut = Some(format!("Erreur : {err}"));
+                            }
+                        }
+                        return;
+                    }
+                    for (zc, champ) in &geo_t.champs {
+                        if zc.contient(x, y) {
+                            self.modale_tags.champ_actif = Some(*champ);
+                            return;
+                        }
+                    }
+                    return;
+                }
+
+                // Barre supérieure
+                if self.geo_haut.fermer.contient(x, y) {
+                    self.quitter = true;
+                    return;
+                }
+                if self.geo_haut.reduire.contient(x, y) {
+                    demander_fenetre(DemandeFenetre::Reduire);
+                    return;
+                }
+                if self.geo_haut.agrandir.contient(x, y) {
+                    demander_fenetre(DemandeFenetre::Agrandir(!fenetre_agrandie()));
+                    return;
+                }
+                if self.geo_haut.aide.contient(x, y) {
+                    self.modale_aide = !self.modale_aide;
+                    return;
+                }
+                if self.geo_haut.leger.contient(x, y) {
+                    self.reglages.mode_leger = true;
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if self.geo_haut.visu.contient(x, y) {
+                    self.reglages.panneaux.basculer_visibilite(PanneauId::Visu);
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if self.geo_haut.fx.contient(x, y) {
+                    self.reglages.panneaux.basculer_visibilite(PanneauId::Fx);
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if self.geo_haut.playlist.contient(x, y) {
+                    self.reglages.panneaux.basculer_visibilite(PanneauId::Playlist);
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if self.geo_haut.params.contient(x, y) {
+                    self.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if self.geo_haut.barre.contient(x, y) {
+                    let maintenant = Instant::now();
+                    if self.dernier_clic_barre.is_some_and(|t| maintenant.duration_since(t).as_millis() < 360) {
+                        self.dernier_clic_barre = None;
+                        demander_fenetre(DemandeFenetre::Agrandir(!fenetre_agrandie()));
+                    } else {
+                        self.dernier_clic_barre = Some(maintenant);
+                        demander_fenetre(DemandeFenetre::Deplacer);
+                    }
+                    return;
+                }
+
+                // Boutons détacher / masquer des en-têtes
+                let entetes = [
+                    (self.geo_entetes.visu_det, self.geo_entetes.visu_mas, PanneauId::Visu),
+                    (self.geo_entetes.fx_det, self.geo_entetes.fx_mas, PanneauId::Fx),
+                    (self.geo_entetes.pl_det, self.geo_entetes.pl_mas, PanneauId::Playlist),
+                ];
+                for (zd, zm, pid) in entetes {
+                    if zd.contient(x, y) {
+                        self.reglages.panneaux.basculer_detachement(pid);
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
+                    if zm.contient(x, y) {
+                        self.reglages.panneaux.definir(pid, EtatPanneau::Masque);
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
+                }
+
+                // Transport : Titre cliquable (Infos & Tags), Disque rotatif & Minutage cliquable
+                if self.geo_transport.zone_titre.contient(x, y) {
+                    self.ouvrir_modale_tags_courante();
+                    return;
+                }
+                if self.geo_transport.zone_minutage.contient(x, y) {
+                    self.reglages.minutage_restant = !self.reglages.minutage_restant;
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if self.geo_transport.disque.contient(x, y) {
+                    self.disque.saisir(self.geo_transport.disque.centre, x, y, None);
+                    self.moteur.regler_vitesse_manuelle(Some(0.0));
+                    self.glisser = Some(GlisserActif::Disque);
+                    return;
+                }
+                if self.geo_transport.precedent.contient(x, y) {
+                    self.piste_precedente();
+                    return;
+                }
+                if self.geo_transport.lecture.contient(x, y) {
+                    if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
+                        self.jouer_index(self.playlist.index_courant.unwrap_or(0));
+                    } else {
+                        self.moteur.basculer_lecture();
+                    }
+                    return;
+                }
+                if self.geo_transport.stop.contient(x, y) {
+                    self.moteur.stop();
+                    return;
+                }
+                if self.geo_transport.suivant.contient(x, y) {
+                    self.piste_suivante(false);
+                    return;
+                }
+                if self.geo_transport.aleatoire.contient(x, y) {
+                    self.playlist.aleatoire = !self.playlist.aleatoire;
+                    return;
+                }
+                if self.geo_transport.repetition.contient(x, y) {
+                    self.playlist.repetition = self.playlist.repetition.suivant();
+                    return;
+                }
+                if self.geo_transport.muet.contient(x, y) {
+                    let m = !self.moteur.etat().muet;
+                    self.moteur.regler_muet(m);
+                    return;
+                }
+                if self.geo_transport.bouton_tags.contient(x, y) {
+                    self.ouvrir_modale_tags_courante();
+                    return;
+                }
+                if self.geo_transport.bouton_ouvrir.contient(x, y) {
+                    self.ouvrir_selecteur(false, true);
+                    return;
+                }
+                if self.geo_transport.forme_onde.contient(x, y) {
+                    let etat = self.moteur.etat();
+                    let (_, _, _, duree) = self.infos_piste_courante(&etat);
+                    if duree > 0.1 {
+                        let p = ((x - self.geo_transport.forme_onde.x) / self.geo_transport.forme_onde.l).clamp(0.0, 1.0) as f64;
+                        self.moteur.aller_a(p * duree);
+                        self.glisser = Some(GlisserActif::FormeOnde);
+                    }
+                    return;
+                }
+                if self.geo_transport.barre_volume.contient(x, y) {
+                    let v = ((x - self.geo_transport.barre_volume.x) / self.geo_transport.barre_volume.l).clamp(0.0, 1.0);
+                    self.reglages.volume = v;
+                    self.moteur.regler_volume(v);
+                    self.glisser = Some(GlisserActif::Volume);
+                    return;
+                }
+                if self.geo_transport.barre_balance.contient(x, y) {
+                    let maintenant = Instant::now();
+                    let double_clic = self
+                        .dernier_clic_balance
+                        .is_some_and(|t| maintenant.duration_since(t).as_millis() < 360);
+                    self.dernier_clic_balance = Some(maintenant);
+                    let b = if double_clic {
+                        0.0
+                    } else {
+                        let mut v = (((x - self.geo_transport.barre_balance.x) / self.geo_transport.barre_balance.l) * 2.0 - 1.0).clamp(-1.0, 1.0);
+                        if v.abs() < 0.06 {
+                            v = 0.0;
+                        }
+                        v
+                    };
+                    self.reglages.balance = b;
+                    self.moteur.regler_balance(b);
+                    self.glisser = Some(GlisserActif::Balance);
+                    return;
+                }
+
+                // Double-clic gauche dans la visualisation → plein écran immersif
+                if self.geo_visu.zone_ecran.contient(x, y) {
+                    let maintenant = Instant::now();
+                    let double_clic = self
+                        .dernier_clic_visu
+                        .is_some_and(|t| maintenant.duration_since(t).as_millis() < 380);
+                    self.dernier_clic_visu = Some(maintenant);
+                    if double_clic {
+                        self.dernier_clic_visu = None;
+                        self.basculer_plein_ecran_visu();
+                    }
+                    return;
+                }
+
+                // Panneau FX unifié (bouton `+`, sélecteur, racks studio EQ / Compresseur / Stéréo / Tonalité)
+                let act_fx = clic_panneau_fx(
+                    &self.geo_fx,
+                    &self.reglages.eq,
+                    &self.reglages.effets,
+                    x,
+                    y,
+                );
+                let ancre_presets = self.geo_fx.eq.bouton_presets;
+                if self.appliquer_action_fx(act_fx, false, ancre_presets, y) {
+                    return;
+                }
+
+                // Playlist
+                let geo_pl = self.geo_playlist.clone();
+                let _ = self.traiter_clic_playlist(&geo_pl, x, y);
+            }
+            Evenement::Molette { dy, x, y, .. } => {
+                // Dans BVue `hote`, `dy` est positif vers le bas : défilement naturel += dy.
+                if let MenuContextuel::PresetsEq { defilement, .. } = &mut self.menu_ctx {
+                    if self.geo_menu_ctx.zone_liste.contient(*x, *y) {
+                        *defilement += *dy;
+                        return;
+                    }
+                }
+                if self.menu_visu.ouvert && self.geo_menu_visu.zone_liste.contient(*x, *y) {
+                    self.menu_visu.defilement += *dy;
+                    return;
+                }
+                if self.geo_playlist.zone_liste.contient(*x, *y) {
+                    self.playlist_ui.defilement += *dy;
+                    return;
+                }
+                if let Some(n) = molette_egaliseur(&self.geo_fx.eq, &self.reglages.eq, *x, *y, *dy) {
+                    self.reglages.nom_preset_eq = None;
+                    self.reglages.eq = n.clone();
+                    self.moteur.regler_eq(n);
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if let Some(n) =
+                    molette_rack_effets(&self.geo_fx.effets, &self.reglages.effets, *x, *y, *dy)
+                {
+                    self.reglages.effets = n.clone();
+                    self.moteur.regler_effets(n);
+                    self.planifier_sauvegarde(false);
+                    return;
+                }
+                if self.geo_transport.barre_volume.contient(*x, *y)
+                    || self.geo_leger.barre_volume.contient(*x, *y)
+                {
+                    let delta = if *dy < 0.0 { 0.05 } else { -0.05 };
+                    self.reglages.volume = (self.reglages.volume + delta).clamp(0.0, 1.0);
+                    self.moteur.regler_volume(self.reglages.volume);
+                }
+            }
+            Evenement::Touche { nommee, texte, mods } => {
+                // Échap ferme toujours la modale active en priorité (règle : toujours pouvoir fermer)
+                if *nommee == Some(Nommee::Echap) && self.fermer_modale_active() {
+                    return;
+                }
+
+                // Saisie du nom d'un préréglage EQ utilisateur
+                if let MenuContextuel::PresetsEq {
+                    saisie_nom,
+                    champ_actif: true,
+                    ..
+                } = &mut self.menu_ctx
+                {
+                    if *nommee == Some(Nommee::Entree) {
+                        self.appliquer_action_menu_contextuel(
+                            ActionMenuContextuel::SauverPresetEqPerso,
+                            false,
+                        );
+                        return;
+                    }
+                    if *nommee == Some(Nommee::Retour) {
+                        saisie_nom.pop();
+                        return;
+                    }
+                    if !mods.ctrl && !mods.alt {
+                        if let Some(t) = texte {
+                            if saisie_nom.chars().count() < 28 {
+                                saisie_nom.push_str(t);
+                            }
+                            return;
+                        }
+                    }
+                    return;
+                }
+
+                // Saisie clavier dans la modale Tags
+                if self.modale_tags.ouverte {
+                    if *nommee == Some(Nommee::Tab) {
+                        let cur = self.modale_tags.champ_actif.unwrap_or(crate::modale_tags::ChampTag::Titre);
+                        self.modale_tags.champ_actif = Some(cur.suivant());
+                        return;
+                    }
+                    if *nommee == Some(Nommee::Entree) {
+                        if self.modale_tags.enregistrer(self.demo).is_ok() {
+                            self.notifier_statut("TAGS ENREGISTRÉS");
+                        }
+                        return;
+                    }
+                    if let Some(champ) = self.modale_tags.champ_actif {
+                        if *nommee == Some(Nommee::Retour) {
+                            self.modale_tags.valeur_champ_mut(champ).pop();
+                            self.modale_tags.modifie = true;
+                            return;
+                        }
+                        if !mods.ctrl && !mods.alt {
+                            if let Some(t) = texte {
+                                self.modale_tags.valeur_champ_mut(champ).push_str(t);
+                                self.modale_tags.modifie = true;
+                                return;
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                if self.modale_aide {
+                    if texte.as_deref() == Some("?") {
+                        self.modale_aide = false;
+                    }
+                    return;
+                }
+
+                // Saisie active dans le filtre de playlist
+                if self.playlist_ui.filtre_actif {
+                    match nommee {
+                        Some(Nommee::Echap) => {
+                            self.playlist_ui.filtre.clear();
+                            self.playlist_ui.filtre_actif = false;
+                            return;
+                        }
+                        Some(Nommee::Entree) => {
+                            let res = self.playlist.filtrer(&self.playlist_ui.filtre);
+                            if let Some(&idx) = res.first() {
+                                self.jouer_index(idx);
+                            }
+                            self.playlist_ui.filtre_actif = false;
+                            return;
+                        }
+                        Some(Nommee::Retour) => {
+                            self.playlist_ui.filtre.pop();
+                            return;
+                        }
+                        _ => {}
+                    }
+                    if !mods.ctrl && !mods.alt {
+                        if let Some(t) = texte {
+                            self.playlist_ui.filtre.push_str(t);
+                            return;
+                        }
+                    }
+                }
+
+                // Raccourcis globaux
+                if mods.ctrl && mods.maj && !mods.alt {
+                    if let Some(t) = texte {
+                        if t.eq_ignore_ascii_case("s") {
+                            self.ouvrir_modale_export(None);
+                            return;
+                        }
+                    }
+                }
+                if *mods == Modificateurs::CTRL {
+                    if let Some(t) = texte {
+                        match t.to_ascii_lowercase().as_str() {
+                            "f" => {
+                                self.reglages.panneaux.playlist = EtatPanneau::Ancre;
+                                self.playlist_ui.filtre_actif = true;
+                                return;
+                            }
+                            "o" => {
+                                self.ouvrir_selecteur(false, true);
+                                return;
+                            }
+                            "s" => {
+                                if let Some(ref cible) = self.playlist.fichier_source.clone() {
+                                    self.enregistrer_playlist_vers(cible.clone());
+                                } else {
+                                    self.ouvrir_selecteur_sauver_playlist();
+                                }
+                                return;
+                            }
+                            "v" => {
+                                if let Some(ref mut pp) = self.presse_papiers {
+                                    if let Some(txt) = pp.lire() {
+                                        let mut aj = 0;
+                                        for ligne in txt.lines() {
+                                            let brut = ligne.trim().trim_matches('"');
+                                            let p = PathBuf::from(brut.strip_prefix("file://").unwrap_or(brut));
+                                            if p.exists() {
+                                                aj += self.playlist.ajouter_cible(&p);
+                                            }
+                                        }
+                                        if aj > 0 {
+                                            if !self.demo {
+                                                let _ = self.playlist.sauvegarder_defaut();
+                                            }
+                                            self.notifier_statut(format!("{aj} PISTE(S) COLLÉE(S)"));
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            "q" => {
+                                self.quitter = true;
+                                return;
+                            }
+                            "," => {
+                                self.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+
+                match nommee {
+                    Some(Nommee::Gauche) => {
+                        let pos = (self.moteur.etat().position_sec - 5.0).max(0.0);
+                        self.moteur.aller_a(pos);
+                        return;
+                    }
+                    Some(Nommee::Droite) => {
+                        let etat = self.moteur.etat();
+                        let pos = etat.position_sec + 5.0;
+                        self.moteur.aller_a(pos);
+                        return;
+                    }
+                    Some(Nommee::Haut) => {
+                        if mods.alt {
+                            if let Some(sel) = self.playlist_ui.selection {
+                                if sel > 0 {
+                                    self.playlist.deplacer(sel, sel - 1);
+                                    self.playlist_ui.selection = Some(sel - 1);
+                                }
+                            }
+                        } else {
+                            self.reglages.volume = (self.reglages.volume + 0.05).clamp(0.0, 1.0);
+                            self.moteur.regler_volume(self.reglages.volume);
+                        }
+                        return;
+                    }
+                    Some(Nommee::Bas) => {
+                        if mods.alt {
+                            if let Some(sel) = self.playlist_ui.selection {
+                                if sel + 1 < self.playlist.len() {
+                                    self.playlist.deplacer(sel, sel + 1);
+                                    self.playlist_ui.selection = Some(sel + 1);
+                                }
+                            }
+                        } else {
+                            self.reglages.volume = (self.reglages.volume - 0.05).clamp(0.0, 1.0);
+                            self.moteur.regler_volume(self.reglages.volume);
+                        }
+                        return;
+                    }
+                    Some(Nommee::Entree) => {
+                        if let Some(sel) = self.playlist_ui.selection {
+                            self.jouer_index(sel);
+                        }
+                        return;
+                    }
+                    Some(Nommee::Suppr) => {
+                        if let Some(sel) = self.playlist_ui.selection {
+                            self.playlist.retirer(sel);
+                            self.playlist_ui.selection = None;
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
+
+                if let Some(t) = texte {
+                    match t.to_ascii_lowercase().as_str() {
+                        " " => {
+                            if self.moteur.etat().piste.is_none() && !self.playlist.est_vide() {
+                                self.jouer_index(self.playlist.index_courant.unwrap_or(0));
+                            } else {
+                                self.moteur.basculer_lecture();
+                            }
+                        }
+                        "n" => self.piste_suivante(false),
+                        "p" => self.piste_precedente(),
+                        "m" => {
+                            let m = !self.moteur.etat().muet;
+                            self.moteur.regler_muet(m);
+                        }
+                        "s" => self.playlist.aleatoire = !self.playlist.aleatoire,
+                        "r" => self.playlist.repetition = self.playlist.repetition.suivant(),
+                        "v" => {
+                            let cible = if mods.maj {
+                                self.reglages.mode_visu.precedent()
+                            } else {
+                                self.reglages.mode_visu.suivant()
+                            };
+                            self.visu_mere.declencher_transition(cible);
+                            self.visu_fille.declencher_transition(cible);
+                            if self.reglages.showcase.mode_rotation == ModeRotationVisu::Fixe {
+                                self.reglages.mode_visu = cible;
+                            }
+                            if !self.sans_services {
+                                self.reglages.sauvegarder();
+                            }
+                            self.notifier_statut(format!(
+                                "VISUALISATION : {}",
+                                cible.etiquette()
+                            ));
+                        }
+                        "c" => {
+                            self.reglages.palette_visu = self.reglages.palette_visu.suivante();
+                            if !self.sans_services {
+                                self.reglages.sauvegarder();
+                            }
+                            self.notifier_statut(format!(
+                                "PALETTE VISU : {}",
+                                self.reglages.palette_visu.etiquette()
+                            ));
+                        }
+                        "l" => {
+                            self.reglages.mode_leger = !self.reglages.mode_leger;
+                            if !self.sans_services {
+                                self.reglages.sauvegarder();
+                            }
+                        }
+                        "q" => {
+                            if let Some(sel) = self.playlist_ui.selection {
+                                self.playlist.mettre_en_file(sel);
+                            }
+                        }
+                        "1" => {
+                            self.reglages.panneaux.basculer_visibilite(PanneauId::Visu);
+                            self.planifier_sauvegarde(false);
+                        }
+                        "2" => {
+                            self.reglages.panneaux.basculer_visibilite(PanneauId::Fx);
+                            self.planifier_sauvegarde(false);
+                        }
+                        "3" => {
+                            self.reglages.panneaux.basculer_visibilite(PanneauId::Playlist);
+                            self.planifier_sauvegarde(false);
+                        }
+                        "4" => {
+                            self.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
+                            self.planifier_sauvegarde(false);
+                        }
+                        "i" | "t" => self.ouvrir_modale_tags_courante(),
+                        "?" => self.modale_aide = !self.modale_aide,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /* ——— Fenêtres filles détachables (BVue hote::Application::filles) ——— */
+
+    fn filles(&self) -> Vec<FilleDeclaree> {
+        let mut liste = Vec::new();
+        for pid in [PanneauId::Visu, PanneauId::Fx, PanneauId::Playlist] {
+            if self.reglages.panneaux.etat(pid) == EtatPanneau::Detache {
+                liste.push(FilleDeclaree {
+                    id: pid.id_fille().into(),
+                    titre: pid.titre_fenetre().into(),
+                    taille: pid.taille_defaut(),
+                    position: None,
+                    premier_plan: true,
+                });
+            }
+        }
+        for rack in RackFxId::TOUS {
+            if self.reglages.racks_fx.affichage(rack) == AffichageRackFx::Detache {
+                let pid = PanneauId::depuis_rack(rack);
+                liste.push(FilleDeclaree {
+                    id: pid.id_fille().into(),
+                    titre: pid.titre_fenetre().into(),
+                    taille: pid.taille_defaut(),
+                    position: None,
+                    premier_plan: true,
+                });
+            }
+        }
+        liste
+    }
+
+    fn image_fille(&mut self, id: &str, toile: &mut Toile, image: &mut Image, taille: Taille) -> bool {
+        let Some(pid) = PanneauId::depuis_id_fille(id) else {
+            return false;
+        };
+        let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+        let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
+        let survol = self.survol_fille.get(id).copied();
+
+        cadre_materiel(image, rep, &self.theme, Zone::new(0.0, 0.0, w, h), self.theme.surface);
+        poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
+        let z_ent = Zone::new(0.0, 0.0, w, 28.0);
+        let titre_pl_fille;
+        let (code, titre) = match pid {
+            PanneauId::Visu => ("02", "[ VISUALISATION ]"),
+            PanneauId::Fx => ("03", "[ RACK FX ]"),
+            PanneauId::Playlist => {
+                titre_pl_fille = self.titre_entete_playlist();
+                ("04", titre_pl_fille.as_str())
+            }
+            PanneauId::Parametres => ("05", "[ PARAMÈTRES & THÈME ]"),
+            PanneauId::RackEq => ("FX", "[ ÉGALISEUR ]"),
+            PanneauId::RackSpatial => ("FX", "[ IMAGERIE STÉRÉO ]"),
+            PanneauId::RackComp => ("FX", "[ COMPRESSEUR ]"),
+            PanneauId::RackTonalite => ("FX", "[ TONALITÉ ]"),
+        };
+        let (z_ancrer, z_fermer) = entete_panneau(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            z_ent,
+            code,
+            titre,
+            true,
+            survol,
+            d,
+        );
+        self.geo_fille_entete
+            .insert(id.to_string(), (z_ent, z_ancrer, z_fermer));
+
+        let corps = Zone::new(0.0, z_ent.bas(), w, (h - z_ent.bas()).max(20.0));
+        let etat = self.moteur.etat();
+        let en_lecture = etat.etat == EtatLecture::EnLecture || self.demo;
+        let gr_db = if self.demo && self.reglages.effets.compresseur.actif {
+            -(3.5 + 3.2 * (self.temps_demo * 4.2).sin().abs())
+        } else {
+            etat.reduction_gain_db
+        };
+
+        match pid {
+            PanneauId::Visu => {
+                let surv_v = survol.is_some() && !self.menu_visu_fille.ouvert;
+                let trame = self.trame_courante();
+                self.visu_fille.avancer_showcase(
+                    self.dernier_dt,
+                    &mut self.reglages.mode_visu,
+                    &self.reglages.showcase,
+                    &trame,
+                    en_lecture,
+                );
+                self.geo_fille_visu = peindre_module_visu(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    self.reglages.mode_visu,
+                    self.reglages.palette_visu,
+                    &self.reglages.showcase,
+                    &trame,
+                    &mut self.visu_fille,
+                    None,
+                    false,
+                    surv_v,
+                    d,
+                );
+                self.geo_menu_visu_fille = if self.menu_visu_fille.ouvert {
+                    peindre_menu_visu(
+                        toile,
+                        image,
+                        rep,
+                        &self.theme,
+                        Zone::new(0.0, 0.0, w, h),
+                        &mut self.menu_visu_fille,
+                        self.reglages.mode_visu,
+                        self.reglages.palette_visu,
+                        &self.reglages.showcase,
+                        false,
+                        survol,
+                        d,
+                    )
+                } else {
+                    GeometrieMenuVisu::default()
+                };
+                // Quand la fenêtre mère est visible, elle cadence déjà la fille à chaque image (évite d'affamer la mère).
+                !self.visible && en_lecture
+            }
+            PanneauId::Fx => {
+                let trame = self.trame_courante();
+                let eq_courant = self.reglages.eq.clone();
+                let nom_preset = self.nom_preset_eq_courant(&eq_courant);
+                let surv_fx = if self.menu_ctx_fille.est_ouvert() { None } else { survol };
+                self.geo_fille_fx = peindre_panneau_fx(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    &self.reglages.racks_fx,
+                    self.selecteur_fx_fille_ouvert,
+                    &eq_courant,
+                    &nom_preset,
+                    self.menu_ctx_fille.est_presets_eq(),
+                    Some(&trame),
+                    &self.reglages.effets,
+                    gr_db,
+                    surv_fx,
+                    d,
+                );
+                self.geo_menu_ctx_fille = if self.menu_ctx_fille.est_ouvert() {
+                    peindre_menu_contextuel(
+                        toile,
+                        image,
+                        rep,
+                        &self.theme,
+                        Zone::new(0.0, 0.0, w, h),
+                        &mut self.menu_ctx_fille,
+                        self.reglages.glow_disque,
+                        self.reglages.style_disque,
+                        self.a_pochette_courante,
+                        self.reglages.mode_forme_onde,
+                        self.reglages.minutage_restant,
+                        self.reglages.minutage_millisecondes,
+                        &self.reglages.presets_eq,
+                        Some(&nom_preset),
+                        survol,
+                        d,
+                    )
+                } else {
+                    GeometrieMenuContextuel::default()
+                };
+                en_lecture
+                    && (self.reglages.racks_fx.egaliseur == AffichageRackFx::Visible
+                        || self.reglages.racks_fx.spatial == AffichageRackFx::Visible
+                        || self.reglages.racks_fx.tonalite == AffichageRackFx::Visible
+                        || (self.reglages.effets.compresseur.actif
+                            && self.reglages.racks_fx.compresseur == AffichageRackFx::Visible))
+            }
+            PanneauId::RackEq => {
+                let trame = self.trame_courante();
+                let eq_courant = self.reglages.eq.clone();
+                let nom_preset = self.nom_preset_eq_courant(&eq_courant);
+                let surv_eq = if self.menu_ctx_fille.est_ouvert() { None } else { survol };
+                self.geo_fille_rack_eq = peindre_rack_fx_seul(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    RackFxId::Egaliseur,
+                    &eq_courant,
+                    &nom_preset,
+                    self.menu_ctx_fille.est_presets_eq(),
+                    Some(&trame),
+                    &self.reglages.effets,
+                    gr_db,
+                    surv_eq,
+                    d,
+                );
+                self.geo_menu_ctx_fille = if self.menu_ctx_fille.est_ouvert() {
+                    peindre_menu_contextuel(
+                        toile,
+                        image,
+                        rep,
+                        &self.theme,
+                        Zone::new(0.0, 0.0, w, h),
+                        &mut self.menu_ctx_fille,
+                        self.reglages.glow_disque,
+                        self.reglages.style_disque,
+                        self.a_pochette_courante,
+                        self.reglages.mode_forme_onde,
+                        self.reglages.minutage_restant,
+                        self.reglages.minutage_millisecondes,
+                        &self.reglages.presets_eq,
+                        Some(&nom_preset),
+                        survol,
+                        d,
+                    )
+                } else {
+                    GeometrieMenuContextuel::default()
+                };
+                en_lecture
+            }
+            PanneauId::RackSpatial => {
+                let trame = self.trame_courante();
+                self.geo_fille_rack_spatial = peindre_rack_fx_seul(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    RackFxId::Spatial,
+                    &self.reglages.eq,
+                    "",
+                    false,
+                    Some(&trame),
+                    &self.reglages.effets,
+                    gr_db,
+                    survol,
+                    d,
+                );
+                en_lecture
+            }
+            PanneauId::RackComp => {
+                self.geo_fille_rack_comp = peindre_rack_fx_seul(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    RackFxId::Compresseur,
+                    &self.reglages.eq,
+                    "",
+                    false,
+                    None,
+                    &self.reglages.effets,
+                    gr_db,
+                    survol,
+                    d,
+                );
+                self.reglages.effets.compresseur.actif && en_lecture
+            }
+            PanneauId::RackTonalite => {
+                let trame = self.trame_courante();
+                self.geo_fille_rack_tonalite = peindre_rack_fx_seul(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    RackFxId::Tonalite,
+                    &self.reglages.eq,
+                    "",
+                    false,
+                    Some(&trame),
+                    &self.reglages.effets,
+                    gr_db,
+                    survol,
+                    d,
+                );
+                en_lecture
+            }
+            PanneauId::Playlist => {
+                self.geo_fille_playlist = peindre_playlist(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    &self.playlist,
+                    &mut self.playlist_ui,
+                    survol,
+                    d,
+                );
+                false
+            }
+            PanneauId::Parametres => {
+                let etat_maj = self.etat_maj_courant();
+                self.geo_fille_params = peindre_parametres(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    corps,
+                    &self.reglages,
+                    &etat_maj,
+                    survol,
+                    d,
+                );
+                false
+            }
+        }
+    }
+
+    fn evenement_fille(&mut self, id: &str, e: &Evenement) {
+        let Some(pid) = PanneauId::depuis_id_fille(id) else {
+            return;
+        };
+        match e {
+            Evenement::Pointeur { x, y } => {
+                self.survol_fille.insert(id.to_string(), [*x, *y]);
+                if let Some(c) = self.glisser_fille_eq {
+                    let geo_eq = match pid {
+                        PanneauId::Fx => Some(&self.geo_fille_fx.eq),
+                        PanneauId::RackEq => Some(&self.geo_fille_rack_eq.eq),
+                        _ => None,
+                    };
+                    if let Some(g) = geo_eq {
+                        let n = glisser_egaliseur(g, &self.reglages.eq, c, *y);
+                        self.reglages.nom_preset_eq = None;
+                        self.reglages.eq = n.clone();
+                        self.moteur.regler_eq(n);
+                    }
+                } else if let Some((c, ancre_y, norm_init)) = self.glisser_fille_effet {
+                    if matches!(pid, PanneauId::Fx | PanneauId::RackSpatial | PanneauId::RackComp) {
+                        let n = glisser_potard_effet(
+                            &self.reglages.effets,
+                            c,
+                            norm_init,
+                            *y - ancre_y,
+                        );
+                        self.reglages.effets = n.clone();
+                        self.moteur.regler_effets(n);
+                    }
+                } else if pid == PanneauId::Parametres && self.glisser_fille_budget {
+                    let zb = self.geo_fille_params.barre_budget;
+                    if zb.l > 1.0 {
+                        let b = budget_depuis_x(zb, *x);
+                        if b != self.reglages.budget {
+                            self.reglages.budget = b;
+                            self.rafraichir_theme();
+                        }
+                    }
+                } else if pid == PanneauId::Parametres && self.glisser_fille_teinte {
+                    let zt = self.geo_fille_params.barre_teinte;
+                    if zt.l > 1.0 {
+                        let part = ((*x - zt.x) / zt.l).clamp(0.0, 1.0);
+                        self.reglages.appliquer_teinte_libre(part * 360.0);
+                        self.rafraichir_theme();
+                    }
+                }
+            }
+            Evenement::Quitte => {
+                self.survol_fille.remove(id);
+            }
+            Evenement::SurvolFichier(oui) => {
+                self.survol_depot_fichier = *oui;
+            }
+            Evenement::FichierDepose(chemin) => {
+                self.survol_depot_fichier = false;
+                self.deposer_chemin(chemin.clone());
+            }
+            Evenement::Relache { bouton: Bouton::Gauche, .. } => {
+                if self.glisser_fille_eq.is_some()
+                    || self.glisser_fille_effet.is_some()
+                    || self.glisser_fille_budget
+                    || self.glisser_fille_teinte
+                {
+                    self.planifier_sauvegarde(false);
+                }
+                self.glisser_fille_eq = None;
+                self.glisser_fille_effet = None;
+                self.glisser_fille_budget = false;
+                self.glisser_fille_teinte = false;
+            }
+            Evenement::Appui { x, y, bouton: Bouton::Droit } => {
+                if pid == PanneauId::Visu {
+                    self.menu_visu_fille.ouvrir(*x, *y);
+                } else if pid == PanneauId::Fx {
+                    if let Some(rack_id) = clic_droit_panneau_fx(&self.geo_fille_fx, *x, *y) {
+                        self.basculer_audio_rack(rack_id);
+                    }
+                }
+            }
+            Evenement::Appui { x, y, bouton: Bouton::Gauche } => {
+                let (x, y) = (*x, *y);
+                if pid == PanneauId::Visu && self.menu_visu_fille.ouvert {
+                    let geo_m = self.geo_menu_visu_fille.clone();
+                    let act = clic_menu_visu(&geo_m, x, y);
+                    self.appliquer_action_menu_visu(act, true);
+                    return;
+                }
+                if (pid == PanneauId::Fx || pid == PanneauId::RackEq)
+                    && self.menu_ctx_fille.est_ouvert()
+                {
+                    let geo_c = self.geo_menu_ctx_fille.clone();
+                    let act = clic_menu_contextuel(&geo_c, &self.menu_ctx_fille, x, y);
+                    self.appliquer_action_menu_contextuel(act, true);
+                    return;
+                }
+                if let Some(&(_, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
+                    if z_ancrer.contient(x, y) {
+                        if let Some(rack) = pid.vers_rack() {
+                            self.reglages.racks_fx.definir_affichage(rack, AffichageRackFx::Visible);
+                            if self.reglages.panneaux.fx == EtatPanneau::Masque {
+                                self.reglages.panneaux.fx = EtatPanneau::Ancre;
+                            }
+                        } else {
+                            self.reglages.panneaux.definir(pid, EtatPanneau::Ancre);
+                        }
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
+                    if z_fermer.contient(x, y) {
+                        if let Some(rack) = pid.vers_rack() {
+                            self.reglages.racks_fx.definir_affichage(rack, AffichageRackFx::Masque);
+                        } else {
+                            self.reglages.panneaux.definir(pid, EtatPanneau::Masque);
+                        }
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
+                }
+                match pid {
+                    PanneauId::Visu => {
+                        if self.geo_fille_visu.zone_ecran.contient(x, y) {
+                            let maintenant = Instant::now();
+                            let double_clic = self
+                                .dernier_clic_visu
+                                .is_some_and(|t| maintenant.duration_since(t).as_millis() < 380);
+                            self.dernier_clic_visu = Some(maintenant);
+                            if double_clic {
+                                self.dernier_clic_visu = None;
+                                self.reglages.panneaux.visu = EtatPanneau::Ancre;
+                                self.basculer_plein_ecran_visu();
+                            }
+                        }
+                    }
+                    PanneauId::Fx => {
+                        let act_fx = clic_panneau_fx(
+                            &self.geo_fille_fx,
+                            &self.reglages.eq,
+                            &self.reglages.effets,
+                            x,
+                            y,
+                        );
+                        let ancre_presets = self.geo_fille_fx.eq.bouton_presets;
+                        self.appliquer_action_fx(act_fx, true, ancre_presets, y);
+                    }
+                    PanneauId::RackEq => {
+                        let act = clic_rack_fx_seul(
+                            &self.geo_fille_rack_eq,
+                            RackFxId::Egaliseur,
+                            &self.reglages.eq,
+                            &self.reglages.effets,
+                            x,
+                            y,
+                        );
+                        let ancre_presets = self.geo_fille_rack_eq.eq.bouton_presets;
+                        self.appliquer_action_fx(act, true, ancre_presets, y);
+                    }
+                    PanneauId::RackSpatial => {
+                        let act = clic_rack_fx_seul(
+                            &self.geo_fille_rack_spatial,
+                            RackFxId::Spatial,
+                            &self.reglages.eq,
+                            &self.reglages.effets,
+                            x,
+                            y,
+                        );
+                        self.appliquer_action_fx(act, true, Zone::default(), y);
+                    }
+                    PanneauId::RackComp => {
+                        let act = clic_rack_fx_seul(
+                            &self.geo_fille_rack_comp,
+                            RackFxId::Compresseur,
+                            &self.reglages.eq,
+                            &self.reglages.effets,
+                            x,
+                            y,
+                        );
+                        self.appliquer_action_fx(act, true, Zone::default(), y);
+                    }
+                    PanneauId::RackTonalite => {
+                        let act = clic_rack_fx_seul(
+                            &self.geo_fille_rack_tonalite,
+                            RackFxId::Tonalite,
+                            &self.reglages.eq,
+                            &self.reglages.effets,
+                            x,
+                            y,
+                        );
+                        self.appliquer_action_fx(act, true, Zone::default(), y);
+                    }
+                    PanneauId::Playlist => {
+                        let geo = self.geo_fille_playlist.clone();
+                        let _ = self.traiter_clic_playlist(&geo, x, y);
+                    }
+                    PanneauId::Parametres => {
+                        let geo = self.geo_fille_params.clone();
+                        if self.traiter_clic_parametres(&geo, x, y) {
+                            if geo.barre_budget.contient(x, y) {
+                                self.glisser_fille_budget = true;
+                            } else if geo.barre_teinte.contient(x, y) {
+                                self.glisser_fille_teinte = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Evenement::Molette { dy, x, y, .. } => match pid {
+                PanneauId::Visu => {
+                    if self.menu_visu_fille.ouvert
+                        && self.geo_menu_visu_fille.zone_liste.contient(*x, *y)
+                    {
+                        self.menu_visu_fille.defilement += *dy;
+                    }
+                }
+                PanneauId::Playlist => {
+                    if self.geo_fille_playlist.zone_liste.contient(*x, *y) {
+                        self.playlist_ui.defilement += *dy;
+                    }
+                }
+                PanneauId::Fx => {
+                    if let MenuContextuel::PresetsEq { defilement, .. } = &mut self.menu_ctx_fille {
+                        if self.geo_menu_ctx_fille.zone_liste.contient(*x, *y) {
+                            *defilement += *dy;
+                            return;
+                        }
+                    }
+                    if let Some(n) =
+                        molette_egaliseur(&self.geo_fille_fx.eq, &self.reglages.eq, *x, *y, *dy)
+                    {
+                        self.reglages.nom_preset_eq = None;
+                        self.reglages.eq = n.clone();
+                        self.moteur.regler_eq(n);
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
+                    if let Some(n) = molette_rack_effets(
+                        &self.geo_fille_fx.effets,
+                        &self.reglages.effets,
+                        *x,
+                        *y,
+                        *dy,
+                    ) {
+                        self.reglages.effets = n.clone();
+                        self.moteur.regler_effets(n);
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                PanneauId::RackEq => {
+                    if let MenuContextuel::PresetsEq { defilement, .. } = &mut self.menu_ctx_fille {
+                        if self.geo_menu_ctx_fille.zone_liste.contient(*x, *y) {
+                            *defilement += *dy;
+                            return;
+                        }
+                    }
+                    if let Some(n) = molette_egaliseur(
+                        &self.geo_fille_rack_eq.eq,
+                        &self.reglages.eq,
+                        *x,
+                        *y,
+                        *dy,
+                    ) {
+                        self.reglages.nom_preset_eq = None;
+                        self.reglages.eq = n.clone();
+                        self.moteur.regler_eq(n);
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                PanneauId::RackSpatial => {
+                    if let Some(n) = molette_rack_effets(
+                        &self.geo_fille_rack_spatial.effets,
+                        &self.reglages.effets,
+                        *x,
+                        *y,
+                        *dy,
+                    ) {
+                        self.reglages.effets = n.clone();
+                        self.moteur.regler_effets(n);
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                PanneauId::RackComp => {
+                    if let Some(n) = molette_rack_effets(
+                        &self.geo_fille_rack_comp.effets,
+                        &self.reglages.effets,
+                        *x,
+                        *y,
+                        *dy,
+                    ) {
+                        self.reglages.effets = n.clone();
+                        self.moteur.regler_effets(n);
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                _ => {}
+            },
+            Evenement::Touche { nommee, texte, mods }
+                if pid == PanneauId::Fx || pid == PanneauId::RackEq =>
+            {
+                if *nommee == Some(Nommee::Echap) && self.menu_ctx_fille.est_ouvert() {
+                    self.menu_ctx_fille.fermer();
+                    return;
+                }
+                if let MenuContextuel::PresetsEq {
+                    saisie_nom,
+                    champ_actif: true,
+                    ..
+                } = &mut self.menu_ctx_fille
+                {
+                    if *nommee == Some(Nommee::Entree) {
+                        self.appliquer_action_menu_contextuel(
+                            ActionMenuContextuel::SauverPresetEqPerso,
+                            true,
+                        );
+                    } else if *nommee == Some(Nommee::Retour) {
+                        saisie_nom.pop();
+                    } else if !mods.ctrl && !mods.alt {
+                        if let Some(t) = texte {
+                            if saisie_nom.chars().count() < 28 {
+                                saisie_nom.push_str(t);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn zone_fille(&self, id: &str, q: [f32; 2]) -> ZoneFenetre {
+        if let Some(&(z_ent, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
+            if z_ent.contient(q[0], q[1])
+                && !z_ancrer.contient(q[0], q[1])
+                && !z_fermer.contient(q[0], q[1])
+            {
+                return ZoneFenetre::Titre;
+            }
+        }
+        ZoneFenetre::Cliente
+    }
+
+    fn fermer_fille(&mut self, id: &str) {
+        if let Some(pid) = PanneauId::depuis_id_fille(id) {
+            // Fermer une fenêtre fille la réancre proprement dans la fenêtre mère
+            if let Some(rack) = pid.vers_rack() {
+                self.reglages.racks_fx.definir_affichage(rack, AffichageRackFx::Visible);
+                if self.reglages.panneaux.fx == EtatPanneau::Masque {
+                    self.reglages.panneaux.fx = EtatPanneau::Ancre;
+                }
+            } else {
+                self.reglages.panneaux.definir(pid, EtatPanneau::Ancre);
+            }
+            self.planifier_sauvegarde(false);
+        }
+    }
+}
+
+/// Lance le sélecteur de fichiers (Fichiers en priorité, repli système) pour ouvrir des pistes ou un dossier.
+fn lancer_dialogue_systeme(dossier: bool) -> Vec<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let depart = dirs::audio_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = if dossier {
+        DemandeDialogue::nouvelle(ModeDialogue::Dossier)
+            .titre("Ajouter un dossier audio ou vidéo")
+            .libelle_valider("Ajouter ce dossier")
+            .dossier_initial(depart)
+    } else {
+        DemandeDialogue::nouvelle(ModeDialogue::OuvrirPlusieurs)
+            .titre("Ouvrir des fichiers audio (ou piste son de vidéo)")
+            .libelle_valider("Ouvrir")
+            .dossier_initial(depart)
+            .filtres(vec![
+                FiltreDialogue::nouveau(
+                    "Audio, pistes son vidéo et playlists",
+                    &[
+                        "*.flac", "*.mp3", "*.ogg", "*.opus", "*.wav", "*.m4a", "*.aac", "*.aiff",
+                        "*.aif", "*.alac", "*.wma", "*.mka", "*.mp4", "*.m4v", "*.mkv", "*.webm",
+                        "*.mov", "*.avi", "*.ogv", "*.wmv", "*.flv", "*.mpg", "*.mpeg", "*.ts",
+                        "*.m2ts", "*.mts", "*.vob", "*.3gp", "*.asf", "*.mxf", "*.playlist",
+                        "*.m3u", "*.m3u8", "*.pls",
+                    ],
+                ),
+                FiltreDialogue::nouveau(
+                    "Vidéo (piste audio)",
+                    &[
+                        "*.mp4", "*.m4v", "*.mkv", "*.webm", "*.mov", "*.avi", "*.ogv", "*.wmv",
+                        "*.flv", "*.mpg", "*.mpeg", "*.ts", "*.m2ts", "*.mts", "*.vob", "*.3gp",
+                        "*.asf", "*.mxf",
+                    ],
+                ),
+                FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+            ])
+    };
+
+    choisir(&demande).chemins
+}
+
+/// Ouvre Fichiers (ou le repli système) pour charger une collection `.playlist` (ou `.m3u8` / `.m3u` / `.pls`).
+fn lancer_dialogue_ouvrir_playlist(depart: Option<&std::path::Path>) -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dir = depart
+        .map(PathBuf::from)
+        .or_else(dirs::audio_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Ouvrir)
+        .titre("Ouvrir une playlist")
+        .libelle_valider("Ouvrir")
+        .dossier_initial(dir)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Playlists Binamp", &["*.playlist", "*.m3u8", "*.m3u", "*.pls"]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre Fichiers (ou le repli système) pour enregistrer la collection courante en `.playlist` (ou `.m3u8`).
+fn lancer_dialogue_sauver_playlist(
+    depart: Option<&std::path::Path>,
+    nom_defaut: &str,
+) -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let (dossier, nom_initial) = match depart {
+        Some(p) if p.is_dir() => (p.to_path_buf(), nom_defaut.to_string()),
+        Some(p) => (
+            p.parent()
+                .map(PathBuf::from)
+                .or_else(dirs::audio_dir)
+                .or_else(dirs::home_dir)
+                .unwrap_or_else(|| PathBuf::from(".")),
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| nom_defaut.to_string()),
+        ),
+        None => (
+            dirs::audio_dir()
+                .or_else(dirs::home_dir)
+                .unwrap_or_else(|| PathBuf::from(".")),
+            nom_defaut.to_string(),
+        ),
+    };
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Enregistrer)
+        .titre("Enregistrer la playlist")
+        .libelle_valider("Enregistrer")
+        .dossier_initial(dossier)
+        .nom_initial(nom_initial)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Playlist Binamp", &["*.playlist"]),
+            FiltreDialogue::nouveau("Playlist M3U8", &["*.m3u8"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour enregistrer une piste convertie (ou extraite d'une vidéo).
+fn lancer_dialogue_export_fichier(
+    depart: Option<&std::path::Path>,
+    nom_defaut: &str,
+    format: FormatExportAudio,
+) -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dossier = depart
+        .map(PathBuf::from)
+        .or_else(dirs::audio_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let motif = format!("*.{}", format.extension());
+    let libelle = format!("Audio {}", format.etiquette());
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Enregistrer)
+        .titre("Enregistrer l'audio sous")
+        .libelle_valider("Exporter")
+        .dossier_initial(dossier)
+        .nom_initial(nom_defaut)
+        .filtres(vec![
+            FiltreDialogue::nouveau(&libelle, &[motif.as_str()]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour choisir le dossier cible de conversion de toute la playlist.
+fn lancer_dialogue_export_dossier(depart: Option<&std::path::Path>) -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, ModeDialogue};
+
+    let dossier = depart
+        .map(PathBuf::from)
+        .or_else(dirs::audio_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Dossier)
+        .titre("Choisir le dossier de sortie pour la playlist")
+        .libelle_valider("Exporter ici")
+        .dossier_initial(dossier);
+
+    choisir(&demande).premier().cloned()
+}

@@ -1,0 +1,841 @@
+//! Menus contextuels légers et ombrés de Binamp :
+//! - Clic droit Disque (glow en rotation + choix du style / pochette album)
+//! - Clic droit Forme d'onde de navigation (5 modes dont 4 dynamiques avec curseur par-dessus)
+//! - Clic droit Minutage (temps écoulé / restant + affichage millisecondes)
+//! - Bouton Presets de l'Égaliseur (préréglages intégrés + presets utilisateur sauvegardés)
+
+use crate::reglages::PresetEqPerso;
+use binamp_audio::PrereglageEq;
+use binamp_visuel::{
+    bouton_texte, cadre, ligne, ombre_portee, rect, texte, texte_centre, tronquer, ModeFormeOnde,
+    ModeTheme, StyleDisque, ThemeBinamp, Zone,
+};
+use toile::{Image, Toile};
+
+/// Quel menu contextuel léger est actuellement ouvert (mutuellement exclusifs).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuContextuel {
+    Aucun,
+    Disque {
+        ancre: [f32; 2],
+    },
+    FormeOnde {
+        ancre: [f32; 2],
+    },
+    Minutage {
+        ancre: [f32; 2],
+    },
+    PresetsEq {
+        ancre: [f32; 2],
+        defilement: f32,
+        saisie_nom: String,
+        champ_actif: bool,
+    },
+}
+
+impl Default for MenuContextuel {
+    fn default() -> Self {
+        Self::Aucun
+    }
+}
+
+impl MenuContextuel {
+    pub fn est_ouvert(&self) -> bool {
+        !matches!(self, Self::Aucun)
+    }
+
+    pub fn fermer(&mut self) {
+        *self = Self::Aucun;
+    }
+
+    pub fn est_presets_eq(&self) -> bool {
+        matches!(self, Self::PresetsEq { .. })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GeometrieMenuContextuel {
+    pub boite: Zone,
+    pub fermer: Zone,
+    pub zone_liste: Zone,
+    // Disque
+    pub disque_glow: Zone,
+    pub disque_styles: Vec<(Zone, StyleDisque)>,
+    // Forme d'onde
+    pub modes_onde: Vec<(Zone, ModeFormeOnde)>,
+    // Minutage
+    pub minutage_ecoule: Zone,
+    pub minutage_restant: Zone,
+    pub minutage_ms: Zone,
+    // Presets EQ
+    pub presets_integres: Vec<(Zone, PrereglageEq)>,
+    pub presets_perso: Vec<(Zone, Zone, usize)>, // (zone_ligne, zone_suppr, index)
+    pub champ_nom_preset: Zone,
+    pub bouton_sauver_preset: Zone,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ActionMenuContextuel {
+    Aucune,
+    Fermer,
+    BasculerGlowDisque,
+    ChoisirStyleDisque(StyleDisque),
+    ChoisirModeOnde(ModeFormeOnde),
+    DefinirMinutageRestant(bool),
+    BasculerMinutageMs,
+    ChargerPresetEqIntegre(PrereglageEq),
+    ChargerPresetEqPerso(usize),
+    SupprimerPresetEqPerso(usize),
+    ActiverChampPresetEq,
+    SauverPresetEqPerso,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_menu_contextuel(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    menu: &mut MenuContextuel,
+    glow_disque: bool,
+    style_disque: StyleDisque,
+    a_pochette_album: bool,
+    mode_onde: ModeFormeOnde,
+    minutage_restant: bool,
+    minutage_ms: bool,
+    presets_perso: &[PresetEqPerso],
+    nom_preset_actif: Option<&str>,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    match menu {
+        MenuContextuel::Aucun => GeometrieMenuContextuel::default(),
+        MenuContextuel::Disque { ancre } => peindre_menu_disque(
+            toile,
+            img,
+            rep,
+            theme,
+            ecran,
+            *ancre,
+            glow_disque,
+            style_disque,
+            a_pochette_album,
+            survol,
+            densite,
+        ),
+        MenuContextuel::FormeOnde { ancre } => peindre_menu_forme_onde(
+            toile,
+            img,
+            rep,
+            theme,
+            ecran,
+            *ancre,
+            mode_onde,
+            survol,
+            densite,
+        ),
+        MenuContextuel::Minutage { ancre } => peindre_menu_minutage(
+            toile,
+            img,
+            rep,
+            theme,
+            ecran,
+            *ancre,
+            minutage_restant,
+            minutage_ms,
+            survol,
+            densite,
+        ),
+        MenuContextuel::PresetsEq {
+            ancre,
+            defilement,
+            saisie_nom,
+            champ_actif,
+        } => peindre_menu_presets_eq(
+            toile,
+            img,
+            rep,
+            theme,
+            ecran,
+            *ancre,
+            defilement,
+            saisie_nom,
+            *champ_actif,
+            presets_perso,
+            nom_preset_actif,
+            survol,
+            densite,
+        ),
+    }
+}
+
+fn cadre_menu(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    mw: f32,
+    mh: f32,
+    titre: &str,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> (Zone, Zone, f32) {
+    let clair = theme.mode == ModeTheme::Clair;
+    let w = mw.min((ecran.l - 20.0).max(180.0));
+    let h = mh.min((ecran.h - 20.0).max(120.0));
+    let bx = ancre[0].clamp(ecran.x + 10.0, (ecran.droite() - w - 10.0).max(ecran.x + 10.0));
+    let by = ancre[1].clamp(ecran.y + 10.0, (ecran.bas() - h - 10.0).max(ecran.y + 10.0));
+    let boite = Zone::new(bx, by, w, h);
+
+    ombre_portee(img, rep, boite, clair);
+    cadre(img, rep, boite, theme.surface, theme.bord_fort, 1.0);
+    rect(img, rep, Zone::new(boite.x, boite.y, boite.l, 2.0), theme.accent);
+
+    let ent = Zone::new(boite.x, boite.y + 2.0, boite.l, 26.0);
+    rect(img, rep, ent, theme.surface_haute);
+    ligne(img, rep, ent.x, ent.bas(), ent.droite(), ent.bas(), theme.bord, 1.0);
+    texte(
+        toile,
+        img,
+        rep,
+        titre,
+        &theme.police_mono,
+        9.0,
+        700.0,
+        ent.x + 10.0,
+        ent.y + 7.5,
+        theme.texte,
+        densite,
+    );
+    let fermer = Zone::new(ent.droite() - 24.0, ent.y + 3.0, 20.0, 20.0);
+    let s_fer = survol.is_some_and(|[px, py]| fermer.contient(px, py));
+    bouton_texte(
+        toile, img, rep, theme, fermer, "×", false, s_fer, true, 11.0, densite,
+    );
+    (boite, fermer, ent.bas() + 8.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_menu_disque(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    glow_disque: bool,
+    style_disque: StyleDisque,
+    a_pochette_album: bool,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    let mut geo = GeometrieMenuContextuel::default();
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let (boite, fermer, mut cy) = cadre_menu(
+        toile,
+        img,
+        rep,
+        theme,
+        ecran,
+        ancre,
+        244.0,
+        228.0,
+        "[ DISQUE · OPTIONS ]",
+        survol,
+        densite,
+    );
+    geo.boite = boite;
+    geo.fermer = fermer;
+
+    let ix = boite.x + 10.0;
+    let il = boite.l - 20.0;
+
+    // 1. Glow en rotation
+    geo.disque_glow = Zone::new(ix, cy, il, 24.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.disque_glow,
+        if glow_disque {
+            "GLOW EN ROTATION : ON"
+        } else {
+            "GLOW EN ROTATION : OFF"
+        },
+        glow_disque,
+        sur(geo.disque_glow),
+        true,
+        9.0,
+        densite,
+    );
+    cy += 32.0;
+
+    // 2. Style du disque
+    texte(
+        toile,
+        img,
+        rep,
+        "[ STYLE DU DISQUE ]",
+        &theme.police_mono,
+        8.5,
+        700.0,
+        ix,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 15.0;
+
+    let clair = theme.mode == ModeTheme::Clair;
+    for &st in &StyleDisque::TOUS {
+        let zr = Zone::new(ix, cy, il, 24.0);
+        let actif = st == style_disque;
+        if actif {
+            rect(img, rep, zr, theme.accent.alpha(if clair { 0.16 } else { 0.24 }));
+            rect(img, rep, Zone::new(zr.x, zr.y, 2.5, zr.h), theme.accent);
+        } else if sur(zr) {
+            rect(img, rep, zr, theme.surface_haute);
+        }
+        let lib = if st == StyleDisque::AlbumAuto {
+            if a_pochette_album {
+                "POCHETTE ALBUM (DISPO)"
+            } else {
+                "POCHETTE ALBUM (AUTO)"
+            }
+        } else {
+            st.etiquette()
+        };
+        texte(
+            toile,
+            img,
+            rep,
+            lib,
+            &theme.police_mono,
+            9.5,
+            if actif { 700.0 } else { 500.0 },
+            zr.x + 8.0,
+            zr.y + 6.0,
+            if actif { theme.texte } else { theme.texte_secondaire },
+            densite,
+        );
+        geo.disque_styles.push((zr, st));
+        cy += 26.0;
+    }
+
+    geo
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_menu_forme_onde(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    mode_onde: ModeFormeOnde,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    let mut geo = GeometrieMenuContextuel::default();
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let (boite, fermer, mut cy) = cadre_menu(
+        toile,
+        img,
+        rep,
+        theme,
+        ecran,
+        ancre,
+        242.0,
+        186.0,
+        "[ BARRE DE NAVIGATION ]",
+        survol,
+        densite,
+    );
+    geo.boite = boite;
+    geo.fermer = fermer;
+
+    let ix = boite.x + 10.0;
+    let il = boite.l - 20.0;
+    let clair = theme.mode == ModeTheme::Clair;
+
+    for &m in &ModeFormeOnde::TOUS {
+        let zr = Zone::new(ix, cy, il, 25.0);
+        let actif = m == mode_onde;
+        if actif {
+            rect(img, rep, zr, theme.accent.alpha(if clair { 0.16 } else { 0.24 }));
+            rect(img, rep, Zone::new(zr.x, zr.y, 2.5, zr.h), theme.accent);
+        } else if sur(zr) {
+            rect(img, rep, zr, theme.surface_haute);
+        }
+        texte(
+            toile,
+            img,
+            rep,
+            m.etiquette(),
+            &theme.police_mono,
+            9.5,
+            if actif { 700.0 } else { 500.0 },
+            zr.x + 8.0,
+            zr.y + 6.5,
+            if actif { theme.texte } else { theme.texte_secondaire },
+            densite,
+        );
+        geo.modes_onde.push((zr, m));
+        cy += 27.0;
+    }
+
+    geo
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_menu_minutage(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    minutage_restant: bool,
+    minutage_ms: bool,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    let mut geo = GeometrieMenuContextuel::default();
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let (boite, fermer, mut cy) = cadre_menu(
+        toile,
+        img,
+        rep,
+        theme,
+        ecran,
+        ancre,
+        228.0,
+        134.0,
+        "[ MINUTAGE · OPTIONS ]",
+        survol,
+        densite,
+    );
+    geo.boite = boite;
+    geo.fermer = fermer;
+
+    let ix = boite.x + 10.0;
+    let il = boite.l - 20.0;
+
+    let bw = (il - 6.0) * 0.5;
+    geo.minutage_ecoule = Zone::new(ix, cy, bw, 24.0);
+    geo.minutage_restant = Zone::new(ix + bw + 6.0, cy, bw, 24.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.minutage_ecoule,
+        "ÉCOULÉ",
+        !minutage_restant,
+        sur(geo.minutage_ecoule),
+        true,
+        9.0,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.minutage_restant,
+        "RESTANT",
+        minutage_restant,
+        sur(geo.minutage_restant),
+        true,
+        9.0,
+        densite,
+    );
+    cy += 34.0;
+
+    geo.minutage_ms = Zone::new(ix, cy, il, 26.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.minutage_ms,
+        if minutage_ms {
+            "MILLISECONDES : ON"
+        } else {
+            "MILLISECONDES : OFF"
+        },
+        minutage_ms,
+        sur(geo.minutage_ms),
+        true,
+        9.0,
+        densite,
+    );
+
+    geo
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_menu_presets_eq(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    defilement: &mut f32,
+    saisie_nom: &str,
+    champ_actif: bool,
+    presets_perso: &[PresetEqPerso],
+    nom_preset_actif: Option<&str>,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    let mut geo = GeometrieMenuContextuel::default();
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let clair = theme.mode == ModeTheme::Clair;
+    let (boite, fermer, mut cy) = cadre_menu(
+        toile,
+        img,
+        rep,
+        theme,
+        ecran,
+        ancre,
+        296.0,
+        366.0,
+        "[ PRÉRÉGLAGES ÉGALISEUR ]",
+        survol,
+        densite,
+    );
+    geo.boite = boite;
+    geo.fermer = fermer;
+
+    let ix = boite.x + 10.0;
+    let il = boite.l - 20.0;
+
+    // Zone scrollable : préréglages intégrés + préréglages utilisateur
+    let h_sauv = 60.0;
+    let h_liste = (boite.bas() - h_sauv - cy - 10.0).max(96.0);
+    let z_liste = Zone::new(ix, cy, il, h_liste);
+    geo.zone_liste = z_liste;
+    cadre(img, rep, z_liste, theme.surface_ecran, theme.bord, 1.0);
+
+    enum EntreeEq {
+        Entete(&'static str),
+        Integre(PrereglageEq),
+        Perso(usize),
+    }
+    let mut items = Vec::with_capacity(PrereglageEq::TOUS.len() + presets_perso.len() + 2);
+    items.push(EntreeEq::Entete("PRÉRÉGLAGES INTÉGRÉS"));
+    for p in PrereglageEq::TOUS {
+        items.push(EntreeEq::Integre(p));
+    }
+    items.push(EntreeEq::Entete("MES PRÉRÉGLAGES"));
+    for i in 0..presets_perso.len() {
+        items.push(EntreeEq::Perso(i));
+    }
+
+    let h_cat = 19.0_f32;
+    let h_row = 24.0_f32;
+    let hauteur_totale: f32 = items
+        .iter()
+        .map(|it| match it {
+            EntreeEq::Entete(_) => h_cat,
+            _ => h_row,
+        })
+        .sum::<f32>()
+        + if presets_perso.is_empty() { 22.0 } else { 0.0 };
+
+    let inner = z_liste.retrait(2.0);
+    let max_scroll = (hauteur_totale - inner.h).max(0.0);
+    *defilement = defilement.clamp(0.0, max_scroll);
+
+    img.decouper(Some([
+        (inner.x * densite).floor(),
+        (inner.y * densite).floor(),
+        (inner.l.max(0.0) * densite).ceil(),
+        (inner.h.max(0.0) * densite).ceil(),
+    ]));
+
+    let w_contenu = if max_scroll > 1.0 { inner.l - 7.0 } else { inner.l };
+    let mut y_cur = inner.y - *defilement;
+
+    for it in &items {
+        let h_it = match it {
+            EntreeEq::Entete(_) => h_cat,
+            _ => h_row,
+        };
+        let ry = y_cur;
+        y_cur += h_it;
+        if ry + h_it <= inner.y || ry >= inner.bas() {
+            continue;
+        }
+        match *it {
+            EntreeEq::Entete(titre) => {
+                let zc = Zone::new(inner.x, ry, w_contenu, h_cat);
+                rect(img, rep, zc, theme.surface_haute.alpha(0.75));
+                texte(
+                    toile,
+                    img,
+                    rep,
+                    titre,
+                    &theme.police_mono,
+                    8.0,
+                    700.0,
+                    zc.x + 6.0,
+                    zc.y + 4.5,
+                    theme.texte_discret,
+                    densite,
+                );
+            }
+            EntreeEq::Integre(p) => {
+                let zr = Zone::new(inner.x, ry, w_contenu, h_row);
+                let actif = nom_preset_actif
+                    .is_some_and(|n| n.eq_ignore_ascii_case(p.nom()));
+                if actif {
+                    rect(img, rep, zr, theme.accent.alpha(if clair { 0.16 } else { 0.24 }));
+                    rect(img, rep, Zone::new(zr.x, zr.y, 2.5, zr.h), theme.accent);
+                } else if sur(zr) && sur(z_liste) {
+                    rect(img, rep, zr, theme.surface_haute);
+                }
+                texte(
+                    toile,
+                    img,
+                    rep,
+                    &p.nom().to_ascii_uppercase(),
+                    &theme.police_mono,
+                    9.5,
+                    if actif { 700.0 } else { 500.0 },
+                    zr.x + 8.0,
+                    zr.y + 6.0,
+                    if actif { theme.texte } else { theme.texte_secondaire },
+                    densite,
+                );
+                geo.presets_integres.push((zr, p));
+            }
+            EntreeEq::Perso(idx) => {
+                let zr = Zone::new(inner.x, ry, w_contenu, h_row);
+                let z_sup = Zone::new(zr.droite() - 22.0, zr.y + 2.0, 20.0, zr.h - 4.0);
+                let nom = &presets_perso[idx].nom;
+                let actif = nom_preset_actif.is_some_and(|n| n == nom);
+                if actif {
+                    rect(img, rep, zr, theme.accent.alpha(if clair { 0.16 } else { 0.24 }));
+                    rect(img, rep, Zone::new(zr.x, zr.y, 2.5, zr.h), theme.accent);
+                } else if sur(zr) && sur(z_liste) {
+                    rect(img, rep, zr, theme.surface_haute);
+                }
+                texte(
+                    toile,
+                    img,
+                    rep,
+                    &tronquer(nom, 26),
+                    &theme.police_mono,
+                    9.5,
+                    if actif { 700.0 } else { 500.0 },
+                    zr.x + 8.0,
+                    zr.y + 6.0,
+                    if actif { theme.texte } else { theme.texte_secondaire },
+                    densite,
+                );
+                texte_centre(
+                    toile,
+                    img,
+                    rep,
+                    "×",
+                    &theme.police_mono,
+                    11.0,
+                    700.0,
+                    z_sup,
+                    if sur(z_sup) && sur(z_liste) {
+                        theme.accent
+                    } else {
+                        theme.texte_discret
+                    },
+                    densite,
+                );
+                geo.presets_perso.push((zr, z_sup, idx));
+            }
+        }
+    }
+
+    if presets_perso.is_empty() && y_cur < inner.bas() {
+        texte(
+            toile,
+            img,
+            rep,
+            "Aucun préréglage enregistré",
+            &theme.police_sans,
+            10.5,
+            500.0,
+            inner.x + 8.0,
+            y_cur + 4.0,
+            theme.texte_discret,
+            densite,
+        );
+    }
+
+    if max_scroll > 1.0 {
+        let sx = inner.droite() - 4.0;
+        rect(img, rep, Zone::new(sx, inner.y, 3.0, inner.h), theme.grille);
+        let ratio = (inner.h / hauteur_totale).clamp(0.18, 1.0);
+        let ph = inner.h * ratio;
+        let py = inner.y + (*defilement / max_scroll) * (inner.h - ph);
+        rect(img, rep, Zone::new(sx, py, 3.0, ph), theme.accent);
+    }
+
+    img.decouper(None);
+
+    // Zone d'enregistrement d'un préréglage utilisateur
+    cy = z_liste.bas() + 10.0;
+    texte(
+        toile,
+        img,
+        rep,
+        "[ ENREGISTRER LE RÉGLAGE ACTUEL ]",
+        &theme.police_mono,
+        8.5,
+        700.0,
+        ix,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 15.0;
+
+    let w_btn = 72.0;
+    geo.champ_nom_preset = Zone::new(ix, cy, il - w_btn - 6.0, 26.0);
+    geo.bouton_sauver_preset = Zone::new(geo.champ_nom_preset.droite() + 6.0, cy, w_btn, 26.0);
+
+    cadre(
+        img,
+        rep,
+        geo.champ_nom_preset,
+        theme.surface_ecran,
+        if champ_actif { theme.accent } else { theme.bord },
+        1.0,
+    );
+    let txt_affiche = if saisie_nom.is_empty() && !champ_actif {
+        "Nom du preset…"
+    } else {
+        saisie_nom
+    };
+    let w_t = texte(
+        toile,
+        img,
+        rep,
+        &tronquer(txt_affiche, 24),
+        &theme.police_sans,
+        11.5,
+        500.0,
+        geo.champ_nom_preset.x + 7.0,
+        geo.champ_nom_preset.y + 5.5,
+        if saisie_nom.is_empty() && !champ_actif {
+            theme.texte_discret
+        } else {
+            theme.texte
+        },
+        densite,
+    );
+    if champ_actif {
+        rect(
+            img,
+            rep,
+            Zone::new(
+                (geo.champ_nom_preset.x + 8.0 + w_t).min(geo.champ_nom_preset.droite() - 5.0),
+                geo.champ_nom_preset.y + 5.0,
+                2.0,
+                16.0,
+            ),
+            theme.accent_vif,
+        );
+    }
+
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_sauver_preset,
+        "SAUVER",
+        !saisie_nom.trim().is_empty(),
+        sur(geo.bouton_sauver_preset),
+        true,
+        9.0,
+        densite,
+    );
+
+    geo
+}
+
+pub fn clic_menu_contextuel(
+    geo: &GeometrieMenuContextuel,
+    menu: &MenuContextuel,
+    x: f32,
+    y: f32,
+) -> ActionMenuContextuel {
+    if geo.fermer.contient(x, y) || !geo.boite.contient(x, y) {
+        return ActionMenuContextuel::Fermer;
+    }
+    match menu {
+        MenuContextuel::Aucun => ActionMenuContextuel::Aucune,
+        MenuContextuel::Disque { .. } => {
+            if geo.disque_glow.contient(x, y) {
+                return ActionMenuContextuel::BasculerGlowDisque;
+            }
+            for &(zr, st) in &geo.disque_styles {
+                if zr.contient(x, y) {
+                    return ActionMenuContextuel::ChoisirStyleDisque(st);
+                }
+            }
+            ActionMenuContextuel::Aucune
+        }
+        MenuContextuel::FormeOnde { .. } => {
+            for &(zr, m) in &geo.modes_onde {
+                if zr.contient(x, y) {
+                    return ActionMenuContextuel::ChoisirModeOnde(m);
+                }
+            }
+            ActionMenuContextuel::Aucune
+        }
+        MenuContextuel::Minutage { .. } => {
+            if geo.minutage_ecoule.contient(x, y) {
+                return ActionMenuContextuel::DefinirMinutageRestant(false);
+            }
+            if geo.minutage_restant.contient(x, y) {
+                return ActionMenuContextuel::DefinirMinutageRestant(true);
+            }
+            if geo.minutage_ms.contient(x, y) {
+                return ActionMenuContextuel::BasculerMinutageMs;
+            }
+            ActionMenuContextuel::Aucune
+        }
+        MenuContextuel::PresetsEq { .. } => {
+            if geo.champ_nom_preset.contient(x, y) {
+                return ActionMenuContextuel::ActiverChampPresetEq;
+            }
+            if geo.bouton_sauver_preset.contient(x, y) {
+                return ActionMenuContextuel::SauverPresetEqPerso;
+            }
+            if geo.zone_liste.contient(x, y) {
+                for &(zr, z_sup, idx) in &geo.presets_perso {
+                    if z_sup.contient(x, y) {
+                        return ActionMenuContextuel::SupprimerPresetEqPerso(idx);
+                    }
+                    if zr.contient(x, y) {
+                        return ActionMenuContextuel::ChargerPresetEqPerso(idx);
+                    }
+                }
+                for &(zr, p) in &geo.presets_integres {
+                    if zr.contient(x, y) {
+                        return ActionMenuContextuel::ChargerPresetEqIntegre(p);
+                    }
+                }
+            }
+            ActionMenuContextuel::Aucune
+        }
+    }
+}

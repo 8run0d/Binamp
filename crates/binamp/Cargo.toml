@@ -1,0 +1,27 @@
+[package]
+name = "binamp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Binamp — lecteur audio desktop natif BVue, modulaire, à panneaux détachables et variante légère"
+
+[[bin]]
+name = "binamp"
+path = "src/main.rs"
+
+[dependencies]
+binamp-audio = { path = "../binamp-audio" }
+binamp-biblio = { path = "../binamp-biblio" }
+binamp-visuel = { path = "../binamp-visuel" }
+toile = { path = "../../../BVue/crates/toile" }
+hote = { path = "../../../BVue/crates/hote" }
+glam = "0.34"
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "tokio"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }

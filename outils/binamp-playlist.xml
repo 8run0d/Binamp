@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-binamp-playlist">
+    <comment>Playlist Binamp</comment>
+    <comment xml:lang="fr">Collection playlist Binamp</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.playlist"/>
+  </mime-type>
+</mime-info>

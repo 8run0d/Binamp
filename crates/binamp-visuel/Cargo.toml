@@ -1,0 +1,16 @@
+[package]
+name = "binamp-visuel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Composants graphiques BVue de la brique audio : spectrogramme, analyseur FFT, forme d'onde, égaliseur et commandes"
+
+[dependencies]
+binamp-audio = { path = "../binamp-audio" }
+binamp-biblio = { path = "../binamp-biblio" }
+toile = { path = "../../../BVue/crates/toile" }
+hote = { path = "../../../BVue/crates/hote" }
+glam = "0.34"
+serde = { version = "1", features = ["derive"] }

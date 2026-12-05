@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=audio/flac;audio/x-flac;application/x-flac;audio/mpeg;audio/mp3;audio/x-mp3;audio/x-mpeg;audio/ogg;application/ogg;audio/vorbis;audio/opus;audio/wav;audio/x-wav;audio/mp4;audio/m4a;audio/x-m4a;audio/aac;audio/aiff;audio/x-aiff;audio/x-matroska;audio/webm;video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/ogg;video/x-ms-wmv;video/x-flv;video/mpeg;video/mp2t;inode/directory;
+Actions=ajouterPlaylist;
+X-KDE-Priority=TopLevel
+
+[Desktop Action ajouterPlaylist]
+Name=Ajouter à la playlist Binamp
+Icon=binamp
+Exec=%HOME%/bin/binamp --ajouter %F

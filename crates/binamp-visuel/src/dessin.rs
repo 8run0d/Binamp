@@ -1,0 +1,743 @@
+//! Primitives de dessin industriel sur `toile::Image` : châssis matériels biseautés,
+//! textures ergonomiques micro-perforées, boutons pleins au survol vif et typographie
+//! embarquée (Hanken Grotesk + chasse fixe).
+
+use crate::theme::{BudgetGraphique, ModeTheme, ThemeBinamp};
+use glam::{Vec2, Vec3};
+use toile::{Boite, Couleur, Disque, Image, Melange, StyleTexte, Toile};
+
+const POLICE_HANKEN: &[u8] = include_bytes!("../polices/HankenGrotesk-wght.ttf");
+
+/// Enregistre les polices embarquées de Binamp dans une `Toile` (à appeler au démarrage).
+pub fn enregistrer_polices(toile: &mut Toile) {
+    toile.enregistrer_police(POLICE_HANKEN.to_vec());
+}
+
+/// Rectangle d'interface en pixels CSS.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Zone {
+    pub x: f32,
+    pub y: f32,
+    pub l: f32,
+    pub h: f32,
+}
+
+impl Zone {
+    pub const fn new(x: f32, y: f32, l: f32, h: f32) -> Self {
+        Self { x, y, l, h }
+    }
+
+    #[inline]
+    pub fn contient(&self, px: f32, py: f32) -> bool {
+        px >= self.x && px <= self.x + self.l && py >= self.y && py <= self.y + self.h
+    }
+
+    pub fn retrait(&self, m: f32) -> Self {
+        Self {
+            x: self.x + m,
+            y: self.y + m,
+            l: (self.l - 2.0 * m).max(0.0),
+            h: (self.h - 2.0 * m).max(0.0),
+        }
+    }
+
+    pub fn droite(&self) -> f32 {
+        self.x + self.l
+    }
+
+    pub fn bas(&self) -> f32 {
+        self.y + self.h
+    }
+
+    pub fn centre(&self) -> [f32; 2] {
+        [self.x + self.l * 0.5, self.y + self.h * 0.5]
+    }
+}
+
+/// Rectangle plein à angles droits (rayon 0, règle du thème militaire).
+#[inline]
+pub fn rect(img: &mut Image, rep: u32, z: Zone, fond: Couleur) {
+    img.boite(Boite {
+        rect: [z.x, z.y, z.l, z.h],
+        fond,
+        bord: Couleur::TRANSPARENT,
+        forme: [0.0, 0.0],
+        repere: rep,
+    });
+}
+
+/// Cadre à angles droits avec bordure nette de `ep` pixels.
+#[inline]
+pub fn cadre(img: &mut Image, rep: u32, z: Zone, fond: Couleur, bord: Couleur, ep: f32) {
+    img.boite(Boite {
+        rect: [z.x, z.y, z.l, z.h],
+        fond,
+        bord,
+        forme: [ep, 0.0],
+        repere: rep,
+    });
+}
+
+/// Segment droit 2D dans le repère écran.
+#[inline]
+pub fn ligne(img: &mut Image, rep: u32, x0: f32, y0: f32, x1: f32, y1: f32, c: Couleur, ep: f32) {
+    img.segment(rep, Vec3::new(x0, y0, 0.0), Vec3::new(x1, y1, 0.0), c, ep);
+}
+
+/// Conservée pour compatibilité de signature ; le repérage par coins de visée
+/// est remplacé par les châssis matériels (`cadre_materiel`) et les prises
+/// micro-perforées (`grip_perfore`, `poignet_redim_perfore`).
+#[inline]
+pub fn coins_visee(img: &mut Image, rep: u32, z: Zone, c: Couleur, taille: f32, ep: f32) {
+    let _ = (img, rep, z, c, taille, ep);
+}
+
+/// Châssis matériel sobre : fond, bordure externe, fin biseau supérieur éclairé
+/// et lèvre inférieure ombrée (lumière venant du haut).
+pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, fond: Couleur) {
+    cadre(img, rep, z, fond, theme.bord, 1.0);
+    if z.l <= 2.0 || z.h <= 2.0 {
+        return;
+    }
+    let clair = theme.mode == ModeTheme::Clair;
+    let biseau_haut = if clair {
+        Couleur([255, 255, 255, 166])
+    } else {
+        Couleur([255, 255, 255, 15])
+    };
+    let levre_bas = if clair {
+        Couleur([0, 0, 0, 20])
+    } else {
+        Couleur([0, 0, 0, 89])
+    };
+    rect(img, rep, Zone::new(z.x + 1.0, z.y + 1.0, z.l - 2.0, 1.0), biseau_haut);
+    if z.h > 3.0 {
+        rect(img, rep, Zone::new(z.x + 1.0, z.bas() - 2.0, z.l - 2.0, 1.0), levre_bas);
+    }
+}
+
+/// Empile un micro-point usiné fin avec atténuation `opacite` (0..=1) pour le fondu aux extrémités :
+/// lèvre spéculaire inférieure droite et puits sombre net, lisible en thème sombre comme en thème clair.
+#[inline]
+fn ajouter_point_motif(
+    out: &mut Vec<Disque>,
+    rep: u32,
+    clair: bool,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    opacite: f32,
+) {
+    let op = opacite.clamp(0.0, 1.0);
+    if op < 0.04 {
+        return;
+    }
+    let (speculaire, puits) = if clair {
+        (
+            Couleur([255, 255, 255, (180.0 * op).round() as u8]),
+            Couleur([62, 64, 70, (148.0 * op).round() as u8]),
+        )
+    } else {
+        (
+            Couleur([205, 214, 228, (112.0 * op).round() as u8]),
+            Couleur([4, 5, 8, (225.0 * op).round() as u8]),
+        )
+    };
+    out.push(Disque::plein([cx + 0.35, cy + 0.45], r * 0.96, speculaire, rep));
+    out.push(Disque::plein([cx, cy], r, puits, rep));
+}
+
+/// Fondu doux aux deux extrémités d'un motif linéaire (`t` dans `0..=1`).
+#[inline]
+fn enveloppe_extrems(t: f32) -> f32 {
+    let bord = t.min(1.0 - t);
+    let u = (bord / 0.28).clamp(0.0, 1.0);
+    // Smoothstep cubique : 0.06 aux bouts -> 1.0 sur le cœur
+    0.06 + 0.94 * (u * u * (3.0 - 2.0 * u))
+}
+
+/// Motif ergonomique micro-perforé fin et régulier, intégré directement dans la matière du châssis
+/// (sans boîte ni platine rapportée) avec fondu progressif aux extrémités.
+pub fn grip_perfore(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    colonnes: usize,
+    rangees: usize,
+    quinconce: bool,
+) {
+    if colonnes == 0 || rangees == 0 || z.l < 4.0 || z.h < 4.0 {
+        return;
+    }
+    let clair = theme.mode == ModeTheme::Clair;
+    let horizontal = z.l >= z.h;
+
+    // Entraxe fin et strictement régulier adapté à la zone, sans écraser ni étirer
+    let pas_cible = 3.8_f32;
+    let r = 0.88_f32;
+
+    let (nb_col, nb_lig) = if horizontal {
+        let max_c = ((z.l - 2.0) / pas_cible).floor().max(1.0) as usize;
+        let c = colonnes.max(max_c).min(max_c);
+        let max_l = ((z.h - 2.0) / pas_cible).floor().max(1.0) as usize;
+        (c.max(1), rangees.min(max_l).max(1))
+    } else {
+        let max_c = ((z.l - 2.0) / pas_cible).floor().max(1.0) as usize;
+        let max_l = ((z.h - 2.0) / pas_cible).floor().max(1.0) as usize;
+        let l = rangees.max(max_l).min(max_l);
+        (colonnes.min(max_c).max(1), l.max(1))
+    };
+
+    let decale_quinconce = quinconce && nb_lig > 1 && nb_col > 1;
+    let pas_x = pas_cible;
+    let pas_y = pas_cible;
+
+    let spans_x = if nb_col > 1 {
+        (nb_col - 1) as f32 + if decale_quinconce { 0.5 } else { 0.0 }
+    } else {
+        0.0
+    };
+    let spans_y = if nb_lig > 1 { (nb_lig - 1) as f32 } else { 0.0 };
+
+    let largeur_grille = spans_x * pas_x;
+    let hauteur_grille = spans_y * pas_y;
+    let ox = z.x + (z.l - largeur_grille) * 0.5;
+    let oy = z.y + (z.h - hauteur_grille) * 0.5;
+
+    let mut disques = Vec::with_capacity(nb_col * nb_lig * 2);
+    for lig in 0..nb_lig {
+        let dec_x = if decale_quinconce && lig % 2 == 1 {
+            pas_x * 0.5
+        } else {
+            0.0
+        };
+        let cy = oy + lig as f32 * pas_y;
+        for col in 0..nb_col {
+            let cx = ox + col as f32 * pas_x + dec_x;
+            let t_axe = if horizontal {
+                if nb_col <= 1 {
+                    0.5
+                } else {
+                    (cx - ox) / largeur_grille.max(1.0)
+                }
+            } else if nb_lig <= 1 {
+                0.5
+            } else {
+                (cy - oy) / hauteur_grille.max(1.0)
+            };
+            let op = enveloppe_extrems(t_axe);
+            ajouter_point_motif(&mut disques, rep, clair, cx, cy, r, op);
+        }
+    }
+    img.disques(&disques, Melange::Normal);
+}
+
+/// Poignée triangulaire fine de redimensionnement en bas à droite d'une fenêtre :
+/// micro-points réguliers en 4 + 3 + 2 + 1 avec léger fondu vers les pointes.
+pub fn poignet_redim_perfore(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    coin_bas_droite: [f32; 2],
+) {
+    let clair = theme.mode == ModeTheme::Clair;
+    let [x1, y1] = coin_bas_droite;
+    let marge = 3.5_f32;
+    let pas = 3.3_f32;
+    let r = 0.82_f32;
+
+    let mut disques = Vec::with_capacity(20);
+    for lig in 0..4 {
+        let nb = 4 - lig;
+        let cy = y1 - marge - lig as f32 * pas;
+        for col in 0..nb {
+            let cx = x1 - marge - col as f32 * pas;
+            let dist = (lig + col) as f32 / 3.0;
+            let op = (1.0 - dist * 0.58).clamp(0.28, 1.0);
+            ajouter_point_motif(&mut disques, rep, clair, cx, cy, r, op);
+        }
+    }
+    img.disques(&disques, Melange::Normal);
+}
+
+/// Pose un texte sur une ligne à `(x, y)` (origine haut-gauche).
+#[allow(clippy::too_many_arguments)]
+pub fn texte(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    contenu: &str,
+    famille: &str,
+    taille: f32,
+    graisse: f32,
+    x: f32,
+    y: f32,
+    couleur: Couleur,
+    densite: f32,
+) -> f32 {
+    if contenu.is_empty() {
+        return 0.0;
+    }
+    let style = StyleTexte::new(famille, taille, graisse);
+    let p = toile.paragraphe(contenu, &style);
+    let largeur = p.largeur;
+    toile.poser(img, &p, rep, Vec2::new(x, y), couleur, densite, 1.0);
+    largeur
+}
+
+/// Pose un texte centré horizontalement et verticalement dans `z`.
+#[allow(clippy::too_many_arguments)]
+pub fn texte_centre(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    contenu: &str,
+    famille: &str,
+    taille: f32,
+    graisse: f32,
+    z: Zone,
+    couleur: Couleur,
+    densite: f32,
+) {
+    if contenu.is_empty() {
+        return;
+    }
+    let style = StyleTexte::new(famille, taille, graisse);
+    let p = toile.paragraphe(contenu, &style);
+    let ox = z.x + (z.l - p.largeur) * 0.5;
+    let oy = z.y + (z.h - p.hauteur) * 0.5;
+    toile.poser(img, &p, rep, Vec2::new(ox, oy), couleur, densite, 1.0);
+}
+
+/// Pose un texte aligné à droite dans `z`, centré verticalement.
+#[allow(clippy::too_many_arguments)]
+pub fn texte_droite(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    contenu: &str,
+    famille: &str,
+    taille: f32,
+    graisse: f32,
+    z: Zone,
+    marge_droite: f32,
+    couleur: Couleur,
+    densite: f32,
+) {
+    if contenu.is_empty() {
+        return;
+    }
+    let style = StyleTexte::new(famille, taille, graisse);
+    let p = toile.paragraphe(contenu, &style);
+    let ox = z.droite() - marge_droite - p.largeur;
+    let oy = z.y + (z.h - p.hauteur) * 0.5;
+    toile.poser(img, &p, rep, Vec2::new(ox, oy), couleur, densite, 1.0);
+}
+
+/// Légère ombre portée multi-couches sous une modale ou un panneau flottant,
+/// pour percevoir immédiatement qui est au-dessus et qui est en dessous.
+pub fn ombre_portee(img: &mut Image, rep: u32, z: Zone, clair: bool) {
+    let base_alpha = if clair { 18.0_f32 } else { 36.0_f32 };
+    // Cinq couches progressives décalées vers le bas : ombre douce, propre, non baveuse
+    let couches: [(f32, f32, f32); 5] = [
+        (2.0, 3.0, 1.0),
+        (5.0, 6.0, 0.72),
+        (9.0, 10.0, 0.48),
+        (14.0, 15.0, 0.28),
+        (20.0, 21.0, 0.14),
+    ];
+    for (etendue, dy, poids) in couches {
+        let a = (base_alpha * poids).round().clamp(1.0, 255.0) as u8;
+        rect(
+            img,
+            rep,
+            Zone::new(
+                z.x - etendue,
+                z.y + dy - etendue * 0.45,
+                z.l + etendue * 2.0,
+                z.h + etendue * 1.45,
+            ),
+            Couleur([0, 0, 0, a]),
+        );
+    }
+}
+
+/// Légère lueur douce (glow) autour d'un élément couleur d'accent (bouton, indicateur,
+/// barre ou repère), pilotée par `theme.glow_accent` et désactivée en budget Sobre.
+pub fn lueur_rect(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    couleur: Couleur,
+    intensite: f32,
+) {
+    let g = (theme.glow_accent * intensite).clamp(0.0, 1.2);
+    if g <= 0.02 || theme.budget == BudgetGraphique::Sobre || z.l <= 0.5 || z.h <= 0.5 {
+        return;
+    }
+    let atten = if theme.mode == ModeTheme::Clair { 0.55 } else { 1.0 };
+    let couches: [(f32, f32); 3] = [(1.8, 0.22), (4.2, 0.11), (7.5, 0.045)];
+    for (etendue, poids) in couches {
+        let a = (poids * g * atten).clamp(0.0, 0.42);
+        if a > 0.008 {
+            rect(
+                img,
+                rep,
+                Zone::new(
+                    z.x - etendue,
+                    z.y - etendue,
+                    z.l + 2.0 * etendue,
+                    z.h + 2.0 * etendue,
+                ),
+                couleur.alpha(a),
+            );
+        }
+    }
+}
+
+/// Onglet / bascule minimaliste : fond neutre (ou très léger), fin repère bas couleur d'accent
+/// quand il est actif (avec lueur douce), survol vif. Évite la surcharge de pavés rouges concurrents.
+#[allow(clippy::too_many_arguments)]
+pub fn onglet_minimal(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    libelle: &str,
+    actif: bool,
+    survole: bool,
+    densite: f32,
+) {
+    let (fond, encre) = if survole {
+        (theme.bouton_survol, theme.bouton_texte_survol)
+    } else if actif {
+        (theme.surface_haute, theme.texte)
+    } else {
+        (Couleur::TRANSPARENT, theme.texte_secondaire)
+    };
+    if survole {
+        lueur_rect(img, rep, theme, z, theme.accent, 0.85);
+    }
+    if fond != Couleur::TRANSPARENT {
+        rect(img, rep, z, fond);
+    }
+    if actif && !survole {
+        let repere = Zone::new(z.x, z.bas() - 2.0, z.l, 2.0);
+        lueur_rect(img, rep, theme, repere, theme.accent, 0.75);
+        rect(img, rep, repere, theme.accent);
+    }
+    texte_centre(
+        toile,
+        img,
+        rep,
+        libelle,
+        &theme.police_mono,
+        9.5,
+        if actif { 700.0 } else { 500.0 },
+        z,
+        encre,
+        densite,
+    );
+}
+
+/// Bouton militaire plein, sans arrondi, survol très vif et glow accent réglable (V10.33).
+#[allow(clippy::too_many_arguments)]
+pub fn bouton_texte(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    libelle: &str,
+    actif: bool,
+    survole: bool,
+    mono: bool,
+    taille_texte: f32,
+    densite: f32,
+) {
+    let (fond, encre, bord) = if survole {
+        (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
+    } else if actif {
+        (theme.accent, theme.bouton_texte_survol, theme.accent)
+    } else {
+        (theme.bouton_fond, theme.texte, theme.bord)
+    };
+    if actif || survole {
+        lueur_rect(img, rep, theme, z, theme.accent, if survole { 1.0 } else { 0.8 });
+    }
+    cadre(img, rep, z, fond, bord, 1.0);
+    let fam = if mono {
+        &theme.police_mono
+    } else {
+        &theme.police_sans
+    };
+    texte_centre(toile, img, rep, libelle, fam, taille_texte, 600.0, z, encre, densite);
+}
+
+/// Peint le logotype minimaliste de Binamp : une forme d'onde continue, large et légèrement
+/// tassée, aux courbes parfaitement arrondies sans angles et sur fond transparent, dans la couleur d'accent.
+pub fn peindre_logo_binamp(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone) {
+    if z.l < 8.0 || z.h < 8.0 {
+        return;
+    }
+    let cy = z.y + z.h * 0.5;
+    let accent = theme.accent;
+
+    // Forme d'onde large et tassée (courbes rondes, zéro angle, fond transparent)
+    let marge_x = (z.l * 0.04).max(1.2);
+    let l_utile = (z.l - 2.0 * marge_x).max(6.0);
+    let amp = z.h * 0.28;
+    let ep = (z.h * 0.125).clamp(1.7, 3.2);
+    let r_joint = ep * 0.5;
+
+    let nb_pts = 44usize;
+    let mut pts = Vec::with_capacity(nb_pts);
+    let mut joints = Vec::with_capacity(nb_pts);
+    for i in 0..nb_pts {
+        let u = i as f32 / (nb_pts - 1) as f32;
+        let s = (u - 0.5) * 2.0; // -1..=1
+        let env = (-2.35 * s * s).exp();
+        let onde = (s * std::f32::consts::PI * 1.65).cos() * env;
+        let px = z.x + marge_x + u * l_utile;
+        let py = cy - onde * amp;
+        pts.push([px, py]);
+        joints.push(Disque::plein([px, py], r_joint, accent, rep));
+    }
+
+    if theme.glow_accent > 0.04 && theme.budget != BudgetGraphique::Sobre {
+        let a_glow = (0.20 * theme.glow_accent * if theme.mode == ModeTheme::Clair { 0.55 } else { 1.0 })
+            .clamp(0.0, 0.30);
+        let c_glow = accent.alpha(a_glow);
+        let ep_glow = ep * 2.3;
+        for w in pts.windows(2) {
+            ligne(img, rep, w[0][0], w[0][1], w[1][0], w[1][1], c_glow, ep_glow);
+        }
+    }
+
+    for w in pts.windows(2) {
+        ligne(img, rep, w[0][0], w[0][1], w[1][0], w[1][1], accent, ep);
+    }
+    img.disques(&joints, Melange::Normal);
+}
+
+/// Bouton carré portant un pictogramme vectoriel « Détacher » (flèche sortante) ou « Ancrer » (flèche rentrante).
+fn bouton_icone_detacher(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    est_detache: bool,
+    survole: bool,
+) {
+    let (fond, encre, bord) = if survole {
+        (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
+    } else {
+        (theme.bouton_fond, theme.texte_secondaire, theme.bord)
+    };
+    cadre(img, rep, z, fond, bord, 1.0);
+
+    let [cx, cy] = z.centre();
+    let s = (z.l.min(z.h) * 0.28).clamp(3.6, 5.4);
+    let x0 = cx - s;
+    let y0 = cy - s;
+    let x1 = cx + s;
+    let y1 = cy + s;
+    let ep = 1.25;
+
+    if !est_detache {
+        // Icône Détacher : cadre ouvert en haut-droite + flèche sortante ↗
+        ligne(img, rep, x0, y0, cx - s * 0.1, y0, encre, ep); // haut gauche
+        ligne(img, rep, x0, y0, x0, y1, encre, ep); // gauche
+        ligne(img, rep, x0, y1, x1, y1, encre, ep); // bas
+        ligne(img, rep, x1, y1, x1, cy + s * 0.1, encre, ep); // droite bas
+        // Flèche sortante vers (x1, y0)
+        ligne(img, rep, cx - s * 0.15, cy + s * 0.15, x1, y0, encre, ep);
+        ligne(img, rep, x1 - s * 0.72, y0, x1, y0, encre, ep);
+        ligne(img, rep, x1, y0, x1, y0 + s * 0.72, encre, ep);
+    } else {
+        // Icône Réancrer : cadre complet + flèche rentrante ↙
+        ligne(img, rep, x0, y0, x1, y0, encre, ep);
+        ligne(img, rep, x0, y0, x0, y1, encre, ep);
+        ligne(img, rep, x0, y1, x1, y1, encre, ep);
+        ligne(img, rep, x1, y0, x1, y1, encre, ep);
+        // Petite flèche rentrante vers le coin bas-gauche interne
+        let ax0 = x1 - 1.2;
+        let ay0 = y0 + 1.2;
+        let ax1 = x0 + 2.2;
+        let ay1 = y1 - 2.2;
+        ligne(img, rep, ax0, ay0, ax1, ay1, encre, ep);
+        ligne(img, rep, ax1, ay1, ax1 + s * 0.65, ay1, encre, ep);
+        ligne(img, rep, ax1, ay1, ax1, ay1 - s * 0.65, encre, ep);
+    }
+}
+
+/// En-tête d'un panneau modulaire avec titre entre crochets, bouton icône détacher et bouton masquer.
+/// Retourne `(zone_detacher, zone_masquer)`.
+#[allow(clippy::too_many_arguments)]
+pub fn entete_panneau(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    code: &str,
+    titre: &str,
+    est_detache: bool,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> (Zone, Zone) {
+    rect(img, rep, z, theme.surface_haute);
+    let biseau_haut = if theme.mode == ModeTheme::Clair {
+        Couleur([255, 255, 255, 166])
+    } else {
+        Couleur([255, 255, 255, 15])
+    };
+    rect(img, rep, Zone::new(z.x, z.y, z.l, 1.0), biseau_haut);
+    ligne(img, rep, z.x, z.bas(), z.droite(), z.bas(), theme.bord, 1.0);
+
+    // Motif ergonomique micro-perforé fin avec fondu aux extrémités
+    let gh = (z.h - 10.0).clamp(8.0, 11.0).min((z.h - 2.0).max(4.0));
+    let z_grip = Zone::new(z.x + 8.0, z.y + (z.h - gh) * 0.5, 42.0, gh);
+    grip_perfore(img, rep, theme, z_grip, 10, 2, false);
+
+    // Fin repère vertical d'accent avant le code
+    let z_rep = Zone::new(z_grip.droite() + 6.0, z.y + (z.h - 8.0) * 0.5, 3.0, 8.0);
+    lueur_rect(img, rep, theme, z_rep, theme.accent, 0.8);
+    rect(img, rep, z_rep, theme.accent);
+
+    let mut cx = z_grip.droite() + 15.0;
+    if !code.is_empty() {
+        let w = texte(
+            toile,
+            img,
+            rep,
+            code,
+            &theme.police_mono,
+            10.5,
+            600.0,
+            cx,
+            z.y + (z.h - 13.0) * 0.5,
+            theme.accent,
+            densite,
+        );
+        cx += w + 8.0;
+    }
+    texte(
+        toile,
+        img,
+        rep,
+        titre,
+        &theme.police_mono,
+        11.0,
+        700.0,
+        cx,
+        z.y + (z.h - 13.5) * 0.5,
+        theme.texte,
+        densite,
+    );
+
+    let bh = (z.h - 6.0).max(16.0);
+    let by = z.y + (z.h - bh) * 0.5;
+    let z_masquer = Zone::new(z.droite() - 26.0, by, 22.0, bh);
+    let z_detacher = Zone::new(z_masquer.x - 26.0, by, 22.0, bh);
+
+    let s_det = survol.is_some_and(|[px, py]| z_detacher.contient(px, py));
+    let s_mas = survol.is_some_and(|[px, py]| z_masquer.contient(px, py));
+
+    bouton_icone_detacher(img, rep, theme, z_detacher, est_detache, s_det);
+    bouton_texte(
+        toile, img, rep, theme, z_masquer, "×", false, s_mas, true, 12.0, densite,
+    );
+
+    (z_detacher, z_masquer)
+}
+
+/// En-tête d'une fenêtre flottante / modale déplaçable (sans bouton Détacher).
+/// Retourne la zone du bouton Fermer `×`.
+#[allow(clippy::too_many_arguments)]
+pub fn entete_modale(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    code: &str,
+    titre: &str,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> Zone {
+    rect(img, rep, z, theme.surface_haute);
+    let biseau_haut = if theme.mode == ModeTheme::Clair {
+        Couleur([255, 255, 255, 166])
+    } else {
+        Couleur([255, 255, 255, 15])
+    };
+    rect(img, rep, Zone::new(z.x, z.y, z.l, 1.0), biseau_haut);
+    ligne(img, rep, z.x, z.bas(), z.droite(), z.bas(), theme.bord, 1.0);
+
+    let gh = (z.h - 10.0).clamp(8.0, 11.0).min((z.h - 2.0).max(4.0));
+    let z_grip = Zone::new(z.x + 8.0, z.y + (z.h - gh) * 0.5, 42.0, gh);
+    grip_perfore(img, rep, theme, z_grip, 10, 2, false);
+
+    let z_rep = Zone::new(z_grip.droite() + 6.0, z.y + (z.h - 8.0) * 0.5, 3.0, 8.0);
+    lueur_rect(img, rep, theme, z_rep, theme.accent, 0.8);
+    rect(img, rep, z_rep, theme.accent);
+
+    let mut cx = z_grip.droite() + 15.0;
+    if !code.is_empty() {
+        let w = texte(
+            toile,
+            img,
+            rep,
+            code,
+            &theme.police_mono,
+            10.5,
+            600.0,
+            cx,
+            z.y + (z.h - 13.0) * 0.5,
+            theme.accent,
+            densite,
+        );
+        cx += w + 8.0;
+    }
+    texte(
+        toile,
+        img,
+        rep,
+        titre,
+        &theme.police_mono,
+        11.0,
+        700.0,
+        cx,
+        z.y + (z.h - 13.5) * 0.5,
+        theme.texte,
+        densite,
+    );
+
+    let bh = (z.h - 6.0).max(16.0);
+    let by = z.y + (z.h - bh) * 0.5;
+    let z_fermer = Zone::new(z.droite() - 26.0, by, 22.0, bh);
+    let s_fer = survol.is_some_and(|[px, py]| z_fermer.contient(px, py));
+    bouton_texte(
+        toile, img, rep, theme, z_fermer, "×", false, s_fer, true, 12.0, densite,
+    );
+    z_fermer
+}
+
+/// Tronque une chaîne proprement avec une ellipse si elle dépasse `max_chars`.
+pub fn tronquer(s: &str, max_chars: usize) -> String {
+    if max_chars <= 1 {
+        return String::new();
+    }
+    let count = s.chars().count();
+    if count <= max_chars {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max_chars - 1).collect();
+        out.push('…');
+        out
+    }
+}

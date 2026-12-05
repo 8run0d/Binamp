@@ -1,0 +1,944 @@
+//! Commandes de lecture Winamp militaires (plein, angles droits, icônes vectorielles)
+//! et variante légère / compacte (« mode barre »).
+
+use crate::dessin::{
+    bouton_texte, cadre, ligne, lueur_rect, onglet_minimal, rect, texte, texte_droite, tronquer,
+    Zone,
+};
+use crate::disque::{
+    peindre_disque_complet, EtatDisque, GeometrieDisque, OptionsDisque,
+};
+use crate::theme::{ModeTheme, ThemeBinamp};
+use crate::visu::{
+    peindre_barre_navigation, peindre_mini_spectre, peindre_vumetres_verticaux, ModeFormeOnde,
+};
+use binamp_audio::{EtatLecture, FormeOndePiste, InfosFlux, TrameAnalyse};
+use binamp_biblio::{formater_duree, ModeRepetition};
+use glam::Mat4;
+use toile::{Couleur, Image, Toile};
+
+/// Données affichées par le panneau de lecture.
+pub struct DonneesTransport<'a> {
+    pub titre: &'a str,
+    pub artiste: &'a str,
+    pub album: &'a str,
+    pub infos: &'a InfosFlux,
+    pub etat: EtatLecture,
+    pub position_sec: f64,
+    pub duree_sec: f64,
+    pub volume: f32,
+    pub balance: f32,
+    pub muet: bool,
+    pub aleatoire: bool,
+    pub repetition: ModeRepetition,
+    pub backend: &'a str,
+    pub options_disque: OptionsDisque,
+    pub mode_forme_onde: ModeFormeOnde,
+    pub minutage_restant: bool,
+    pub minutage_millisecondes: bool,
+}
+
+/// Zones cliquables du panneau de lecture.
+#[derive(Clone, Debug, Default)]
+pub struct GeometrieTransport {
+    pub disque: GeometrieDisque,
+    pub zone_titre: Zone,
+    pub zone_minutage: Zone,
+    pub precedent: Zone,
+    pub lecture: Zone,
+    pub stop: Zone,
+    pub suivant: Zone,
+    pub aleatoire: Zone,
+    pub repetition: Zone,
+    pub muet: Zone,
+    pub barre_volume: Zone,
+    pub barre_balance: Zone,
+    pub forme_onde: Zone,
+    pub bouton_tags: Zone,
+    pub bouton_ouvrir: Zone,
+}
+
+/// Peint le panneau de lecture principal (disque interactif, informations piste, chronomètre,
+/// forme d'onde, vumètres, commandes de transport, volume et balance).
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_transport(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    ecran_mat: Mat4,
+    theme: &ThemeBinamp,
+    z: Zone,
+    d: &DonneesTransport<'_>,
+    disque: &EtatDisque,
+    forme: &FormeOndePiste,
+    trame: &TrameAnalyse,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieTransport {
+    let mut geo = GeometrieTransport::default();
+    let tout = z.retrait(10.0);
+    if tout.l < 200.0 || tout.h < 110.0 {
+        return geo;
+    }
+
+    // Emplacement libre du CD plein directement sur le fond de page (visible aussi sur fenêtre étroite)
+    let inner = if tout.l >= 340.0 {
+        let cote = if tout.l >= 560.0 {
+            tout.h.clamp(124.0, 178.0)
+        } else {
+            tout.h.clamp(84.0, 118.0)
+        };
+        let z_disque = Zone::new(tout.x + 2.0, tout.y + (tout.h - cote) * 0.5, cote, cote);
+
+        let texte_bande = if d.infos.frequence_hz > 0 {
+            format!("{} {:.0}k", d.infos.codec, d.infos.frequence_hz as f32 / 1000.0)
+        } else if !d.titre.is_empty() {
+            d.titre.to_string()
+        } else {
+            "BINAMP".into()
+        };
+        let surv_disque = survol.is_some_and(|[px, py]| {
+            let c = z_disque.centre();
+            let r = z_disque.l.min(z_disque.h) * 0.5;
+            (px - c[0]).powi(2) + (py - c[1]).powi(2) <= r * r
+        });
+        let niveau = 0.5 * (trame.rms_g + trame.rms_d);
+        geo.disque = peindre_disque_complet(
+            toile,
+            img,
+            rep,
+            ecran_mat,
+            theme,
+            z_disque,
+            disque,
+            &texte_bande,
+            d.titre,
+            &d.options_disque,
+            niveau,
+            surv_disque,
+            densite,
+        );
+        // Indication discrète au survol avant saisie
+        if surv_disque && !disque.saisi {
+            texte(
+                toile,
+                img,
+                rep,
+                "TOURNER · RETENIR",
+                &theme.police_mono,
+                8.0,
+                600.0,
+                z_disque.x + (z_disque.l - 84.0) * 0.5,
+                z_disque.bas() - 2.0,
+                theme.texte_discret,
+                densite,
+            );
+        }
+        Zone::new(
+            z_disque.droite() + 18.0,
+            tout.y,
+            (tout.l - cote - 20.0).max(200.0),
+            tout.h,
+        )
+    } else {
+        tout
+    };
+
+    // 1. Bande d'identité piste + chronomètre prioritaire (cliquable) + petit vumètre vertical à droite
+    // (le vumètre disparaît automatiquement dès que la fenêtre devient serrée)
+    let z_tete = Zone::new(inner.x, inner.y, inner.l, 52.0);
+    let w_chrono = if d.minutage_millisecondes { 142.0 } else { 114.0 };
+    let seuil_vu = if d.minutage_millisecondes { 452.0 } else { 420.0 };
+    let afficher_vu = z_tete.l >= seuil_vu;
+    let w_vu = if afficher_vu { 20.0 } else { 0.0 };
+    let ecart_vu = if afficher_vu { 10.0 } else { 0.0 };
+
+    let z_chrono = Zone::new(
+        z_tete.droite() - w_vu - ecart_vu - w_chrono,
+        z_tete.y,
+        w_chrono,
+        z_tete.h,
+    );
+    geo.zone_minutage = z_chrono;
+    let z_meta = Zone::new(z_tete.x, z_tete.y, (z_chrono.x - z_tete.x - 10.0).max(80.0), z_tete.h);
+
+    if afficher_vu {
+        let z_vu = Zone::new(z_tete.droite() - w_vu, z_tete.y + 2.0, w_vu, z_tete.h - 4.0);
+        peindre_vumetres_verticaux(img, rep, theme, z_vu, trame);
+    }
+
+    let surv_chrono = survol.is_some_and(|[px, py]| z_chrono.contient(px, py));
+    let etat_tag = match d.etat {
+        EtatLecture::EnLecture => "● LECTURE",
+        EtatLecture::EnPause => "❚❚ PAUSE",
+        EtatLecture::Arrete => "■ ARRÊT",
+    };
+    texte_droite(
+        toile,
+        img,
+        rep,
+        etat_tag,
+        &theme.police_mono,
+        9.0,
+        700.0,
+        Zone::new(z_chrono.x, z_chrono.y + 1.0, z_chrono.l, 12.0),
+        0.0,
+        if d.etat == EtatLecture::EnLecture {
+            theme.accent
+        } else {
+            theme.texte_discret
+        },
+        densite,
+    );
+    let (temps_principal, temps_secondaire) = if d.minutage_restant && d.duree_sec > 0.01 {
+        let restant = (d.duree_sec - d.position_sec).max(0.0);
+        let princ = format!(
+            "-{}",
+            formater_temps_transport(restant, d.minutage_millisecondes)
+        );
+        let sec = format!("ÉCOULÉ {}", formater_duree(d.position_sec));
+        (princ, sec)
+    } else {
+        let princ = formater_temps_transport(d.position_sec, d.minutage_millisecondes);
+        let sec = format!("TOTAL {}", formater_duree(d.duree_sec));
+        (princ, sec)
+    };
+    let taille_chrono = if d.minutage_millisecondes {
+        if d.minutage_restant { 17.5 } else { 19.0 }
+    } else if d.minutage_restant {
+        22.0
+    } else {
+        24.0
+    };
+    texte_droite(
+        toile,
+        img,
+        rep,
+        &temps_principal,
+        &theme.police_mono,
+        taille_chrono,
+        700.0,
+        Zone::new(z_chrono.x, z_chrono.y + 13.0, z_chrono.l, 26.0),
+        0.0,
+        if surv_chrono { theme.accent } else { theme.texte },
+        densite,
+    );
+    texte_droite(
+        toile,
+        img,
+        rep,
+        &temps_secondaire,
+        &theme.police_mono,
+        9.5,
+        500.0,
+        Zone::new(z_chrono.x, z_chrono.y + 40.0, z_chrono.l, 12.0),
+        0.0,
+        theme.texte_discret,
+        densite,
+    );
+
+    // Titre (cliquable pour ouvrir la fiche Infos & Tags), artiste, album et badge technique
+    let max_c = ((z_meta.l / 9.2) as usize).max(16);
+    let titre_aff = if d.titre.is_empty() {
+        "Aucune piste chargée — glisser ou ouvrir un fichier"
+    } else {
+        d.titre
+    };
+    let titre_tronque = tronquer(titre_aff, max_c);
+    let z_titre_pre = Zone::new(z_meta.x, z_meta.y, z_meta.l, 22.0);
+    let surv_titre = !d.titre.is_empty() && survol.is_some_and(|[px, py]| z_titre_pre.contient(px, py));
+    let w_titre = texte(
+        toile,
+        img,
+        rep,
+        &titre_tronque,
+        &theme.police_sans,
+        17.5,
+        700.0,
+        z_meta.x,
+        z_meta.y + 1.0,
+        if surv_titre {
+            if theme.mode == ModeTheme::Clair {
+                theme.accent
+            } else {
+                theme.accent_vif
+            }
+        } else {
+            theme.texte
+        },
+        densite,
+    );
+    if !d.titre.is_empty() {
+        geo.zone_titre = Zone::new(z_meta.x, z_meta.y, w_titre.clamp(40.0, z_meta.l), 22.0);
+        if surv_titre {
+            ligne(
+                img,
+                rep,
+                geo.zone_titre.x,
+                geo.zone_titre.bas() - 1.0,
+                geo.zone_titre.droite(),
+                geo.zone_titre.bas() - 1.0,
+                theme.accent,
+                1.0,
+            );
+        }
+    }
+
+    let sous_titre = match (d.artiste.is_empty(), d.album.is_empty()) {
+        (false, false) => format!("{}  ·  {}", d.artiste, d.album),
+        (false, true) => d.artiste.to_string(),
+        (true, false) => d.album.to_string(),
+        (true, true) => "PRÊT · FLAC · MP3 · OGG · OPUS · WAV · AAC".into(),
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        &tronquer(&sous_titre, (max_c as f32 * 1.25) as usize),
+        &theme.police_sans,
+        12.0,
+        500.0,
+        z_meta.x,
+        z_meta.y + 23.0,
+        theme.texte_secondaire,
+        densite,
+    );
+
+    let fiche_tech = if d.infos.frequence_hz > 0 {
+        let khz = d.infos.frequence_hz as f32 / 1000.0;
+        let bits = d
+            .infos
+            .bits_par_echantillon
+            .map(|b| format!(" · {b} BIT"))
+            .unwrap_or_default();
+        let kbps = d
+            .infos
+            .debit_kbps
+            .map(|k| format!(" · {k} KBPS"))
+            .unwrap_or_default();
+        let ch = if d.infos.canaux == 1 { "MONO" } else { "STÉRÉO" };
+        format!("[ {} · {:.1} kHz{}{} · {} ]", d.infos.codec, khz, bits, kbps, ch)
+    } else if !d.backend.is_empty() {
+        format!("[ SORTIE : {} ]", d.backend.to_ascii_uppercase())
+    } else {
+        "[ MOTEUR AUDIO PRÊT ]".into()
+    };
+    let max_tech = ((z_meta.l / 5.9) as usize).max(12);
+    texte(
+        toile,
+        img,
+        rep,
+        &tronquer(&fiche_tech, max_tech),
+        &theme.police_mono,
+        9.5,
+        600.0,
+        z_meta.x,
+        z_meta.y + 40.0,
+        theme.accent,
+        densite,
+    );
+
+    // 2. Barre de forme d'onde complète cliquable (plus généreuse sans vumètre horizontal dessous)
+    let y_onde = z_tete.bas() + 12.0;
+    let h_onde = 56.0;
+    geo.forme_onde = Zone::new(inner.x, y_onde, inner.l, h_onde);
+    let prog = if d.duree_sec > 0.01 {
+        (d.position_sec / d.duree_sec) as f32
+    } else {
+        0.0
+    };
+    let survol_part = survol.and_then(|[px, py]| {
+        if geo.forme_onde.contient(px, py) {
+            Some(((px - geo.forme_onde.x) / geo.forme_onde.l).clamp(0.0, 1.0))
+        } else {
+            None
+        }
+    });
+    peindre_barre_navigation(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.forme_onde,
+        d.mode_forme_onde,
+        forme,
+        trame,
+        prog,
+        survol_part,
+        densite,
+    );
+
+    // Temps survolé sur la forme d'onde
+    if let Some(sp) = survol_part {
+        if d.duree_sec > 0.1 {
+            let t_survol = formater_duree(sp as f64 * d.duree_sec);
+            let bx = (geo.forme_onde.x + sp * geo.forme_onde.l - 22.0)
+                .clamp(geo.forme_onde.x + 2.0, geo.forme_onde.droite() - 46.0);
+            let bz = Zone::new(bx, geo.forme_onde.y + 2.0, 44.0, 15.0);
+            rect(img, rep, bz, theme.accent);
+            texte(
+                toile,
+                img,
+                rep,
+                &t_survol,
+                &theme.police_mono,
+                9.5,
+                700.0,
+                bz.x + 6.0,
+                bz.y + 2.0,
+                theme.bouton_texte_survol,
+                densite,
+            );
+        }
+    }
+
+    // 3. Ligne des commandes Winamp + volume + balance + tags/ouvrir
+    let y_cmd = geo.forme_onde.bas() + 12.0;
+    let bh = 28.0;
+    let mut cx = inner.x;
+
+    geo.precedent = Zone::new(cx, y_cmd, 30.0, bh);
+    cx += 33.0;
+    geo.lecture = Zone::new(cx, y_cmd, 42.0, bh);
+    cx += 45.0;
+    geo.stop = Zone::new(cx, y_cmd, 30.0, bh);
+    cx += 33.0;
+    geo.suivant = Zone::new(cx, y_cmd, 30.0, bh);
+    cx += 38.0;
+
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+
+    peindre_bouton_symbole(img, rep, theme, geo.precedent, Symbole::Precedent, false, sur(geo.precedent));
+    peindre_bouton_symbole(
+        img,
+        rep,
+        theme,
+        geo.lecture,
+        if d.etat == EtatLecture::EnLecture {
+            Symbole::Pause
+        } else {
+            Symbole::Lecture
+        },
+        d.etat == EtatLecture::EnLecture,
+        sur(geo.lecture),
+    );
+    peindre_bouton_symbole(img, rep, theme, geo.stop, Symbole::Stop, false, sur(geo.stop));
+    peindre_bouton_symbole(img, rep, theme, geo.suivant, Symbole::Suivant, false, sur(geo.suivant));
+
+    // À droite : TAGS + OUVRIR (le bouton LÉGER vit uniquement dans la barre supérieure)
+    geo.bouton_ouvrir = Zone::new(inner.droite() - 54.0, y_cmd, 54.0, bh);
+    geo.bouton_tags = Zone::new(geo.bouton_ouvrir.x - 48.0, y_cmd, 44.0, bh);
+    let limite_gauche_droite = if geo.bouton_tags.x >= cx + 8.0 {
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_tags,
+            "INFOS",
+            false,
+            sur(geo.bouton_tags),
+            true,
+            9.0,
+            densite,
+        );
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_ouvrir,
+            "OUVRIR",
+            false,
+            sur(geo.bouton_ouvrir),
+            true,
+            9.0,
+            densite,
+        );
+        geo.bouton_tags.x - 8.0
+    } else {
+        geo.bouton_tags = Zone::default();
+        if geo.bouton_ouvrir.x >= cx + 8.0 {
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                geo.bouton_ouvrir,
+                "OUVRIR",
+                false,
+                sur(geo.bouton_ouvrir),
+                true,
+                9.0,
+                densite,
+            );
+            geo.bouton_ouvrir.x - 8.0
+        } else {
+            geo.bouton_ouvrir = Zone::default();
+            inner.droite()
+        }
+    };
+
+    // ALÉAT. et REP uniquement si l'espace disponible le permet sans chevauchement
+    if cx + 132.0 <= limite_gauche_droite {
+        geo.aleatoire = Zone::new(cx, y_cmd, 52.0, bh);
+        cx += 55.0;
+        geo.repetition = Zone::new(cx, y_cmd, 74.0, bh);
+        cx += 80.0;
+
+        onglet_minimal(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.aleatoire,
+            "ALÉAT.",
+            d.aleatoire,
+            sur(geo.aleatoire),
+            densite,
+        );
+        onglet_minimal(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.repetition,
+            d.repetition.etiquette(),
+            d.repetition != ModeRepetition::Aucune,
+            sur(geo.repetition),
+            densite,
+        );
+    }
+
+    // Volume + Muet + Balance dans l'espace restant
+    let dispo_droite = limite_gauche_droite;
+    if dispo_droite - cx >= 100.0 {
+        geo.muet = Zone::new(cx, y_cmd, 36.0, bh);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.muet,
+            if d.muet { "MUET" } else { "VOL" },
+            d.muet,
+            sur(geo.muet),
+            true,
+            9.0,
+            densite,
+        );
+        let x_vol = geo.muet.droite() + 5.0;
+        let reste = dispo_droite - x_vol;
+        let w_bal = if reste >= 150.0 { 64.0 } else { 0.0 };
+        let w_vol = (reste - if w_bal > 0.0 { w_bal + 6.0 } else { 0.0 }).max(48.0);
+
+        geo.barre_volume = Zone::new(x_vol, y_cmd, w_vol, bh);
+        peindre_jauge_volume(toile, img, rep, theme, geo.barre_volume, d.volume, d.muet, sur(geo.barre_volume), densite);
+
+        if w_bal > 0.0 {
+            geo.barre_balance = Zone::new(geo.barre_volume.droite() + 6.0, y_cmd, w_bal, bh);
+            peindre_jauge_balance(toile, img, rep, theme, geo.barre_balance, d.balance, sur(geo.barre_balance), densite);
+        }
+    }
+
+    geo
+}
+
+/// Zones cliquables de la variante légère / compacte (barre Winamp "shade").
+#[derive(Clone, Debug, Default)]
+pub struct GeometrieLegere {
+    pub disque: GeometrieDisque,
+    pub zone_titre: Zone,
+    pub precedent: Zone,
+    pub lecture: Zone,
+    pub stop: Zone,
+    pub suivant: Zone,
+    pub barre_prog: Zone,
+    pub barre_volume: Zone,
+    pub bouton_complet: Zone,
+}
+
+/// Peint la variante légère / compacte sur une seule barre horizontale haute densité.
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_barre_legere(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    ecran_mat: Mat4,
+    theme: &ThemeBinamp,
+    z: Zone,
+    d: &DonneesTransport<'_>,
+    disque: &EtatDisque,
+    trame: &TrameAnalyse,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieLegere {
+    let mut geo = GeometrieLegere::default();
+    cadre(img, rep, z, theme.surface, theme.bord_fort, 1.0);
+    rect(img, rep, Zone::new(z.x, z.y, 4.0, z.h), theme.accent);
+
+    let bh = (z.h - 14.0).clamp(22.0, 30.0);
+    let by = z.y + (z.h - bh) * 0.5;
+    let mut cx = z.x + 10.0;
+
+    // Micro-disque rotatif interactif (démonstration multi-échelle)
+    let cote_d = (z.h - 8.0).clamp(28.0, 44.0);
+    let z_micro_d = Zone::new(cx, z.y + (z.h - cote_d) * 0.5, cote_d, cote_d);
+    let surv_d = survol.is_some_and(|[px, py]| z_micro_d.contient(px, py));
+    geo.disque = peindre_disque_complet(
+        toile,
+        img,
+        rep,
+        ecran_mat,
+        theme,
+        z_micro_d,
+        disque,
+        "",
+        "",
+        &d.options_disque,
+        0.5 * (trame.rms_g + trame.rms_d),
+        surv_d,
+        densite,
+    );
+    cx = z_micro_d.droite() + 8.0;
+
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+
+    geo.precedent = Zone::new(cx, by, 26.0, bh);
+    cx += 29.0;
+    geo.lecture = Zone::new(cx, by, 32.0, bh);
+    cx += 35.0;
+    geo.stop = Zone::new(cx, by, 26.0, bh);
+    cx += 29.0;
+    geo.suivant = Zone::new(cx, by, 26.0, bh);
+    cx += 34.0;
+
+    peindre_bouton_symbole(img, rep, theme, geo.precedent, Symbole::Precedent, false, sur(geo.precedent));
+    peindre_bouton_symbole(
+        img,
+        rep,
+        theme,
+        geo.lecture,
+        if d.etat == EtatLecture::EnLecture {
+            Symbole::Pause
+        } else {
+            Symbole::Lecture
+        },
+        d.etat == EtatLecture::EnLecture,
+        sur(geo.lecture),
+    );
+    peindre_bouton_symbole(img, rep, theme, geo.stop, Symbole::Stop, false, sur(geo.stop));
+    peindre_bouton_symbole(img, rep, theme, geo.suivant, Symbole::Suivant, false, sur(geo.suivant));
+
+    // Micro-spectre 24 barres
+    let z_spec = Zone::new(cx, by, 92.0, bh);
+    peindre_mini_spectre(img, rep, theme, z_spec, trame);
+    cx = z_spec.droite() + 10.0;
+
+    // Bouton retour mode complet à droite + volume
+    geo.bouton_complet = Zone::new(z.droite() - 78.0, by, 70.0, bh);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_complet,
+        "COMPLET",
+        false,
+        sur(geo.bouton_complet),
+        true,
+        9.5,
+        densite,
+    );
+
+    geo.barre_volume = Zone::new(geo.bouton_complet.x - 86.0, by, 78.0, bh);
+    peindre_jauge_volume(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.barre_volume,
+        d.volume,
+        d.muet,
+        sur(geo.barre_volume),
+        densite,
+    );
+
+    // Centre : titre + temps + barre de progression fine
+    let w_centre = (geo.barre_volume.x - cx - 10.0).max(80.0);
+    let libelle = if d.titre.is_empty() {
+        "BINAMP — Prêt".to_string()
+    } else if d.artiste.is_empty() {
+        d.titre.to_string()
+    } else {
+        format!("{} — {}", d.artiste, d.titre)
+    };
+    let temps = format!(
+        "{} / {}",
+        formater_duree(d.position_sec),
+        formater_duree(d.duree_sec)
+    );
+    let w_titre_leg = (w_centre - 94.0).max(40.0);
+    let z_titre_leg = Zone::new(cx, by, w_titre_leg, 18.0);
+    let surv_titre_leg = !d.titre.is_empty() && sur(z_titre_leg);
+    let w_txt_leg = texte(
+        toile,
+        img,
+        rep,
+        &tronquer(&libelle, ((w_centre - 92.0) / 7.5).max(8.0) as usize),
+        &theme.police_sans,
+        12.5,
+        600.0,
+        cx,
+        by,
+        if surv_titre_leg { theme.accent } else { theme.texte },
+        densite,
+    );
+    if !d.titre.is_empty() {
+        geo.zone_titre = Zone::new(cx, by, w_txt_leg.min(w_titre_leg), 18.0);
+    }
+    texte_droite(
+        toile,
+        img,
+        rep,
+        &temps,
+        &theme.police_mono,
+        10.5,
+        600.0,
+        Zone::new(cx, by, w_centre, 15.0),
+        0.0,
+        theme.accent_vif,
+        densite,
+    );
+
+    geo.barre_prog = Zone::new(cx, by + bh - 8.0, w_centre, 8.0);
+    cadre(img, rep, geo.barre_prog, theme.surface_ecran, theme.bord, 1.0);
+    let prog = if d.duree_sec > 0.01 {
+        (d.position_sec / d.duree_sec).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    rect(
+        img,
+        rep,
+        Zone::new(
+            geo.barre_prog.x + 1.0,
+            geo.barre_prog.y + 1.0,
+            (geo.barre_prog.l - 2.0) * prog,
+            geo.barre_prog.h - 2.0,
+        ),
+        theme.accent,
+    );
+
+    geo
+}
+
+#[derive(Clone, Copy)]
+enum Symbole {
+    Precedent,
+    Lecture,
+    Pause,
+    Stop,
+    Suivant,
+}
+
+fn peindre_bouton_symbole(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    symbole: Symbole,
+    actif: bool,
+    survole: bool,
+) {
+    let (fond, encre, bord) = if survole {
+        (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
+    } else if actif {
+        (theme.accent, theme.bouton_texte_survol, theme.accent)
+    } else {
+        (theme.bouton_fond, theme.texte, theme.bord)
+    };
+    if actif || survole {
+        lueur_rect(img, rep, theme, z, theme.accent, if survole { 1.0 } else { 0.85 });
+    }
+    cadre(img, rep, z, fond, bord, 1.0);
+
+    let [cx, cy] = z.centre();
+    let s = (z.h * 0.24).clamp(4.5, 7.0);
+
+    match symbole {
+        Symbole::Lecture => {
+            img.polygone(
+                rep,
+                &[
+                    [cx - s * 0.7, cy - s, 0.0],
+                    [cx + s * 1.05, cy, 0.0],
+                    [cx - s * 0.7, cy + s, 0.0],
+                ],
+                encre,
+            );
+        }
+        Symbole::Pause => {
+            let bw = (s * 0.45).max(2.5);
+            rect(img, rep, Zone::new(cx - bw - 2.0, cy - s, bw, s * 2.0), encre);
+            rect(img, rep, Zone::new(cx + 2.0, cy - s, bw, s * 2.0), encre);
+        }
+        Symbole::Stop => {
+            rect(img, rep, Zone::new(cx - s * 0.85, cy - s * 0.85, s * 1.7, s * 1.7), encre);
+        }
+        Symbole::Precedent => {
+            rect(img, rep, Zone::new(cx - s * 1.0, cy - s * 0.85, 2.2, s * 1.7), encre);
+            img.polygone(
+                rep,
+                &[
+                    [cx + s * 0.9, cy - s * 0.85, 0.0],
+                    [cx - s * 0.5, cy, 0.0],
+                    [cx + s * 0.9, cy + s * 0.85, 0.0],
+                ],
+                encre,
+            );
+        }
+        Symbole::Suivant => {
+            img.polygone(
+                rep,
+                &[
+                    [cx - s * 0.9, cy - s * 0.85, 0.0],
+                    [cx + s * 0.5, cy, 0.0],
+                    [cx - s * 0.9, cy + s * 0.85, 0.0],
+                ],
+                encre,
+            );
+            rect(img, rep, Zone::new(cx + s * 0.75, cy - s * 0.85, 2.2, s * 1.7), encre);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_jauge_volume(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    volume: f32,
+    muet: bool,
+    survole: bool,
+    densite: f32,
+) {
+    cadre(
+        img,
+        rep,
+        z,
+        theme.surface_ecran,
+        if survole { theme.accent } else { theme.bord },
+        1.0,
+    );
+    let inner = z.retrait(3.0);
+    let norm = (volume / 1.0).clamp(0.0, 1.0);
+    let c_rempl = if muet {
+        theme.texte_discret
+    } else if survole {
+        theme.accent_vif
+    } else {
+        theme.accent
+    };
+    let z_rempl = Zone::new(inner.x, inner.y, inner.l * norm, inner.h);
+    if !muet && z_rempl.l > 1.0 {
+        lueur_rect(img, rep, theme, z_rempl, c_rempl, 0.55);
+    }
+    rect(img, rep, z_rempl, c_rempl.alpha(0.85));
+    let pct = format!("{}%", (volume * 100.0).round() as u32);
+    let c_pct = if theme.mode == ModeTheme::Clair {
+        if norm > 0.38 && !muet {
+            theme.bouton_texte_survol
+        } else {
+            theme.texte
+        }
+    } else {
+        Couleur([248, 248, 250, 240])
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        &pct,
+        &theme.police_mono,
+        9.5,
+        700.0,
+        inner.x + 4.0,
+        inner.y + (inner.h - 11.5) * 0.5,
+        c_pct,
+        densite,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_jauge_balance(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    balance: f32,
+    survole: bool,
+    densite: f32,
+) {
+    cadre(
+        img,
+        rep,
+        z,
+        theme.surface_ecran,
+        if survole { theme.accent } else { theme.bord },
+        1.0,
+    );
+    let inner = z.retrait(3.0);
+    let cx = inner.x + inner.l * 0.5;
+    ligne(img, rep, cx, inner.y, cx, inner.bas(), theme.bord_fort, 1.0);
+    let bx = cx + balance.clamp(-1.0, 1.0) * (inner.l * 0.45);
+    let (rx, rw) = if bx >= cx { (cx, bx - cx) } else { (bx, cx - bx) };
+    if rw > 0.5 {
+        let z_bal = Zone::new(rx, inner.y + 2.0, rw, inner.h - 4.0);
+        lueur_rect(img, rep, theme, z_bal, theme.accent, 0.55);
+        rect(img, rep, z_bal, theme.accent);
+    }
+    let c_repere = if theme.mode == ModeTheme::Clair {
+        Couleur([22, 24, 28, 235])
+    } else {
+        Couleur([245, 246, 250, 240])
+    };
+    rect(img, rep, Zone::new(bx - 1.5, inner.y, 3.0, inner.h), c_repere);
+    let lbl = if balance.abs() < 0.05 {
+        "C".to_string()
+    } else if balance < 0.0 {
+        format!("G{}", (-balance * 100.0).round() as u32)
+    } else {
+        format!("D{}", (balance * 100.0).round() as u32)
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        &lbl,
+        &theme.police_mono,
+        8.5,
+        600.0,
+        inner.x + 3.0,
+        inner.y + 1.0,
+        if theme.mode == ModeTheme::Clair {
+            theme.texte_secondaire
+        } else {
+            Couleur([195, 200, 210, 210])
+        },
+        densite,
+    );
+}
+
+fn formater_temps_transport(secondes: f64, avec_ms: bool) -> String {
+    let base = formater_duree(secondes);
+    if !avec_ms {
+        return base;
+    }
+    let s = secondes.max(0.0);
+    let ms = ((s - s.floor()) * 1000.0).floor() as u32 % 1000;
+    format!("{base}.{ms:03}")
+}

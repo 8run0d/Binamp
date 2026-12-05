@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# binamp — Binamp, lecteur audio desktop natif BVue.
+#   binamp [FICHIERS/DOSSIERS...]   ouvre Binamp (ou envoie à l'instance active), détaché du terminal
+#   binamp --leger                  ouvre en variante légère / compacte
+#   binamp --play-pause | --suivant | --precedent | --stop   pilote l'instance active (IPC)
+#   binamp --attache [...]          lance au premier plan dans le terminal
+#   binamp --installer              construit en release et installe dans ~/.local/share/binamp/bin/binamp
+#   binamp --installer-bureau       installe les icônes transparentes (SVG + PNG) et l'entrée bureau
+#   binamp --aide                   affiche cette aide
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+SOURCE="${BINAMP_SOURCE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+INSTALLE="${BINAMP_INSTALLE:-${XDG_DATA_HOME:-$HOME/.local/share}/binamp}"
+BIN="$INSTALLE/bin/binamp"
+JOURNAUX="${XDG_STATE_HOME:-$HOME/.local/state}/binamp/journaux"
+JOURNAL="$JOURNAUX/binamp.log"
+PATH="$HOME/.cargo/bin:$PATH"
+
+aide() { sed -n '2,$ { /^#/!q; s/^# \{0,1\}//; p }' "$(readlink -f "$0")"; }
+
+installer_bureau() {
+  local donnees="${XDG_DATA_HOME:-$HOME/.local/share}"
+  local hicolor="$donnees/icons/hicolor"
+  local icone_dir="$hicolor/scalable/apps"
+  local apps_dir="$donnees/applications"
+  local mime_dir="$donnees/mime/packages"
+  local reglages="${XDG_CONFIG_HOME:-$HOME/.config}/binamp/reglages.json"
+  mkdir -p "$icone_dir" "$apps_dir" "$mime_dir"
+
+  local stroke="#FACC15"
+  if [ -f "$reglages" ] && command -v python3 >/dev/null 2>&1; then
+    local lu
+    lu=$(python3 -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    cle = "accent_clair" if d.get("mode_theme") == "Clair" else "accent_sombre"
+    c = d.get(cle)
+    if isinstance(c, list) and len(c) == 3:
+        print(f"#{int(c[0]):02X}{int(c[1]):02X}{int(c[2]):02X}")
+except Exception:
+    pass
+' "$reglages" 2>/dev/null || true)
+    [ -n "$lu" ] && stroke="$lu"
+  fi
+
+  local svg_dest="$icone_dir/binamp.svg"
+  sed "s|#FF2222|$stroke|gI" "$SOURCE/outils/binamp.svg" > "$svg_dest.nouveau"
+  mv -f "$svg_dest.nouveau" "$svg_dest"
+
+  if command -v magick >/dev/null 2>&1; then
+    local taille cible
+    for taille in 32 48 64 128 256 512; do
+      mkdir -p "$hicolor/${taille}x${taille}/apps"
+      cible="$hicolor/${taille}x${taille}/apps/binamp.png"
+      magick -background none "$svg_dest" -resize "${taille}x${taille}" "PNG32:$cible.nouveau.png"
+      mv -f "$cible.nouveau.png" "$cible"
+    done
+  fi
+
+  cp "$SOURCE/outils/binamp-playlist.xml" "$mime_dir/binamp-playlist.xml"
+  sed "s|%HOME%|$HOME|g" "$SOURCE/outils/binamp.desktop" > "$apps_dir/binamp.desktop.nouveau"
+  mv -f "$apps_dir/binamp.desktop.nouveau" "$apps_dir/binamp.desktop"
+
+  local servicemenus="$donnees/kio/servicemenus"
+  mkdir -p "$servicemenus"
+  sed "s|%HOME%|$HOME|g" "$SOURCE/outils/binamp-ajouter.desktop" > "$servicemenus/binamp-ajouter.desktop.nouveau"
+  mv -f "$servicemenus/binamp-ajouter.desktop.nouveau" "$servicemenus/binamp-ajouter.desktop"
+  chmod +x "$servicemenus/binamp-ajouter.desktop" 2>/dev/null || true
+
+  touch "$hicolor" "$apps_dir/binamp.desktop" 2>/dev/null || true
+  command -v update-mime-database >/dev/null 2>&1 && update-mime-database "$donnees/mime" >/dev/null 2>&1 || true
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+  command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$hicolor" >/dev/null 2>&1 || true
+  command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+  command -v dbus-send >/dev/null 2>&1 && dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || true
+}
+
+construire() {
+  echo "binamp : construction en release depuis $SOURCE" >&2
+  (cd "$SOURCE" && CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" cargo build --release -p binamp --bin binamp)
+  local construit="$SOURCE/target/release/binamp"
+  [ -x "$construit" ] || { echo "binamp : binaire introuvable : $construit" >&2; exit 1; }
+  mkdir -p "$INSTALLE/bin"
+  cp "$construit" "$BIN.nouveau"
+  [ -e "$BIN" ] && mv "$BIN" "$BIN.$(date +%d-%m-%Y-%H%M%S)"
+  mv "$BIN.nouveau" "$BIN"
+  installer_bureau || true
+  echo "binamp : installé, $BIN" >&2
+}
+
+case "${1:-}" in
+  --aide|-h|--help) aide; exit 0 ;;
+  --installer) construire; exit 0 ;;
+  --installer-bureau) installer_bureau; exit 0 ;;
+  --attache)
+    shift
+    [ -x "$BIN" ] || construire
+    exec "$BIN" "$@"
+    ;;
+  --play-pause|--stop|--suivant|--precedent|--capture)
+    [ -x "$BIN" ] || construire
+    exec "$BIN" "$@"
+    ;;
+  *)
+    [ -x "$BIN" ] || construire
+    mkdir -p "$JOURNAUX"
+    nohup "$BIN" "$@" >> "$JOURNAL" 2>&1 </dev/null &
+    disown || true
+    ;;
+esac

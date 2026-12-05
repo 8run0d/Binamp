@@ -1,0 +1,24 @@
+[package]
+name = "binamp-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Moteur audio de Binamp : décodage multi-formats, égaliseur 10 bandes, sortie temps réel et analyse spectrale"
+
+[dependencies]
+symphonia = { version = "0.5", features = ["all"] }
+rustfft = "6.4"
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }

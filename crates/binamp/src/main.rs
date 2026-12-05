@@ -1,0 +1,278 @@
+//! Point d'entrée CLI et fenêtre desktop de Binamp.
+
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod ipc;
+mod maj;
+mod menu_visu;
+mod menus_contextuels;
+mod modale_export;
+mod modale_tags;
+mod mpris;
+mod panneau_parametres;
+mod panneau_playlist;
+mod reglages;
+
+use app::{BinampApp, OptionsApp};
+use binamp_audio::ModeBandesEq;
+use binamp_visuel::{ModeFormeOnde, ModeVisualiseur, PaletteVisu, RackFxId};
+use hote::{capturer, lancer, OptionsFenetre};
+use ipc::MessageIpc;
+use std::env;
+use std::path::PathBuf;
+
+/// Convertit un argument CLI (chemin local ou URI `file://...` avec `%XX`) en `PathBuf`.
+fn chemin_depuis_arg(brut: &str) -> PathBuf {
+    let nettoye = if let Some(reste) = brut.strip_prefix("file://") {
+        let sans_hote = reste.strip_prefix("localhost").unwrap_or(reste);
+        decoder_pourcent(sans_hote)
+    } else {
+        brut.to_string()
+    };
+    let p = PathBuf::from(&nettoye);
+    if p.is_absolute() {
+        p
+    } else {
+        env::current_dir().map(|d| d.join(&p)).unwrap_or(p)
+    }
+}
+
+fn decoder_pourcent(s: &str) -> String {
+    let octets = s.as_bytes();
+    let mut sortie = Vec::with_capacity(octets.len());
+    let mut i = 0;
+    while i < octets.len() {
+        if octets[i] == b'%' && i + 2 < octets.len() {
+            if let (Some(h), Some(l)) = (val_hex(octets[i + 1]), val_hex(octets[i + 2])) {
+                sortie.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        sortie.push(octets[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&sortie).into_owned()
+}
+
+fn val_hex(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn afficher_aide() {
+    println!(
+        "Binamp — lecteur audio desktop natif BVue\n\n\
+         Usage :\n\
+           binamp [FICHIERS/DOSSIERS...]     Ouvre Binamp (ou ajoute à l'instance en cours)\n\
+           binamp --leger                    Ouvre directement en variante légère / compacte\n\
+           binamp --play-pause               Bascule lecture / pause sur l'instance en cours\n\
+           binamp --suivant | --precedent    Piste suivante ou précédente (IPC)\n\
+           binamp --stop                     Arrête la lecture (IPC)\n\
+           binamp --capture F.png [OPTIONS]  Capture hors écran (aucune fenêtre ouverte)\n\
+             --taille LxH                    Dimensions de la capture (défaut 1360x820)\n\
+             --t S                           Temps simulé en mode démo (défaut 0.25)\n\
+             --demo                          Données et signal de démonstration\n\
+             --params                        Affiche le panneau Paramètres\n\
+             --clair                         Mode clair\n\
+             --mode-visu decibel|constellation|pulsar|cosmos|flux|grille3d|polygones|sinusoides|sismographe|relief|spectro|fft|oscillo\n\
+             --palette accent|mono|nb|duo|gradient|halo\n\
+           binamp --aide                     Affiche cette aide\n\n\
+         Raccourcis clavier :\n\
+           Espace : Lecture/Pause · ←/→ : ±5 s · ↑/↓ : Volume · N/P : Suivant/Précédent\n\
+           M : Muet · S : Aléatoire · R : Répétition · V : Visualisation · C : Palette visu · L : Mode léger\n\
+           1/2/3/4 : Masquer/Afficher Visu, Rack FX, Playlist, Paramètres · Ctrl+F : Filtrer · Ctrl+O : Ouvrir"
+    );
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let mut opts = OptionsApp::default();
+    let mut capture: Option<String> = None;
+    let mut largeur = 1360_u32;
+    let mut hauteur = 820_u32;
+    let mut temps_capture = 0.25_f32;
+    let mut cmd_ipc: Option<MessageIpc> = None;
+    let mut remplacer = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--aide" | "-h" | "--help" => {
+                afficher_aide();
+                return;
+            }
+            "--leger" => opts.forcer_leger = true,
+            "--demo" => opts.mode_demo = true,
+            "--params" => opts.ouvrir_parametres = true,
+            "--maj-demo" => opts.simuler_maj_dispo = true,
+            "--menu-visu" => opts.ouvrir_menu_visu = true,
+            "--plein-ecran" => opts.ouvrir_plein_ecran = true,
+            "--tags" => opts.ouvrir_tags = true,
+            "--aide-modale" => opts.ouvrir_aide = true,
+            "--clair" => opts.forcer_clair = true,
+            "--ms" => opts.forcer_ms = true,
+            "--fx" | "--fx-tous" => opts.ouvrir_effets = true,
+            "--fx-selecteur" => opts.ouvrir_selecteur_fx = true,
+            "--export" => opts.ouvrir_export = true,
+            "--fx-zoom" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.zoom_fx_initial = match s.to_ascii_lowercase().as_str() {
+                        "eq" | "egaliseur" => Some(RackFxId::Egaliseur),
+                        "spatial" | "stereo" => Some(RackFxId::Spatial),
+                        "vulf" | "comp" | "compresseur" => Some(RackFxId::Compresseur),
+                        "tonalite" | "ton" | "accordeur" => Some(RackFxId::Tonalite),
+                        _ => None,
+                    };
+                }
+            }
+            "--eq-presets" => opts.ouvrir_presets_eq = true,
+            "--menu-disque" => opts.ouvrir_menu_disque = true,
+            "--eq-bandes" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.mode_eq_initial = match s.as_str() {
+                        "5" => Some(ModeBandesEq::Bandes5),
+                        "10" => Some(ModeBandesEq::Bandes10),
+                        "20" => Some(ModeBandesEq::Bandes20),
+                        _ => None,
+                    };
+                }
+            }
+            "--mode-onde" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.mode_onde_initial = match s.to_ascii_lowercase().as_str() {
+                        "piste" => Some(ModeFormeOnde::PisteComplete),
+                        "onde" | "horizontale" => Some(ModeFormeOnde::OndeHorizontale),
+                        "stereo" | "dedouble" => Some(ModeFormeOnde::OndeStereo),
+                        "vu" | "vumetre" => Some(ModeFormeOnde::Vumetre),
+                        "barres" => Some(ModeFormeOnde::BarresDynamiques),
+                        _ => None,
+                    };
+                }
+            }
+            "--remplacer" => remplacer = true,
+            "--ajouter" => opts.ne_pas_lancer_initial = true,
+            "--play-pause" => cmd_ipc = Some(MessageIpc::PlayPause),
+            "--stop" => cmd_ipc = Some(MessageIpc::Stop),
+            "--suivant" => cmd_ipc = Some(MessageIpc::Suivant),
+            "--precedent" => cmd_ipc = Some(MessageIpc::Precedent),
+            "--capture" => {
+                i += 1;
+                if let Some(f) = args.get(i) {
+                    capture = Some(f.clone());
+                }
+            }
+            "--taille" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    if let Some((ls, hs)) = s.split_once('x') {
+                        if let (Ok(l), Ok(h)) = (ls.parse(), hs.parse()) {
+                            largeur = l;
+                            hauteur = h;
+                        }
+                    }
+                }
+            }
+            "--t" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    if let Ok(v) = s.parse() {
+                        temps_capture = v;
+                    }
+                }
+            }
+            "--mode-visu" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.mode_visu_initial = ModeVisualiseur::depuis_cli(s);
+                }
+            }
+            "--palette" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.palette_visu_initial = match s.to_ascii_lowercase().as_str() {
+                        "accent" => Some(PaletteVisu::Accent),
+                        "mono" | "monochrome" => Some(PaletteVisu::Monochrome),
+                        "nb" | "n&b" | "bw" => Some(PaletteVisu::NoirEtBlanc),
+                        "duo" => Some(PaletteVisu::Duo),
+                        "grad" | "gradient" => Some(PaletteVisu::Gradient),
+                        "halo" | "halorealiste" => Some(PaletteVisu::HaloRealiste),
+                        _ => None,
+                    };
+                }
+            }
+            "--riche" => opts.forcer_riche = true,
+            autre if !autre.starts_with("--") => {
+                opts.chemins_initiaux.push(chemin_depuis_arg(autre));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    // Mode capture hors écran (aucune fenêtre)
+    if let Some(fichier) = capture {
+        opts.sans_services = true;
+        if opts.forcer_leger && largeur == 1360 && hauteur == 820 {
+            largeur = 760;
+            hauteur = 66;
+        }
+        if let Err(err) = capturer(
+            move |toile, _| BinampApp::nouvelle(toile, opts),
+            largeur,
+            hauteur,
+            1.0,
+            temps_capture,
+            1.0 / 60.0,
+            &[],
+            &fichier,
+        ) {
+            eprintln!("erreur capture : {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    // Pilotage d'une instance déjà ouverte par IPC
+    if let Some(msg) = cmd_ipc {
+        if ipc::envoyer_instance_active(&msg).is_some() {
+            return;
+        }
+        eprintln!("Aucune instance Binamp active.");
+        std::process::exit(1);
+    }
+
+    if !opts.chemins_initiaux.is_empty() && !opts.mode_demo {
+        let msg = MessageIpc::Ouvrir {
+            chemins: opts.chemins_initiaux.clone(),
+            remplacer,
+            lancer: !opts.ne_pas_lancer_initial,
+        };
+        if ipc::envoyer_instance_active(&msg).is_some() {
+            return;
+        }
+    }
+
+    let options_fenetre = OptionsFenetre {
+        titre: "Binamp".into(),
+        maximisee: false,
+        decorations: false,
+        taille_initiale: Some((1360.0, 820.0)),
+        icone: hote::IconeFenetre::depuis_png(include_bytes!("../../../outils/binamp-64.png")),
+        nom: Some("binamp".into()),
+        ..Default::default()
+    };
+
+    if let Err(err) = lancer(options_fenetre, move |toile, _| BinampApp::nouvelle(toile, opts)) {
+        eprintln!("erreur lancement Binamp : {err}");
+        std::process::exit(1);
+    }
+}
