@@ -4,15 +4,22 @@
 use crate::cassette::{peindre_cassette, StyleCassette};
 use crate::deco::{PaletteDecoPerso, StyleLecteurVertical, TypeDecoration};
 use crate::dessin::{
-    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, ombre_portee_theme, onglet_minimal, rect,
-    rect_theme, texte, texte_centre, texte_droite, tronquer, Zone,
+    bouton_texte, cadre, cadre_arrondi, cadre_theme, ligne, lueur_rect, ombre_portee_theme,
+    onglet_minimal, rect, rect_arrondi, rect_theme, texte, texte_centre, texte_droite, tronquer,
+    Zone,
 };
 use crate::disque::{
     peindre_disque_complet, EtatDisque, GeometrieDisque, OptionsDisque,
 };
+use crate::hifi_pbr::{
+    largeur_texte_dot_matrix, peindre_sprite, peindre_texte_dot_matrix, JeuSpritesHifi,
+};
 use crate::lecteur_vertical::peindre_lecteur_vertical;
 use crate::metal::{peindre_corps_bouton_hifi, peindre_ecran_verre_hifi};
-use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
+use crate::theme::{
+    melanger, CommandeTransport, DispositionTransport, DispositionTransportPerso, ModeTheme,
+    ModuleSkin, StyleTheme, ThemeBinamp,
+};
 use crate::visu::{
     peindre_barre_navigation, peindre_mini_spectre, peindre_vumetres_verticaux, ModeFormeOnde,
 };
@@ -68,6 +75,10 @@ pub struct GeometrieTransport {
     pub muet: Zone,
     pub barre_volume: Zone,
     pub barre_balance: Zone,
+    /// Vrai lorsque le contrôle de volume est un potentiomètre rotatif (glisser vertical).
+    pub volume_rotatif: bool,
+    /// Vrai lorsque le contrôle de balance est un potentiomètre rotatif (glisser vertical).
+    pub balance_rotatif: bool,
     pub forme_onde: Zone,
     pub bouton_tags: Zone,
     pub bouton_ouvrir: Zone,
@@ -118,7 +129,20 @@ pub fn peindre_transport(
     trame: &TrameAnalyse,
     survol: Option<[f32; 2]>,
     densite: f32,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometrieTransport {
+    // Repli automatique sur Binamp Classique si le thème actif ne couvre pas le Transport
+    let theme_eff = theme.pour_module(ModuleSkin::Transport);
+    let theme = &theme_eff;
+    let disp = theme.disposition_transport();
+    if disp.mode == DispositionTransport::MarantzCd70 {
+        if let Some(sprites) = sprites_hifi {
+            return peindre_transport_marantz(
+                toile, img, rep, theme, z, d, &disp, sprites, survol, densite,
+            );
+        }
+    }
+
     let mut geo = GeometrieTransport::default();
     let tout = z.retrait(10.0);
     if tout.l < 200.0 || tout.h < 110.0 {
@@ -1393,6 +1417,720 @@ pub fn peindre_popover_vitesse(
         bouton_texte(toile, img, rep, theme, zp, &lbl, actif, sur(zp), true, 8.2, densite);
         geo.presets[i] = (zp, v);
     }
+
+    geo
+}
+
+/* ——— Façade photoréaliste Marantz CD 70 (Noir Anodisé & Argent/Champagne) ——— */
+
+#[inline]
+fn seg_marantz(img: &mut Image, rep: u32, p0: [f32; 2], p1: [f32; 2], ep: f32, c: Couleur) {
+    ligne(img, rep, p0[0], p0[1], p1[0], p1[1], c, ep);
+}
+
+fn peindre_icone_gravee_marantz(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    cmd: CommandeTransport,
+    cx: f32,
+    cy: f32,
+    couleur: Couleur,
+    rep_mode: ModeRepetition,
+    densite: f32,
+) {
+    let ep = 1.25;
+    match cmd {
+        CommandeTransport::Aleatoire => {
+            seg_marantz(img, rep, [cx - 5.5, cy - 2.6], [cx - 1.5, cy - 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx - 1.5, cy - 2.6], [cx + 2.0, cy + 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx + 2.0, cy + 2.6], [cx + 5.5, cy + 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx - 5.5, cy + 2.6], [cx - 1.5, cy + 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx - 1.5, cy + 2.6], [cx + 2.0, cy - 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx + 2.0, cy - 2.6], [cx + 5.5, cy - 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx + 3.6, cy - 4.3], [cx + 5.6, cy - 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx + 3.6, cy - 0.9], [cx + 5.6, cy - 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx + 3.6, cy + 0.9], [cx + 5.6, cy + 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx + 3.6, cy + 4.3], [cx + 5.6, cy + 2.6], ep, couleur);
+        }
+        CommandeTransport::Repeter => {
+            seg_marantz(img, rep, [cx - 5.0, cy - 2.6], [cx + 4.5, cy - 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx + 4.5, cy - 2.6], [cx + 4.5, cy + 0.4], ep, couleur);
+            seg_marantz(img, rep, [cx + 5.0, cy + 2.6], [cx - 4.5, cy + 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx - 4.5, cy + 2.6], [cx - 4.5, cy - 0.4], ep, couleur);
+            seg_marantz(img, rep, [cx + 2.6, cy - 4.2], [cx + 4.6, cy - 2.6], ep, couleur);
+            seg_marantz(img, rep, [cx - 2.6, cy + 4.2], [cx - 4.6, cy + 2.6], ep, couleur);
+            if rep_mode == ModeRepetition::Piste {
+                texte_centre(
+                    toile,
+                    img,
+                    rep,
+                    "1",
+                    &theme.police_mono,
+                    6.8,
+                    700.0,
+                    Zone::new(cx - 5.0, cy - 5.0, 10.0, 10.0),
+                    couleur,
+                    densite,
+                );
+            }
+        }
+        CommandeTransport::Infos => {
+            texte_centre(
+                toile,
+                img,
+                rep,
+                "INFO",
+                &theme.police_sans,
+                7.0,
+                600.0,
+                Zone::new(cx - 16.0, cy - 5.0, 32.0, 10.0),
+                couleur,
+                densite,
+            );
+        }
+        CommandeTransport::Precedent => {
+            seg_marantz(img, rep, [cx - 5.2, cy - 3.6], [cx - 5.2, cy + 3.6], 1.3, couleur);
+            seg_marantz(img, rep, [cx - 4.2, cy], [cx + 0.2, cy - 3.4], ep, couleur);
+            seg_marantz(img, rep, [cx - 4.2, cy], [cx + 0.2, cy + 3.4], ep, couleur);
+            seg_marantz(img, rep, [cx + 0.2, cy - 3.4], [cx + 0.2, cy + 3.4], ep, couleur);
+            seg_marantz(img, rep, [cx + 0.8, cy], [cx + 5.2, cy - 3.4], ep, couleur);
+            seg_marantz(img, rep, [cx + 0.8, cy], [cx + 5.2, cy + 3.4], ep, couleur);
+            seg_marantz(img, rep, [cx + 5.2, cy - 3.4], [cx + 5.2, cy + 3.4], ep, couleur);
+        }
+        CommandeTransport::PlayPause => {
+            seg_marantz(img, rep, [cx - 5.6, cy - 3.6], [cx - 5.6, cy + 3.6], ep, couleur);
+            seg_marantz(img, rep, [cx - 5.6, cy - 3.6], [cx - 0.4, cy], ep, couleur);
+            seg_marantz(img, rep, [cx - 5.6, cy + 3.6], [cx - 0.4, cy], ep, couleur);
+            seg_marantz(img, rep, [cx + 1.8, cy - 3.5], [cx + 1.8, cy + 3.5], 1.4, couleur);
+            seg_marantz(img, rep, [cx + 4.8, cy - 3.5], [cx + 4.8, cy + 3.5], 1.4, couleur);
+        }
+        CommandeTransport::Stop => {
+            cadre(img, rep, Zone::new(cx - 3.6, cy - 3.6, 7.2, 7.2), Couleur::TRANSPARENT, couleur, 1.25);
+        }
+        CommandeTransport::Suivant => {
+            seg_marantz(img, rep, [cx - 5.2, cy - 3.4], [cx - 5.2, cy + 3.4], ep, couleur);
+            seg_marantz(img, rep, [cx - 5.2, cy - 3.4], [cx - 0.8, cy], ep, couleur);
+            seg_marantz(img, rep, [cx - 5.2, cy + 3.4], [cx - 0.8, cy], ep, couleur);
+            seg_marantz(img, rep, [cx - 0.2, cy - 3.4], [cx - 0.2, cy + 3.4], ep, couleur);
+            seg_marantz(img, rep, [cx - 0.2, cy - 3.4], [cx + 4.2, cy], ep, couleur);
+            seg_marantz(img, rep, [cx - 0.2, cy + 3.4], [cx + 4.2, cy], ep, couleur);
+            seg_marantz(img, rep, [cx + 5.2, cy - 3.6], [cx + 5.2, cy + 3.6], 1.3, couleur);
+        }
+        CommandeTransport::Ouvrir => {
+            seg_marantz(img, rep, [cx - 4.4, cy + 0.6], [cx, cy - 3.8], ep, couleur);
+            seg_marantz(img, rep, [cx + 4.4, cy + 0.6], [cx, cy - 3.8], ep, couleur);
+            seg_marantz(img, rep, [cx - 4.4, cy + 0.6], [cx + 4.4, cy + 0.6], ep, couleur);
+            seg_marantz(img, rep, [cx - 4.4, cy + 3.4], [cx + 4.4, cy + 3.4], 1.4, couleur);
+        }
+        CommandeTransport::Muet => {
+            texte_centre(
+                toile,
+                img,
+                rep,
+                "MUTE",
+                &theme.police_sans,
+                6.8,
+                600.0,
+                Zone::new(cx - 16.0, cy - 5.0, 32.0, 10.0),
+                couleur,
+                densite,
+            );
+        }
+    }
+}
+
+fn enregistrer_zone_commande(geo: &mut GeometrieTransport, cmd: CommandeTransport, zone: Zone) {
+    match cmd {
+        CommandeTransport::Aleatoire => geo.aleatoire = zone,
+        CommandeTransport::Repeter => geo.repetition = zone,
+        CommandeTransport::Infos => geo.bouton_tags = zone,
+        CommandeTransport::Precedent => geo.precedent = zone,
+        CommandeTransport::PlayPause => geo.lecture = zone,
+        CommandeTransport::Stop => geo.stop = zone,
+        CommandeTransport::Suivant => geo.suivant = zone,
+        CommandeTransport::Ouvrir => geo.bouton_ouvrir = zone,
+        CommandeTransport::Muet => geo.muet = zone,
+    }
+}
+
+fn commande_est_active(cmd: CommandeTransport, d: &DonneesTransport<'_>) -> bool {
+    match cmd {
+        CommandeTransport::Aleatoire => d.aleatoire,
+        CommandeTransport::Repeter => d.repetition != ModeRepetition::Aucune,
+        CommandeTransport::PlayPause => d.etat == EtatLecture::EnLecture,
+        CommandeTransport::Muet => d.muet,
+        _ => false,
+    }
+}
+
+/// Peint la façade complète du Transport façon Marantz CD 70 (Noir Anodisé ou Argent Satiné) :
+/// - Aile gauche guillochée diamant : gros knob de Volume (style ampli Marantz PM6007)
+/// - Plaque centrale satinée flottante : 3 boutons ronds à gauche (Aléatoire, Répéter, Infos),
+///   écran OLED noir cerclé chrome avec police matricielle pixel LED (titre, minutage, barre
+///   de progression), 4 boutons ronds à droite (Précédent, Play/Pause, Stop, Suivant) + petit
+///   knob Panoramique dessous
+/// - Aile droite guillochée diamant : gros bouton rond encastré « Ouvrir ».
+#[allow(clippy::too_many_arguments)]
+fn peindre_transport_marantz(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    d: &DonneesTransport<'_>,
+    disp: &DispositionTransportPerso,
+    sprites: &JeuSpritesHifi,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieTransport {
+    let mut geo = GeometrieTransport::default();
+    let fac = z.retrait(4.0);
+    if fac.l < 280.0 || fac.h < 96.0 {
+        return geo;
+    }
+
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+
+    // Proportions exactes du Marantz CD 70 : ailes guillochées latérales (~14.5% chacune) + façade centrale flottante (~71%)
+    let w_aile = (fac.l * 0.148).clamp(76.0, 178.0);
+    let z_aile_g = Zone::new(fac.x, fac.y, w_aile, fac.h);
+    let z_aile_d = Zone::new(fac.droite() - w_aile, fac.y, w_aile, fac.h);
+    let z_centre = Zone::new(fac.x + w_aile, fac.y, (fac.l - 2.0 * w_aile).max(120.0), fac.h);
+
+    // 1. Ailes latérales guillochées diamant (PBR)
+    peindre_sprite(img, rep, sprites.aile_marantz_g, z_aile_g, 1.0);
+    peindre_sprite(img, rep, sprites.aile_marantz_d, z_aile_d, 1.0);
+
+    // Contour chanfreiné extérieur du châssis Marantz
+    let c_bord_ext = if clair {
+        Couleur([156, 162, 170, 220])
+    } else {
+        Couleur([56, 62, 72, 230])
+    };
+    cadre_arrondi(img, rep, fac, Couleur::TRANSPARENT, c_bord_ext, 1.2, 6.0);
+    // Filet de lumière supérieur traversant tout l'appareil
+    seg_marantz(
+        img,
+        rep,
+        [fac.x + 6.0, fac.y + 1.0],
+        [fac.droite() - 6.0, fac.y + 1.0],
+        1.1,
+        if clair {
+            Couleur([255, 255, 255, 170])
+        } else {
+            Couleur([186, 196, 214, 72])
+        },
+    );
+
+    // 2. Façade centrale flottante en aluminium lisse microbillé
+    peindre_sprite(img, rep, sprites.plaque_marantz, z_centre, 1.0);
+    // Fines arêtes verticales marquant le décrochement de la plaque centrale devant les ailes
+    let c_joint_ombre = Couleur([0, 0, 0, if clair { 85 } else { 190 }]);
+    let c_joint_clair = if clair {
+        Couleur([255, 255, 255, 165])
+    } else {
+        Couleur([140, 148, 164, 70])
+    };
+    seg_marantz(img, rep, [z_centre.x - 1.0, z_centre.y + 1.0], [z_centre.x - 1.0, z_centre.bas() - 1.0], 1.6, c_joint_ombre);
+    seg_marantz(img, rep, [z_centre.x + 0.5, z_centre.y + 1.0], [z_centre.x + 0.5, z_centre.bas() - 1.0], 1.0, c_joint_clair);
+    seg_marantz(img, rep, [z_centre.droite() + 1.0, z_centre.y + 1.0], [z_centre.droite() + 1.0, z_centre.bas() - 1.0], 1.6, c_joint_ombre);
+    seg_marantz(img, rep, [z_centre.droite() - 0.5, z_centre.y + 1.0], [z_centre.droite() - 0.5, z_centre.bas() - 1.0], 1.0, c_joint_clair);
+
+    // Sérigraphies de façade en haut (façon Marantz CD 70 : logo or centré, modèle à gauche, titre à droite)
+    let c_or = if clair {
+        Couleur([174, 146, 98, 240])
+    } else {
+        Couleur([198, 168, 114, 240])
+    };
+    let c_serig = if clair {
+        Couleur([78, 84, 94, 210])
+    } else {
+        Couleur([178, 184, 196, 200])
+    };
+    let h_bandeau = (fac.h * 0.16).clamp(16.0, 22.0);
+    texte_centre(
+        toile,
+        img,
+        rep,
+        "b i n a m p",
+        &theme.police_sans,
+        if fac.l >= 760.0 { 11.5 } else { 9.5 },
+        800.0,
+        Zone::new(z_centre.x, z_centre.y + 2.0, z_centre.l, h_bandeau),
+        c_or,
+        densite,
+    );
+    if z_centre.l >= 520.0 {
+        texte(
+            toile,
+            img,
+            rep,
+            "CD 70",
+            &theme.police_sans,
+            8.2,
+            600.0,
+            z_centre.x + 14.0,
+            z_centre.y + 5.0,
+            c_serig.alpha(0.72),
+            densite,
+        );
+        texte_droite(
+            toile,
+            img,
+            rep,
+            "Digital Audio Player",
+            &theme.police_sans,
+            7.6,
+            500.0,
+            Zone::new(z_centre.droite() - 150.0, z_centre.y + 4.0, 136.0, 14.0),
+            0.0,
+            c_serig.alpha(0.72),
+            densite,
+        );
+    }
+
+    // 3. Aile gauche guillochée : GROS KNOB DE VOLUME (style ampli Marantz PM6007)
+    if disp.volume_a_gauche {
+        let diam_vol = (fac.h * 0.68).min(w_aile * 0.78).clamp(54.0, 102.0);
+        let cx_v = z_aile_g.x + z_aile_g.l * 0.50;
+        let cy_v = z_aile_g.y + z_aile_g.h * 0.52;
+        let z_vol = Zone::new(cx_v - diam_vol * 0.5, cy_v - diam_vol * 0.5, diam_vol, diam_vol);
+        peindre_sprite(img, rep, sprites.knob_marantz_vol, z_vol, 1.0);
+
+        // Encoche/repère gravé dynamique sur 270° (de 135° à 405°)
+        let vol_eff = if d.muet { 0.0 } else { d.volume.clamp(0.0, 1.0) };
+        let a_vol = (135.0 + vol_eff * 270.0).to_radians();
+        let r_face = diam_vol * 0.30;
+        let p0 = [cx_v + a_vol.cos() * (r_face * 0.36), cy_v + a_vol.sin() * (r_face * 0.36)];
+        let p1 = [cx_v + a_vol.cos() * (r_face * 0.90), cy_v + a_vol.sin() * (r_face * 0.90)];
+        let c_encoche = if d.muet {
+            Couleur([224, 72, 62, 240])
+        } else if sur(z_vol) {
+            theme.accent
+        } else if clair {
+            Couleur([28, 32, 40, 235])
+        } else {
+            Couleur([238, 242, 250, 240])
+        };
+        seg_marantz(img, rep, p0, p1, 2.2, c_encoche);
+        img.disque(
+            toile::Disque::plein(p1, 1.8, c_encoche, rep),
+            toile::Melange::Normal,
+        );
+        // Sérigraphie VOLUME & MIN/MAX très propre
+        texte_centre(
+            toile,
+            img,
+            rep,
+            if sur(z_vol) {
+                if d.muet { "MUET" } else { "VOLUME" }
+            } else {
+                "VOLUME"
+            },
+            &theme.police_sans,
+            7.0,
+            600.0,
+            Zone::new(z_aile_g.x, z_vol.y - 13.0, z_aile_g.l, 11.0),
+            c_serig,
+            densite,
+        );
+        let pct_str = if d.muet {
+            "MUET".to_string()
+        } else {
+            format!("{}%", (d.volume * 100.0).round() as u32)
+        };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            &pct_str,
+            &theme.police_mono,
+            7.2,
+            600.0,
+            Zone::new(z_aile_g.x, z_vol.bas() + 1.0, z_aile_g.l, 12.0),
+            if sur(z_vol) { theme.accent } else { c_serig.alpha(0.85) },
+            densite,
+        );
+        geo.barre_volume = z_vol;
+        geo.volume_rotatif = true;
+    }
+
+    // 4. Aile droite guillochée : GROS BOUTON ROND « OUVRIR » (format Power du CD 70)
+    if disp.ouvrir_a_droite {
+        let diam_o = (fac.h * 0.42).min(w_aile * 0.52).clamp(36.0, 56.0);
+        let cx_o = z_aile_d.x + z_aile_d.l * 0.50;
+        let cy_o = z_aile_d.y + z_aile_d.h * 0.52;
+        let z_ouv = Zone::new(cx_o - diam_o * 0.5, cy_o - diam_o * 0.5, diam_o, diam_o);
+        peindre_sprite(img, rep, sprites.bouton_marantz_gros, z_ouv, 1.0);
+        let c_ic_o = if sur(z_ouv) {
+            theme.accent
+        } else if clair {
+            Couleur([46, 52, 60, 235])
+        } else {
+            Couleur([222, 228, 238, 235])
+        };
+        let s = diam_o * 0.14;
+        seg_marantz(img, rep, [cx_o - s, cy_o + s * 0.15], [cx_o, cy_o - s * 0.85], 1.5, c_ic_o);
+        seg_marantz(img, rep, [cx_o + s, cy_o + s * 0.15], [cx_o, cy_o - s * 0.85], 1.5, c_ic_o);
+        seg_marantz(img, rep, [cx_o - s, cy_o + s * 0.15], [cx_o + s, cy_o + s * 0.15], 1.5, c_ic_o);
+        seg_marantz(img, rep, [cx_o - s, cy_o + s * 0.72], [cx_o + s, cy_o + s * 0.72], 1.6, c_ic_o);
+        if sur(z_ouv) {
+            img.disque(
+                toile::Disque::plein([cx_o, cy_o], diam_o * 0.34, theme.accent.alpha(0.14), rep),
+                toile::Melange::Normal,
+            );
+        }
+        texte_centre(
+            toile,
+            img,
+            rep,
+            "OUVRIR",
+            &theme.police_sans,
+            7.0,
+            600.0,
+            Zone::new(z_aile_d.x, z_ouv.y - 14.0, z_aile_d.l, 11.0),
+            if sur(z_ouv) { theme.accent } else { c_serig },
+            densite,
+        );
+        geo.bouton_ouvrir = z_ouv;
+    }
+
+    // 5. Découpage interne de la façade centrale : [ Boutons gauche | Écran OLED | Boutons droite + Pan ]
+    let marge_lat = (z_centre.l * 0.030).clamp(10.0, 26.0);
+    let w_dispo = (z_centre.l - 2.0 * marge_lat).max(100.0);
+    // Largeurs équilibrées : ~24 % gauche (3 boutons), ~46 % écran OLED, ~30 % droite (4 boutons + Pan)
+    let w_gauche = (w_dispo * 0.225).clamp(72.0, 210.0);
+    let w_droite = (w_dispo * 0.275).clamp(96.0, 250.0);
+    let gap_ecran = (w_dispo * 0.022).clamp(8.0, 18.0);
+    let w_ecran = (w_dispo - w_gauche - w_droite - 2.0 * gap_ecran).max(140.0);
+
+    let x_g = z_centre.x + marge_lat;
+    let x_ecran = x_g + w_gauche + gap_ecran;
+    let x_d = x_ecran + w_ecran + gap_ecran;
+
+    // 5a. Petits boutons ronds à gauche de l'écran (ex. Aléatoire, Répéter, Infos)
+    let y_rangee_btn = z_centre.y + fac.h * 0.44;
+    let diam_petit = (fac.h * 0.19).clamp(18.0, 26.0);
+    let n_g = disp.commandes_gauche.len().max(1);
+    let pas_g = (w_gauche / n_g as f32).min(46.0);
+    let x0_g = x_g + (w_gauche - pas_g * n_g as f32) * 0.5 + pas_g * 0.5;
+    for (i, &cmd) in disp.commandes_gauche.iter().enumerate() {
+        let cx = x0_g + i as f32 * pas_g;
+        let zb = Zone::new(cx - diam_petit * 0.5, y_rangee_btn - diam_petit * 0.5, diam_petit, diam_petit);
+        let actif = commande_est_active(cmd, d);
+        let surv = sur(zb);
+        peindre_sprite(img, rep, sprites.bouton_marantz_petit, zb, 1.0);
+        if actif {
+            img.disque(
+                toile::Disque::plein([cx, y_rangee_btn], 2.3, theme.accent, rep),
+                toile::Melange::Normal,
+            );
+        } else if surv {
+            img.disque(
+                toile::Disque::plein([cx, y_rangee_btn], diam_petit * 0.30, theme.accent.alpha(0.22), rep),
+                toile::Melange::Normal,
+            );
+        }
+        // Logo gravé juste au-dessus du bouton, comme sur la photo du CD 70
+        let c_lbl = if actif || surv { theme.accent } else { c_serig };
+        peindre_icone_gravee_marantz(
+            toile,
+            img,
+            rep,
+            theme,
+            cmd,
+            cx,
+            zb.y - 10.5,
+            c_lbl,
+            d.repetition,
+            densite,
+        );
+        enregistrer_zone_commande(&mut geo, cmd, zb);
+    }
+
+    // 5b. Petits boutons ronds à droite de l'écran (ex. Précédent, Play/Pause, Stop, Suivant)
+    let n_d = disp.commandes_droite.len().max(1);
+    let pas_d = (w_droite / n_d as f32).min(44.0);
+    let x0_d = x_d + (w_droite - pas_d * n_d as f32) * 0.5 + pas_d * 0.5;
+    for (i, &cmd) in disp.commandes_droite.iter().enumerate() {
+        let cx = x0_d + i as f32 * pas_d;
+        let zb = Zone::new(cx - diam_petit * 0.5, y_rangee_btn - diam_petit * 0.5, diam_petit, diam_petit);
+        let actif = commande_est_active(cmd, d);
+        let surv = sur(zb);
+        peindre_sprite(img, rep, sprites.bouton_marantz_petit, zb, 1.0);
+        if actif {
+            img.disque(
+                toile::Disque::plein([cx, y_rangee_btn], 2.4, theme.accent, rep),
+                toile::Melange::Normal,
+            );
+        } else if surv {
+            img.disque(
+                toile::Disque::plein([cx, y_rangee_btn], diam_petit * 0.30, theme.accent.alpha(0.22), rep),
+                toile::Melange::Normal,
+            );
+        }
+        let c_lbl = if actif || surv { theme.accent } else { c_serig };
+        peindre_icone_gravee_marantz(
+            toile,
+            img,
+            rep,
+            theme,
+            cmd,
+            cx,
+            zb.y - 10.5,
+            c_lbl,
+            d.repetition,
+            densite,
+        );
+        enregistrer_zone_commande(&mut geo, cmd, zb);
+    }
+
+    // 5c. Petit knob de PANORAMIQUE sous les boutons de droite (à la place de PHONES LEVEL sur le CD 70)
+    if disp.pan_sous_droite {
+        let diam_p = (fac.h * 0.25).clamp(26.0, 36.0);
+        let cx_p = x0_d + pas_d * 0.35;
+        let cy_p = (y_rangee_btn + diam_petit * 0.5 + diam_p * 0.5 + 14.0).min(z_centre.bas() - diam_p * 0.5 - 6.0);
+        let z_pan = Zone::new(cx_p - diam_p * 0.5, cy_p - diam_p * 0.5, diam_p, diam_p);
+        peindre_sprite(img, rep, sprites.knob_marantz_pan, z_pan, 1.0);
+
+        let norm_pan = ((d.balance + 1.0) * 0.5).clamp(0.0, 1.0);
+        let a_pan = (135.0 + norm_pan * 270.0).to_radians();
+        let rp = diam_p * 0.28;
+        let c_rep = if sur(z_pan) || d.balance.abs() > 0.03 {
+            theme.accent
+        } else if clair {
+            Couleur([32, 36, 44, 235])
+        } else {
+            Couleur([232, 236, 244, 235])
+        };
+        seg_marantz(
+            img,
+            rep,
+            [cx_p + a_pan.cos() * (rp * 0.25), cy_p + a_pan.sin() * (rp * 0.25)],
+            [cx_p + a_pan.cos() * (rp * 0.92), cy_p + a_pan.sin() * (rp * 0.92)],
+            1.7,
+            c_rep,
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            "PAN",
+            &theme.police_sans,
+            6.6,
+            600.0,
+            Zone::new(cx_p - 24.0, z_pan.y - 10.0, 48.0, 9.0),
+            c_serig,
+            densite,
+        );
+        // Valeur Pan discrète à droite du petit knob (L / C / R)
+        let pan_lbl = if d.balance.abs() < 0.03 {
+            "C".to_string()
+        } else if d.balance < 0.0 {
+            format!("L{}", (-d.balance * 100.0).round() as u32)
+        } else {
+            format!("R{}", (d.balance * 100.0).round() as u32)
+        };
+        texte(
+            toile,
+            img,
+            rep,
+            &pan_lbl,
+            &theme.police_mono,
+            7.4,
+            600.0,
+            z_pan.droite() + 6.0,
+            cy_p - 4.5,
+            if d.balance.abs() > 0.03 || sur(z_pan) { theme.accent } else { c_serig.alpha(0.85) },
+            densite,
+        );
+        geo.barre_balance = z_pan;
+        geo.balance_rotatif = true;
+    }
+
+    // 6. Grand écran OLED central noir laqué encadré d'un liseré chromé biseauté (Marantz CD 70)
+    let y_ecran = z_centre.y + h_bandeau + 2.0;
+    let h_ecran = (z_centre.bas() - y_ecran - 10.0).max(58.0);
+    let z_ecran = Zone::new(x_ecran, y_ecran, w_ecran, h_ecran);
+
+    cadre_arrondi(
+        img,
+        rep,
+        z_ecran.retrait(-2.2),
+        Couleur([0, 0, 0, if clair { 110 } else { 200 }]),
+        if clair {
+            Couleur([112, 118, 128, 220])
+        } else {
+            Couleur([186, 194, 208, 200])
+        },
+        1.4,
+        4.5,
+    );
+    rect_arrondi(img, rep, z_ecran, Couleur([5, 6, 9, 255]), 3.0);
+    let h_fente = (h_ecran * 0.16).clamp(8.0, 14.0);
+    rect_arrondi(
+        img,
+        rep,
+        Zone::new(z_ecran.x + 2.0, z_ecran.y + 2.0, z_ecran.l - 4.0, h_fente),
+        Couleur([18, 20, 24, 150]),
+        1.5,
+    );
+    seg_marantz(
+        img,
+        rep,
+        [z_ecran.x + 3.0, z_ecran.y + h_fente + 2.5],
+        [z_ecran.droite() - 3.0, z_ecran.y + h_fente + 2.5],
+        1.0,
+        Couleur([46, 52, 62, 120]),
+    );
+    seg_marantz(
+        img,
+        rep,
+        [z_ecran.x + 4.0, z_ecran.y + 1.2],
+        [z_ecran.droite() - 4.0, z_ecran.y + 1.2],
+        1.0,
+        Couleur([255, 255, 255, 38]),
+    );
+
+    // Contenu de l'écran OLED en VRAIE police matricielle pixel LED 5×7
+    let pad_e = 10.0;
+    let z_oled_int = Zone::new(
+        z_ecran.x + pad_e,
+        z_ecran.y + h_fente + 7.0,
+        (z_ecran.l - 2.0 * pad_e).max(60.0),
+        (z_ecran.h - h_fente - 12.0).max(38.0),
+    );
+    let c_led_principal = Couleur([232, 238, 246, 245]); // Blanc-glacé OLED fidèle au CD 70
+    let c_led_dim = Couleur([146, 158, 174, 210]);
+    let c_led_accent = melanger(c_led_principal, theme.accent, 0.55);
+
+    // Ligne 1 : État (▶ / ‖ / ■) + Titre en dot-matrix LED
+    let prefixe_etat = match d.etat {
+        EtatLecture::EnLecture => "> ",
+        EtatLecture::EnPause => "‖ ",
+        EtatLecture::Arrete => "■ ",
+    };
+    let titre_affiche = if d.titre.is_empty() {
+        "BINAMP CD 70  PRET".to_string()
+    } else if !d.artiste.is_empty() && z_oled_int.l >= 260.0 {
+        format!("{prefixe_etat}{} - {}", d.titre, d.artiste)
+    } else {
+        format!("{prefixe_etat}{}", d.titre)
+    };
+    let pas_titre = if z_oled_int.h >= 66.0 { 1.85 } else { 1.55 };
+    peindre_texte_dot_matrix(
+        img,
+        rep,
+        &titre_affiche,
+        z_oled_int.x,
+        z_oled_int.y,
+        pas_titre,
+        c_led_principal,
+        0.55,
+        z_oled_int.l,
+    );
+    geo.zone_titre = Zone::new(z_oled_int.x, z_oled_int.y - 2.0, z_oled_int.l, pas_titre * 8.0 + 4.0);
+
+    // Ligne 2 : Minutage en grands pixels LED façon « 05:15 / 08:42 » (exactement le style du CD 70 !)
+    let y_temps = z_oled_int.y + pas_titre * 7.0 + (z_oled_int.h * 0.14).clamp(6.0, 12.0);
+    let pas_temps = if z_oled_int.h >= 72.0 { 2.45 } else { 2.0 };
+    let sec_affichee = if d.minutage_restant && d.duree_sec > 0.01 {
+        (d.duree_sec - d.position_sec).max(0.0)
+    } else {
+        d.position_sec.max(0.0)
+    };
+    let signe = if d.minutage_restant && d.duree_sec > 0.01 { "-" } else { "" };
+    let str_pos = format!("{signe}{}", formater_duree(sec_affichee));
+    let str_dur = formater_duree(d.duree_sec.max(0.0));
+    let str_temps = format!("{str_pos} / {str_dur}");
+
+    // À gauche : codec / fréquence discret en petits pixels LED ; au centre-droit : le minutage LED
+    let info_flux = if !d.infos.codec.is_empty() && d.infos.frequence_hz > 0 {
+        format!("{} {}K", d.infos.codec, d.infos.frequence_hz / 1000)
+    } else {
+        "PCM 44K".to_string()
+    };
+    let w_temps = largeur_texte_dot_matrix(&str_temps, pas_temps);
+    let x_temps = (z_oled_int.droite() - w_temps).max(z_oled_int.x);
+    if x_temps - z_oled_int.x > 68.0 {
+        peindre_texte_dot_matrix(
+            img,
+            rep,
+            &info_flux,
+            z_oled_int.x,
+            y_temps + (pas_temps - 1.4) * 3.0,
+            1.4,
+            c_led_dim,
+            0.25,
+            x_temps - z_oled_int.x - 8.0,
+        );
+    }
+    peindre_texte_dot_matrix(
+        img,
+        rep,
+        &str_temps,
+        x_temps,
+        y_temps,
+        pas_temps,
+        c_led_principal,
+        0.70,
+        z_oled_int.l,
+    );
+    geo.zone_minutage = Zone::new(x_temps - 4.0, y_temps - 2.0, w_temps + 8.0, pas_temps * 7.5 + 4.0);
+
+    // Badge vitesse si != 1.0×
+    if (d.vitesse_lecture - 1.0).abs() > 0.02 {
+        let vit_txt = format!("{:.2}×", d.vitesse_lecture);
+        let z_vit = Zone::new(z_oled_int.x, y_temps - 2.0, 56.0, 16.0);
+        peindre_texte_dot_matrix(
+            img,
+            rep,
+            &vit_txt,
+            z_vit.x,
+            y_temps + 2.0,
+            1.45,
+            c_led_accent,
+            0.55,
+            56.0,
+        );
+        geo.badge_vitesse = z_vit;
+    }
+
+    // Ligne 3 : Barre de progression matricielle LED interactive (cliquable et glissable !)
+    let h_prog = 10.0;
+    let y_prog = (z_oled_int.bas() - h_prog).max(y_temps + pas_temps * 7.0 + 4.0);
+    let z_prog = Zone::new(z_oled_int.x, y_prog, z_oled_int.l, h_prog);
+    let prog = if d.duree_sec > 0.01 {
+        (d.position_sec / d.duree_sec).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    let nb_seg = ((z_prog.l / 5.0).floor() as usize).clamp(16, 84);
+    let pas_seg = z_prog.l / nb_seg as f32;
+    let l_seg = (pas_seg - 1.6).max(1.5);
+    let segs_actifs = (prog * nb_seg as f32).round() as usize;
+    for i in 0..nb_seg {
+        let sx = z_prog.x + i as f32 * pas_seg;
+        let allume = i < segs_actifs;
+        let est_tete = i == segs_actifs && prog > 0.002;
+        let c = if est_tete {
+            c_led_principal
+        } else if allume {
+            c_led_accent
+        } else {
+            Couleur([34, 40, 48, 200])
+        };
+        let hh = if est_tete { 6.0 } else { 4.0 };
+        let sy = z_prog.y + (h_prog - hh) * 0.5;
+        rect(img, rep, Zone::new(sx, sy, l_seg, hh), c);
+    }
+    if sur(z_prog) {
+        cadre(img, rep, z_prog.retrait(-1.0), Couleur::TRANSPARENT, c_led_accent.alpha(0.45), 1.0);
+    }
+    geo.forme_onde = z_prog;
 
     geo
 }

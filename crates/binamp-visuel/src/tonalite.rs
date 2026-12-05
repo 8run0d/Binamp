@@ -2,10 +2,13 @@
 //! avec écart en cents) + détecteur de tonalité globale du morceau (Krumhansl-Schmuckler) +
 //! chromagramme clavier 12 demi-tons.
 
-use crate::dessin::{bouton_texte, cadre, ligne, lueur_rect, rect, texte, texte_centre, Zone};
-use crate::theme::{ModeTheme, ThemeBinamp};
+use crate::dessin::{
+    bouton_texte, cadre, cadre_arrondi, ligne, lueur_rect, rect, texte, texte_centre, Zone,
+};
+use crate::hifi_pbr::{peindre_sprite, peindre_texte_dot_matrix, JeuSpritesHifi};
+use crate::theme::{DispositionTonalite, ModeTheme, ModuleSkin, ThemeBinamp};
 use binamp_audio::{TrameAnalyse, NOTES_FR, NOTES_INTL};
-use toile::{Couleur, Image, Toile};
+use toile::{Couleur, Disque, Image, Melange, Toile};
 
 /// Géométrie interactive du rack Tonalité.
 #[derive(Clone, Debug, Default)]
@@ -25,10 +28,18 @@ pub fn peindre_corps_tonalite(
     trame: Option<&TrameAnalyse>,
     survol: Option<[f32; 2]>,
     densite: f32,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometrieTonalite {
     let mut geo = GeometrieTonalite::default();
     if z.l < 110.0 || z.h < 56.0 {
         return geo;
+    }
+    let theme_eff = theme.pour_module(ModuleSkin::Tonalite);
+    let theme = &theme_eff;
+    if theme.disposition_tonalite() == DispositionTonalite::Rack500 {
+        if let Some(sprites) = sprites_hifi {
+            return peindre_tonalite_rack500(toile, img, rep, theme, z, trame, survol, densite, sprites);
+        }
     }
 
     let clair = theme.mode == ModeTheme::Clair;
@@ -360,6 +371,280 @@ pub fn peindre_corps_tonalite(
                 densite,
             );
         }
+    }
+
+    geo
+}
+
+/// Peint une diode LED ronde dans sa collerette métallique (façon bargraph CP5176).
+fn peindre_led_ronde(img: &mut Image, rep: u32, cx: f32, cy: f32, r: f32, couleur: Couleur, allumee: bool) {
+    img.disque(
+        Disque::plein([cx, cy], r + 1.3, Couleur([22, 26, 32, 235]), rep),
+        Melange::Normal,
+    );
+    let c_corps = if allumee {
+        couleur
+    } else {
+        Couleur([
+            (couleur.0[0] as f32 * 0.20) as u8,
+            (couleur.0[1] as f32 * 0.20) as u8,
+            (couleur.0[2] as f32 * 0.20) as u8,
+            235,
+        ])
+    };
+    img.disque(Disque::plein([cx, cy], r, c_corps, rep), Melange::Normal);
+    if allumee {
+        img.disque(
+            Disque::plein([cx, cy], r * 2.1, couleur.alpha(0.24), rep),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein(
+                [cx - r * 0.30, cy - r * 0.30],
+                (r * 0.34).max(0.8),
+                Couleur([255, 255, 255, 210]),
+                rep,
+            ),
+            Melange::Normal,
+        );
+    }
+}
+
+/// Module Tonalité façon série 500 (Sound Skulptor CP5176) :
+/// façade bleu-ardoise anodisée + 4 vis cruciformes, deux fenêtres OLED matricielles LED
+/// (Tonalité globale + Note fondamentale), bouton-poussoir rond blanc rétroéclairé RAZ,
+/// accordeur à LED rondes vert/jaune/rouge et rampe chromatique 12 LED.
+#[allow(clippy::too_many_arguments)]
+fn peindre_tonalite_rack500(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    trame: Option<&TrameAnalyse>,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    sprites: &JeuSpritesHifi,
+) -> GeometrieTonalite {
+    let mut geo = GeometrieTonalite::default();
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+
+    // Façade série 500 + 4 vis cruciformes
+    peindre_sprite(img, rep, sprites.facade_rack500, z, 1.0);
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur::TRANSPARENT,
+        if clair {
+            Couleur([126, 138, 152, 220])
+        } else {
+            Couleur([68, 86, 106, 230])
+        },
+        1.0,
+    );
+    let d_vis = 10.5;
+    let m_vis = 5.0;
+    for zv in [
+        Zone::new(z.x + m_vis, z.y + m_vis, d_vis, d_vis),
+        Zone::new(z.droite() - m_vis - d_vis, z.y + m_vis, d_vis, d_vis),
+        Zone::new(z.x + m_vis, z.bas() - m_vis - d_vis, d_vis, d_vis),
+        Zone::new(z.droite() - m_vis - d_vis, z.bas() - m_vis - d_vis, d_vis, d_vis),
+    ] {
+        peindre_sprite(img, rep, sprites.vis_cruciforme, zv, 0.94);
+    }
+
+    let c_serig = if clair {
+        Couleur([24, 34, 46, 240])
+    } else {
+        Couleur([232, 240, 248, 240])
+    };
+    let c_vert = Couleur([58, 226, 128, 255]);
+    let c_jaune = Couleur([244, 196, 52, 255]);
+    let c_rouge = Couleur([238, 66, 56, 255]);
+    let c_led_blanc = Couleur([232, 240, 248, 245]);
+
+    let ri = Zone::new(z.x + 17.0, z.y + 6.0, (z.l - 34.0).max(96.0), (z.h - 12.0).max(46.0));
+    let gap = 6.0;
+    let h_chroma = (ri.h * 0.34).clamp(28.0, 42.0);
+    let h_haut = (ri.h - h_chroma - gap).max(34.0);
+    let w_g = ((ri.l - gap) * 0.50).floor();
+    let w_d = (ri.l - gap - w_g).max(48.0);
+    let z_ton = Zone::new(ri.x, ri.y, w_g, h_haut);
+    let z_note = Zone::new(ri.x + w_g + gap, ri.y, w_d, h_haut);
+    let z_chroma = Zone::new(ri.x, ri.y + h_haut + gap, ri.l, h_chroma);
+
+    // 1. Fenêtre OLED Tonalité globale + bouton-poussoir rond blanc lumineux RAZ (façon Sound Skulptor)
+    cadre_arrondi(
+        img,
+        rep,
+        z_ton,
+        Couleur([7, 10, 14, 255]),
+        if clair { Couleur([82, 92, 104, 220]) } else { Couleur([42, 54, 68, 230]) },
+        1.2,
+        3.5,
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        "TONALITÉ",
+        &theme.police_sans,
+        7.0,
+        700.0,
+        z_ton.x + 6.0,
+        z_ton.y + 4.0,
+        c_vert,
+        densite,
+    );
+
+    // Bouton-poussoir rond blanc rétroéclairé RAZ en haut à droite de la fenêtre Tonalité
+    let r_raz = 7.5;
+    let cx_raz = z_ton.droite() - 14.0;
+    let cy_raz = z_ton.y + 11.0;
+    let z_raz = Zone::new(cx_raz - r_raz - 2.0, cy_raz - r_raz - 2.0, (r_raz + 2.0) * 2.0, (r_raz + 2.0) * 2.0);
+    let surv_raz = sur(z_raz);
+    img.disque(
+        Disque::plein([cx_raz, cy_raz], r_raz + 1.5, Couleur([24, 28, 34, 240]), rep),
+        Melange::Normal,
+    );
+    img.disque(
+        Disque::plein(
+            [cx_raz, cy_raz],
+            r_raz,
+            if surv_raz { Couleur([255, 255, 255, 255]) } else { Couleur([232, 236, 242, 245]) },
+            rep,
+        ),
+        Melange::Normal,
+    );
+    texte_centre(
+        toile,
+        img,
+        rep,
+        "R",
+        &theme.police_mono,
+        7.0,
+        800.0,
+        Zone::new(cx_raz - r_raz, cy_raz - r_raz, r_raz * 2.0, r_raz * 2.0),
+        Couleur([18, 22, 28, 255]),
+        densite,
+    );
+    geo.bouton_raz = z_raz;
+
+    let txt_ton = trame
+        .and_then(|t| t.tonalite_morceau)
+        .map(|t| t.libelle_fr().to_uppercase())
+        .unwrap_or_else(|| "ANALYSE...".to_string());
+    let pas_t = if z_ton.h >= 56.0 { 1.85 } else { 1.45 };
+    peindre_texte_dot_matrix(
+        img,
+        rep,
+        &txt_ton,
+        z_ton.x + 8.0,
+        z_ton.y + (z_ton.h * 0.44).max(16.0),
+        pas_t,
+        c_led_blanc,
+        0.55,
+        z_ton.l - 16.0,
+    );
+
+    // 2. Fenêtre OLED Note fondamentale + bargraph accordeur à 9 LED rondes (rouge/jaune/vert)
+    cadre_arrondi(
+        img,
+        rep,
+        z_note,
+        Couleur([7, 10, 14, 255]),
+        if clair { Couleur([82, 92, 104, 220]) } else { Couleur([42, 54, 68, 230]) },
+        1.2,
+        3.5,
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        "FONDAMENTALE",
+        &theme.police_sans,
+        7.0,
+        700.0,
+        z_note.x + 6.0,
+        z_note.y + 4.0,
+        c_jaune,
+        densite,
+    );
+    let note_inst = trame.and_then(|t| t.note_instantanee);
+    let txt_note = note_inst
+        .map(|n| format!("{}  {:+.0}C", n.libelle_fr().to_uppercase(), n.cents))
+        .unwrap_or_else(|| "--".to_string());
+    peindre_texte_dot_matrix(
+        img,
+        rep,
+        &txt_note,
+        z_note.x + 8.0,
+        z_note.y + (z_note.h * 0.36).max(15.0),
+        1.65,
+        c_jaune,
+        0.55,
+        z_note.l - 16.0,
+    );
+
+    // 9 LED rondes d'accordeur (-50 .. 0 .. +50 cents)
+    let nb_leds = 9usize;
+    let y_leds = z_note.bas() - 9.0;
+    let pas_l = ((z_note.l - 20.0) / (nb_leds - 1) as f32).max(6.0);
+    let idx_actif = note_inst.map(|n| {
+        let t = ((n.cents + 50.0) / 100.0).clamp(0.0, 1.0);
+        (t * (nb_leds - 1) as f32).round() as usize
+    });
+    for i in 0..nb_leds {
+        let lx = z_note.x + 10.0 + i as f32 * pas_l;
+        let dist_c = (i as i32 - 4).abs();
+        let col = if dist_c == 0 {
+            c_vert
+        } else if dist_c <= 2 {
+            c_jaune
+        } else {
+            c_rouge
+        };
+        peindre_led_ronde(img, rep, lx, y_leds, 2.7, col, idx_actif == Some(i));
+    }
+
+    // 3. Rampe chromatique 12 demi-tons à LED rondes (façon bargraph CP5176)
+    let chroma = trame.map(|t| t.chroma).unwrap_or([0.0; 12]);
+    let tonalite = trame.and_then(|t| t.tonalite_morceau);
+    let note_cls = note_inst.map(|n| n.classe as usize);
+    let pas_c = z_chroma.l / 12.0;
+    let r_led_c = (pas_c * 0.22).clamp(2.4, 4.4);
+    let y_led_c = z_chroma.y + (z_chroma.h - 12.0) * 0.45;
+    for i in 0..12 {
+        let cx = z_chroma.x + (i as f32 + 0.5) * pas_c;
+        let val = chroma[i].clamp(0.0, 1.0);
+        let est_note = note_cls == Some(i);
+        let est_ton = tonalite.is_some_and(|t| t.tonique as usize == i);
+        let dans_g = tonalite.is_some_and(|t| t.est_dans_gamme(i as u8));
+        let col = if est_note {
+            c_rouge
+        } else if est_ton {
+            c_vert
+        } else if dans_g {
+            c_jaune
+        } else {
+            c_vert
+        };
+        peindre_led_ronde(img, rep, cx, y_led_c, r_led_c, col, est_note || est_ton || val > 0.35);
+        let lbl = if pas_c >= 24.0 { NOTES_FR[i] } else { NOTES_INTL[i] };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            lbl,
+            &theme.police_mono,
+            if pas_c >= 24.0 { 7.2 } else { 6.4 },
+            if est_ton || est_note { 700.0 } else { 500.0 },
+            Zone::new(cx - pas_c * 0.5, z_chroma.bas() - 12.0, pas_c, 11.0),
+            if est_note || est_ton { theme.accent } else { c_serig.alpha(0.86) },
+            densite,
+        );
     }
 
     geo

@@ -3,11 +3,14 @@
 //! VU-mètre analogique de réduction de gain (GR) et goniomètre / corrélateur de phase stéréo.
 
 use crate::dessin::{
-    cadre, ligne, lueur_rect, onglet_minimal, rect, texte, texte_centre, Zone,
+    cadre, cadre_arrondi, ligne, lueur_rect, onglet_minimal, rect, texte, texte_centre, Zone,
 };
-use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
+use crate::hifi_pbr::{peindre_sprite, JeuSpritesHifi};
+use crate::theme::{
+    DispositionCompresseur, DispositionStereo, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
+};
 use binamp_audio::{courbe_compresseur, PresetCompresseur, ReglageEffets, TrameAnalyse};
-use toile::{Couleur, Disque, Image, Melange, Toile};
+use toile::{Couleur, Disque, Image, Melange, Texture, Toile};
 
 /// Potentiomètre d'effet actuellement saisi au glisser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,6 +336,7 @@ fn peindre_potentiometre(
 /// Peint le corps interne du rack Compresseur : bandeau presets, graphe courbe de transfert Dyn3,
 /// VU-mètre analogique GR et 7 potentiomètres rotatifs (Seuil, Ratio, Attaque, Relâch., Knee, Gain, Mix).
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub fn peindre_corps_compresseur(
     toile: &mut Toile,
     img: &mut Image,
@@ -344,9 +348,30 @@ pub fn peindre_corps_compresseur(
     survol: Option<[f32; 2]>,
     densite: f32,
     geo: &mut GeometrieEffets,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) {
     if z.l < 120.0 || z.h < 64.0 {
         return;
+    }
+    let theme_eff = theme.pour_module(ModuleSkin::Compresseur);
+    let theme = &theme_eff;
+    if theme.disposition_compresseur() == DispositionCompresseur::Studio1176 {
+        if let Some(sprites) = sprites_hifi {
+            peindre_compresseur_1176(
+                toile,
+                img,
+                rep,
+                theme,
+                z,
+                effets,
+                reduction_gain_db,
+                survol,
+                densite,
+                geo,
+                sprites,
+            );
+            return;
+        }
     }
 
     let comp = &effets.compresseur;
@@ -842,6 +867,7 @@ fn peindre_courbe_dyn3(
 /// Peint le corps interne du rack Imagerie Stéréo : goniomètre temps réel, corrélateur de phase
 /// `-1 · 0 · +1` et 3 potentiomètres rotatifs unifiés (`LARGEUR`, `MONO GRAVES`, `ESPACE`).
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub fn peindre_corps_spatial(
     toile: &mut Toile,
     img: &mut Image,
@@ -853,9 +879,20 @@ pub fn peindre_corps_spatial(
     survol: Option<[f32; 2]>,
     densite: f32,
     geo: &mut GeometrieEffets,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) {
     if z.l < 110.0 || z.h < 54.0 {
         return;
+    }
+    let theme_eff = theme.pour_module(ModuleSkin::Stereo);
+    let theme = &theme_eff;
+    if theme.disposition_stereo() == DispositionStereo::Rack500 {
+        if let Some(sprites) = sprites_hifi {
+            peindre_spatial_rack500(
+                toile, img, rep, theme, z, effets, trame, survol, densite, geo, sprites,
+            );
+            return;
+        }
     }
 
     let sp = &effets.spatial;
@@ -1193,4 +1230,603 @@ pub fn molette_rack_effets(
         }
     }
     None
+}
+
+/* ——— Rendus photoréalistes Hi-Fi : Universal Audio 1176LN & modules série 500 ——— */
+
+/// Peint un potentiomètre photoréaliste (sprite PBR) avec couronne de points blancs sérigraphiés,
+/// aiguille/point indicateur dynamique sur 270°, étiquette supérieure et valeur chiffrée dessous.
+#[allow(clippy::too_many_arguments)]
+fn peindre_knob_pbr(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    sprite: Texture,
+    z: Zone,
+    nom: &str,
+    valeur: &str,
+    norm: f32,
+    c_serig: Couleur,
+    c_repere: Couleur,
+    nb_points: usize,
+    survol: bool,
+    densite: f32,
+) {
+    if z.l < 26.0 || z.h < 34.0 {
+        return;
+    }
+    let h_lbl = 10.0;
+    let h_val = 10.0;
+    let y_lbl = z.y;
+    let y_val = z.bas() - h_val;
+    let h_zone_k = (y_val - (y_lbl + h_lbl)).max(16.0);
+    let serre = h_zone_k < 36.0;
+    let diam = (z.l * 0.86)
+        .min(h_zone_k * if serre { 0.76 } else { 0.88 })
+        .clamp(20.0, 68.0);
+    let cx = z.x + z.l * 0.5;
+    let cy = y_lbl + h_lbl + h_zone_k * 0.5;
+
+    // Couronne de points blancs sérigraphiés (style 1176LN / Sound Skulptor), sans toucher les libellés
+    let a_min = 135.0_f32.to_radians();
+    let a_span = 270.0_f32.to_radians();
+    let r_pts = diam * 0.46 + if serre { 1.6 } else { 2.6 };
+    if nb_points >= 3 && diam >= 22.0 {
+        for i in 0..nb_points {
+            let t = i as f32 / (nb_points - 1) as f32;
+            let a = a_min + t * a_span;
+            let grand = i == 0 || i == nb_points - 1 || i == nb_points / 2;
+            img.disque(
+                Disque::plein(
+                    [cx + a.cos() * r_pts, cy + a.sin() * r_pts],
+                    if serre {
+                        if grand { 1.0 } else { 0.7 }
+                    } else if grand {
+                        1.45
+                    } else {
+                        0.95
+                    },
+                    c_serig.alpha(if grand { 0.88 } else { 0.55 }),
+                    rep,
+                ),
+                Melange::Normal,
+            );
+        }
+    }
+
+    // Sprite PBR du potentiomètre
+    let z_k = Zone::new(cx - diam * 0.5, cy - diam * 0.5, diam, diam);
+    peindre_sprite(img, rep, sprite, z_k, 1.0);
+
+    // Repère rotatif blanc/accent sur le capuchon
+    let a_val = a_min + norm.clamp(0.0, 1.0) * a_span;
+    let r_in = diam * 0.08;
+    let r_out = diam * 0.34;
+    let col_aig = if survol { theme.accent } else { c_repere };
+    ligne(
+        img,
+        rep,
+        cx + a_val.cos() * r_in,
+        cy + a_val.sin() * r_in,
+        cx + a_val.cos() * r_out,
+        cy + a_val.sin() * r_out,
+        col_aig,
+        2.0,
+    );
+    img.disque(
+        Disque::plein(
+            [cx + a_val.cos() * (diam * 0.31), cy + a_val.sin() * (diam * 0.31)],
+            1.4,
+            col_aig,
+            rep,
+        ),
+        Melange::Normal,
+    );
+
+    // Étiquette supérieure et valeur inférieure
+    texte_centre(
+        toile,
+        img,
+        rep,
+        nom,
+        &theme.police_sans,
+        if z.l >= 56.0 { 7.4 } else { 6.5 },
+        700.0,
+        Zone::new(z.x - 4.0, y_lbl, z.l + 8.0, h_lbl),
+        if survol { theme.accent } else { c_serig },
+        densite,
+    );
+    texte_centre(
+        toile,
+        img,
+        rep,
+        valeur,
+        &theme.police_mono,
+        6.9,
+        600.0,
+        Zone::new(z.x - 4.0, y_val, z.l + 8.0, h_val),
+        if survol { theme.accent } else { c_serig.alpha(0.84) },
+        densite,
+    );
+}
+
+/// Peint les 4 vis cruciformes (Phillips) 3D aux coins d'une façade de rack 19" / série 500.
+fn peindre_vis_coins(img: &mut Image, rep: u32, sprites: &JeuSpritesHifi, z: Zone) {
+    let d = 10.5;
+    let m = 5.0;
+    let coins = [
+        Zone::new(z.x + m, z.y + m, d, d),
+        Zone::new(z.droite() - m - d, z.y + m, d, d),
+        Zone::new(z.x + m, z.bas() - m - d, d, d),
+        Zone::new(z.droite() - m - d, z.bas() - m - d, d, d),
+    ];
+    for zv in coins {
+        peindre_sprite(img, rep, sprites.vis_cruciforme, zv, 0.94);
+    }
+}
+
+/// Compresseur photoréaliste façon Universal Audio 1176LN :
+/// façade aluminium noir brossé + 4 vis cruciformes, 2 gros knobs bakélite flûtés à capuchon alu
+/// (SEUIL & GAIN), 2 petits knobs empilés (ATTAQUE & RELÂCH.), 2 petits knobs (KNEE & MIX),
+/// colonne de 4 boutons-poussoirs noirs RATIO (20/12/8/4), et vrai VU-mètre analogique vintage
+/// rétroéclairé crème/ambre avec aiguille mécanique temps réel.
+#[allow(clippy::too_many_arguments)]
+fn peindre_compresseur_1176(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    effets: &ReglageEffets,
+    reduction_gain_db: f32,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    geo: &mut GeometrieEffets,
+    sprites: &JeuSpritesHifi,
+) {
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+
+    // 1. Façade brossée 1176LN + vis cruciformes réalistes aux 4 coins
+    peindre_sprite(img, rep, sprites.facade_1176, z, 1.0);
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur::TRANSPARENT,
+        if clair {
+            Couleur([132, 138, 146, 220])
+        } else {
+            Couleur([52, 56, 66, 230])
+        },
+        1.0,
+    );
+    peindre_vis_coins(img, rep, sprites, z);
+
+    let c_serig = if clair {
+        Couleur([28, 32, 38, 240])
+    } else {
+        Couleur([232, 234, 240, 235])
+    };
+    let c_rep = Couleur([248, 250, 255, 245]);
+
+    let ri = Zone::new(z.x + 17.0, z.y + 5.0, (z.l - 34.0).max(110.0), (z.h - 10.0).max(56.0));
+    let c = &effets.compresseur;
+    let actif = c.actif;
+
+    // 2. Fine rangée supérieure des 6 préréglages en boutons-poussoirs bakélite (NEUTRE .. LIMITEUR)
+    let h_pre = 16.0;
+    let gap_p = 3.0;
+    let bw_p = ((ri.l - 5.0 * gap_p) / 6.0).floor().max(26.0);
+    let preset_courant = c.preset;
+    for (i, &preset) in PresetCompresseur::TOUS.iter().enumerate() {
+        let zp = Zone::new(ri.x + i as f32 * (bw_p + gap_p), ri.y, bw_p, h_pre);
+        let sel = preset_courant == Some(preset);
+        let fond_p = if sel {
+            Couleur([16, 18, 22, 255])
+        } else if clair {
+            Couleur([168, 174, 182, 230])
+        } else {
+            Couleur([34, 37, 44, 240])
+        };
+        let bord_p = if sel || sur(zp) {
+            theme.accent
+        } else if clair {
+            Couleur([116, 122, 132, 220])
+        } else {
+            Couleur([68, 74, 86, 220])
+        };
+        cadre_arrondi(img, rep, zp, fond_p, bord_p, 1.0, 2.0);
+        texte_centre(
+            toile,
+            img,
+            rep,
+            preset.etiquette(),
+            &theme.police_mono,
+            7.0,
+            if sel { 700.0 } else { 600.0 },
+            zp,
+            if sel {
+                theme.accent
+            } else if sur(zp) {
+                if clair { Couleur([14, 16, 20, 255]) } else { Couleur([245, 246, 250, 255]) }
+            } else {
+                c_serig.alpha(0.82)
+            },
+            densite,
+        );
+        geo.comp_presets[i] = (zp, preset);
+    }
+
+    // 3. Corps 1176LN : [ SEUIL | GAIN | ATT/REL | KNEE/MIX | RATIO | VU-MÈTRE AMBRE ]
+    let y_corps = ri.y + h_pre + 5.0;
+    let h_corps = (ri.bas() - y_corps).max(46.0);
+    let tres_compact = ri.l < 380.0;
+
+    // Largeurs proportionnées fidèles à la silhouette 1176LN
+    let w_vu = (ri.l * if tres_compact { 0.28 } else { 0.26 }).clamp(82.0, 188.0);
+    let w_ratio = (ri.l * 0.085).clamp(28.0, 44.0);
+    let w_rest = (ri.l - w_vu - w_ratio - 14.0).max(120.0);
+    // 2 gros knobs (52 % du restant) + 2 colonnes de petits knobs (48 % du restant)
+    let w_gros = (w_rest * 0.27).clamp(44.0, 96.0);
+    let w_col_petit = ((w_rest - 2.0 * w_gros - 10.0) * 0.5).clamp(32.0, 74.0);
+
+    let x_seuil = ri.x;
+    let x_gain = x_seuil + w_gros + 3.0;
+    let x_col1 = x_gain + w_gros + 5.0;
+    let x_col2 = x_col1 + w_col_petit + 3.0;
+    let x_ratio = (x_col2 + w_col_petit + 5.0).min(ri.droite() - w_vu - w_ratio - 6.0);
+    let x_vu = ri.droite() - w_vu;
+
+    // 3a. Deux gros knobs 1176LN (SEUIL = INPUT, GAIN = OUTPUT)
+    let z_seuil = Zone::new(x_seuil, y_corps, w_gros, h_corps);
+    let z_gain = Zone::new(x_gain, y_corps, w_gros, h_corps);
+    peindre_knob_pbr(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites.knob_1176_grand,
+        z_seuil,
+        "SEUIL",
+        &format!("{:+.0}dB", c.seuil_db),
+        valeur_norm_effet(effets, CurseurEffetActif::CompSeuil),
+        c_serig,
+        c_rep,
+        11,
+        sur(z_seuil),
+        densite,
+    );
+    geo.curseurs.push((z_seuil, CurseurEffetActif::CompSeuil));
+
+    peindre_knob_pbr(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites.knob_1176_grand,
+        z_gain,
+        "GAIN",
+        &format!("{:+.1}dB", c.gain_db),
+        valeur_norm_effet(effets, CurseurEffetActif::CompGain),
+        c_serig,
+        c_rep,
+        11,
+        sur(z_gain),
+        densite,
+    );
+    geo.curseurs.push((z_gain, CurseurEffetActif::CompGain));
+
+    // 3b. Deux colonnes de petits knobs 1176 empilés (ATTAQUE/RELÂCH. puis KNEE/MIX)
+    let h_demi = ((h_corps - 2.0) * 0.5).max(34.0);
+    let petits: &[(Zone, &str, String, CurseurEffetActif)] = &[
+        (
+            Zone::new(x_col1, y_corps, w_col_petit, h_demi),
+            "ATTAQ.",
+            format!("{:.0}ms", c.attaque_ms),
+            CurseurEffetActif::CompAttaque,
+        ),
+        (
+            Zone::new(x_col1, y_corps + h_demi + 2.0, w_col_petit, h_demi),
+            "RELÂCH.",
+            format!("{:.0}ms", c.relachement_ms),
+            CurseurEffetActif::CompRelachement,
+        ),
+        (
+            Zone::new(x_col2, y_corps, w_col_petit, h_demi),
+            "KNEE",
+            format!("{:.0}dB", c.knee_db),
+            CurseurEffetActif::CompKnee,
+        ),
+        (
+            Zone::new(x_col2, y_corps + h_demi + 2.0, w_col_petit, h_demi),
+            "MIX",
+            format!("{:.0}%", c.mix * 100.0),
+            CurseurEffetActif::CompMix,
+        ),
+    ];
+    for (zk, nom, val, cur) in petits {
+        peindre_knob_pbr(
+            toile,
+            img,
+            rep,
+            theme,
+            sprites.knob_1176_petit,
+            *zk,
+            nom,
+            val,
+            valeur_norm_effet(effets, *cur),
+            c_serig,
+            c_rep,
+            7,
+            sur(*zk),
+            densite,
+        );
+        geo.curseurs.push((*zk, *cur));
+    }
+
+    // 3c. Colonne verticale de 4 boutons-poussoirs bakélite RATIO (20 / 12 / 8 / 4) fidèle au 1176
+    let z_ratio = Zone::new(x_ratio, y_corps, w_ratio, h_corps);
+    texte_centre(
+        toile,
+        img,
+        rep,
+        "RATIO",
+        &theme.police_sans,
+        6.8,
+        700.0,
+        Zone::new(z_ratio.x - 4.0, z_ratio.y, z_ratio.l + 8.0, 10.0),
+        if sur(z_ratio) { theme.accent } else { c_serig },
+        densite,
+    );
+    let ratios = [20.0_f32, 12.0, 8.0, 4.0];
+    let y_r0 = z_ratio.y + 12.0;
+    let h_r_dispo = (z_ratio.h - 22.0).max(32.0);
+    let h_btn_r = (h_r_dispo / 4.0 - 2.0).max(6.0);
+    // Quel cran est le plus proche du ratio courant ?
+    let idx_sel = ratios
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| ((*a - c.ratio).abs()).total_cmp(&((*b - c.ratio).abs())))
+        .map(|(i, _)| i)
+        .unwrap_or(3);
+    for (i, &r_val) in ratios.iter().enumerate() {
+        let yr = y_r0 + i as f32 * (h_btn_r + 2.0);
+        let z_touche = Zone::new(z_ratio.x + z_ratio.l * 0.44, yr, z_ratio.l * 0.50, h_btn_r);
+        let enfonce = i == idx_sel;
+        cadre(
+            img,
+            rep,
+            z_touche,
+            if enfonce {
+                Couleur([10, 12, 16, 255])
+            } else {
+                Couleur([32, 35, 42, 255])
+            },
+            if enfonce {
+                theme.accent
+            } else {
+                Couleur([78, 84, 96, 220])
+            },
+            1.0,
+        );
+        if !enfonce {
+            ligne(
+                img,
+                rep,
+                z_touche.x + 1.0,
+                z_touche.y + 1.0,
+                z_touche.droite() - 1.0,
+                z_touche.y + 1.0,
+                Couleur([140, 146, 158, 120]),
+                1.0,
+            );
+        }
+        texte(
+            toile,
+            img,
+            rep,
+            &format!("{:.0}", r_val),
+            &theme.police_mono,
+            6.8,
+            if enfonce { 700.0 } else { 500.0 },
+            z_ratio.x,
+            yr + (h_btn_r - 8.0) * 0.5,
+            if enfonce { theme.accent } else { c_serig.alpha(0.84) },
+            densite,
+        );
+    }
+    texte_centre(
+        toile,
+        img,
+        rep,
+        &format!("{:.1}:1", c.ratio),
+        &theme.police_mono,
+        6.5,
+        600.0,
+        Zone::new(z_ratio.x - 4.0, z_ratio.bas() - 10.0, z_ratio.l + 8.0, 10.0),
+        c_serig.alpha(0.80),
+        densite,
+    );
+    geo.curseurs.push((z_ratio, CurseurEffetActif::CompRatio));
+
+    // 3d. VRAI VU-MÈTRE ANALOGIQUE RÉTROÉCLAIRÉ AMBRE 1176LN + aiguille mécanique temps réel
+    let h_vu = (h_corps * 0.78).min(w_vu * 0.66).clamp(48.0, 112.0);
+    let y_vu = y_corps + (h_corps - h_vu) * 0.44;
+    let z_vu = Zone::new(x_vu, y_vu, w_vu, h_vu);
+    peindre_sprite(img, rep, sprites.vu_1176, z_vu, 1.0);
+
+    // Aiguille mécanique noire + ombre portée sur le cadran crème rétroéclairé
+    // Au repos (GR = 0 dB) l'aiguille pointe vers le 0 VU (71 % à droite) et recule vers -20 dB en compression !
+    let gr = if actif { reduction_gain_db.abs().clamp(0.0, 20.0) } else { 0.0 };
+    let t_aig = (0.71 - (gr / 20.0) * 0.68).clamp(0.03, 0.94);
+    let a_min = -std::f32::consts::PI * 0.66;
+    let a_max = -std::f32::consts::PI * 0.34;
+    let a_aig = a_min + t_aig * (a_max - a_min);
+    let cx_piv = z_vu.x + z_vu.l * 0.5;
+    let cy_piv = z_vu.y + z_vu.h * 1.18;
+    let r_aig_bas = z_vu.h * 0.34;
+    let r_aig_haut = z_vu.h * 0.98;
+    let p_bas = [cx_piv + a_aig.cos() * r_aig_bas, cy_piv + a_aig.sin() * r_aig_bas];
+    let p_haut = [cx_piv + a_aig.cos() * r_aig_haut, cy_piv + a_aig.sin() * r_aig_haut];
+    // Ombre douce de l'aiguille sur le cadran
+    ligne(
+        img,
+        rep,
+        p_bas[0] + 1.5,
+        p_bas[1] + 1.8,
+        p_haut[0] + 1.5,
+        p_haut[1] + 1.8,
+        Couleur([54, 38, 16, 70]),
+        2.0,
+    );
+    // Aiguille fine noire
+    ligne(img, rep, p_bas[0], p_bas[1], p_haut[0], p_haut[1], Couleur([18, 16, 14, 245]), 1.5);
+
+    // Sérigraphie sous le VU-mètre (façon 1176LN LIMITING AMPLIFIER)
+    let lbl_vu = if actif && gr > 0.1 {
+        format!("1176LN  ·  GR -{:.1} dB", gr)
+    } else {
+        "1176LN LIMITING AMP".to_string()
+    };
+    texte_centre(
+        toile,
+        img,
+        rep,
+        &lbl_vu,
+        &theme.police_mono,
+        6.8,
+        700.0,
+        Zone::new(z_vu.x, z_vu.bas() + 2.0, z_vu.l, 11.0),
+        c_serig.alpha(0.88),
+        densite,
+    );
+}
+
+/// Imagerie Stéréo photoréaliste façon module série 500 Sound Skulptor (CP554 / CP4500) :
+/// façade bleu-ardoise anodisé brossé, 4 vis cruciformes, boîtier de goniomètre encastré noir,
+/// gros knob rouge studio (LARGEUR) et deux knobs bakélite/alu (MONO GRAVES & ESPACE).
+#[allow(clippy::too_many_arguments)]
+fn peindre_spatial_rack500(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    effets: &ReglageEffets,
+    trame: Option<&TrameAnalyse>,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    geo: &mut GeometrieEffets,
+    sprites: &JeuSpritesHifi,
+) {
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+
+    // 1. Façade bleu-ardoise anodisé série 500 + 4 vis cruciformes
+    peindre_sprite(img, rep, sprites.facade_rack500, z, 1.0);
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur::TRANSPARENT,
+        if clair {
+            Couleur([126, 138, 152, 220])
+        } else {
+            Couleur([68, 86, 106, 230])
+        },
+        1.0,
+    );
+    peindre_vis_coins(img, rep, sprites, z);
+
+    let c_serig = if clair {
+        Couleur([24, 34, 46, 240])
+    } else {
+        Couleur([232, 240, 248, 240])
+    };
+    let c_rep = Couleur([248, 250, 255, 245]);
+
+    let ri = Zone::new(z.x + 17.0, z.y + 6.0, (z.l - 34.0).max(96.0), (z.h - 12.0).max(46.0));
+    let s = &effets.spatial;
+
+    // 2. À gauche : boîtier noir moulé 3D encastrant le goniomètre Lissajous & corrélateur
+    let w_gonio = (ri.l * 0.34).clamp(64.0, 146.0);
+    let z_gonio_boite = Zone::new(ri.x, ri.y, w_gonio, ri.h);
+    cadre_arrondi(
+        img,
+        rep,
+        z_gonio_boite,
+        Couleur([12, 15, 20, 255]),
+        if clair {
+            Couleur([82, 92, 104, 230])
+        } else {
+            Couleur([16, 20, 26, 245])
+        },
+        2.0,
+        4.0,
+    );
+    peindre_goniometre(
+        toile,
+        img,
+        rep,
+        theme,
+        z_gonio_boite.retrait(3.0),
+        trame,
+        theme.accent,
+        s.actif,
+        densite,
+    );
+
+    // 3. À droite : 3 knobs série 500 (rouge studio LARGEUR + 2 noirs/alu MONO GRAVES & ESPACE)
+    let x_k = z_gonio_boite.droite() + 8.0;
+    let w_k = (ri.droite() - x_k).max(90.0);
+    let col = (w_k / 3.0).floor();
+    let commandes: &[(usize, Texture, &str, String, CurseurEffetActif)] = &[
+        (
+            0,
+            sprites.knob_skulptor_rouge,
+            "LARGEUR",
+            format!("{:.0}%", s.largeur * 100.0),
+            CurseurEffetActif::SpatialLargeur,
+        ),
+        (
+            1,
+            sprites.knob_skulptor_noir,
+            "MONO GRAV.",
+            if s.mono_basses_hz < 1.0 {
+                "OFF".to_string()
+            } else {
+                format!("{:.0}Hz", s.mono_basses_hz)
+            },
+            CurseurEffetActif::SpatialMonoBasses,
+        ),
+        (
+            2,
+            sprites.knob_skulptor_noir,
+            "ESPACE",
+            format!("{:.0}%", s.espace * 100.0),
+            CurseurEffetActif::SpatialEspace,
+        ),
+    ];
+    for (idx, sprite, nom, val, cur) in commandes {
+        let zk = Zone::new(x_k + *idx as f32 * col, ri.y, col, ri.h);
+        peindre_knob_pbr(
+            toile,
+            img,
+            rep,
+            theme,
+            *sprite,
+            zk,
+            nom,
+            val,
+            valeur_norm_effet(effets, *cur),
+            c_serig,
+            c_rep,
+            9,
+            sur(zk),
+            densite,
+        );
+        geo.curseurs.push((zk, *cur));
+    }
 }

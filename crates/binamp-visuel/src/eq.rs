@@ -5,8 +5,11 @@ use crate::dessin::{
     bouton_texte, cadre, cadre_arrondi, ligne, lueur_rect, onglet_minimal, rect, rect_arrondi,
     texte_centre, texte_droite, tronquer, Zone,
 };
+use crate::hifi_pbr::{peindre_sprite, JeuSpritesHifi};
 use crate::metal::peindre_ecran_verre_hifi;
-use crate::theme::{melanger, BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
+use crate::theme::{
+    melanger, BudgetGraphique, DispositionEq, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
+};
 use binamp_audio::{courbe_reponse_eq, ModeBandesEq, ReglageEq, TrameAnalyse, NB_BANDES};
 use toile::{Couleur, Disque, Image, Melange, Toile};
 
@@ -67,6 +70,7 @@ pub fn peindre_egaliseur(
     trame: Option<&TrameAnalyse>,
     survol: Option<[f32; 2]>,
     densite: f32,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometrieEq {
     peindre_egaliseur_interne(
         toile,
@@ -81,6 +85,7 @@ pub fn peindre_egaliseur(
         survol,
         densite,
         true,
+        sprites_hifi,
     )
 }
 
@@ -103,7 +108,28 @@ pub fn peindre_egaliseur_interne(
     survol: Option<[f32; 2]>,
     densite: f32,
     afficher_bouton_actif: bool,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometrieEq {
+    let theme_eff = theme.pour_module(ModuleSkin::Egaliseur);
+    let theme = &theme_eff;
+    if theme.disposition_eq() == DispositionEq::BrikStage {
+        if let Some(sprites) = sprites_hifi {
+            return peindre_egaliseur_brik(
+                toile,
+                img,
+                rep,
+                theme,
+                z,
+                eq,
+                nom_preset,
+                presets_ouvert,
+                survol,
+                densite,
+                afficher_bouton_actif,
+                sprites,
+            );
+        }
+    }
     let mut geo = GeometrieEq::default();
     let pad = if afficher_bouton_actif {
         10.0
@@ -1166,4 +1192,336 @@ pub fn molette_egaliseur(
         }
     }
     None
+}
+
+/// Façade photoréaliste façon BRIK Equalizer Stage :
+/// plaque d'aluminium brossé horizontal, fentes noires profondes, faders cubiques 3D à rainure
+/// centrale et ombre portée (motorisés au changement de préréglage), gros knob cylindrique
+/// aluminium à droite pour le préampli, LED Power à gauche et sérigraphie fine des fréquences.
+#[allow(clippy::too_many_arguments)]
+fn peindre_egaliseur_brik(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    eq: &ReglageEq,
+    nom_preset: &str,
+    presets_ouvert: bool,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    afficher_bouton_actif: bool,
+    sprites: &JeuSpritesHifi,
+) -> GeometrieEq {
+    let mut geo = GeometrieEq::default();
+    if z.l < 150.0 || z.h < 90.0 {
+        return geo;
+    }
+
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+
+    // 1. Plaque aluminium brossé horizontal façon BRIK Equalizer Stage
+    peindre_sprite(img, rep, sprites.facade_brik, z, 1.0);
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur::TRANSPARENT,
+        if clair {
+            Couleur([142, 146, 152, 220])
+        } else {
+            Couleur([56, 60, 70, 220])
+        },
+        1.0,
+    );
+
+    let c_serig = if clair {
+        Couleur([58, 44, 52, 235]) // Sérigraphie prune/anthracite subtile fidèle au BRIK Silver
+    } else {
+        Couleur([212, 218, 228, 230])
+    };
+    let c_serig_doux = if clair {
+        Couleur([82, 76, 80, 200])
+    } else {
+        Couleur([156, 164, 178, 200])
+    };
+
+    let pad_x = 10.0;
+    let pad_y = 6.0;
+    let ri = Zone::new(z.x + pad_x, z.y + pad_y, (z.l - 2.0 * pad_x).max(120.0), (z.h - 2.0 * pad_y).max(70.0));
+
+    // 2. Barre supérieure intégrée à la façade brossée (RAZ, PRESETS, 5B|10B|20B + signature Equalizer Stage)
+    let h_outils = 19.0;
+    let mut bx = ri.x;
+    if afficher_bouton_actif {
+        let z_act = Zone::new(bx, ri.y, 44.0, h_outils);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            z_act,
+            if eq.actif { "ON" } else { "OFF" },
+            eq.actif,
+            sur(z_act),
+            true,
+            7.8,
+            densite,
+        );
+        geo.bouton_actif = z_act;
+        bx += 48.0;
+    }
+
+    let z_raz = Zone::new(bx, ri.y, 34.0, h_outils);
+    bouton_texte(toile, img, rep, theme, z_raz, "RAZ", false, sur(z_raz), true, 7.6, densite);
+    geo.bouton_raz = z_raz;
+    bx += 38.0;
+
+    let w_pre = (ri.l * 0.28).clamp(84.0, 146.0);
+    let z_pre = Zone::new(bx, ri.y, w_pre, h_outils);
+    let lbl_pre = format!("{} ▾", tronquer(nom_preset, 11));
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        z_pre,
+        &lbl_pre,
+        presets_ouvert,
+        sur(z_pre),
+        true,
+        7.6,
+        densite,
+    );
+    geo.bouton_presets = z_pre;
+    bx += w_pre + 6.0;
+
+    let modes = [
+        (ModeBandesEq::Bandes5, "5B"),
+        (ModeBandesEq::Bandes10, "10B"),
+        (ModeBandesEq::Bandes20, "20B"),
+    ];
+    for (idx, (m, lbl)) in modes.into_iter().enumerate() {
+        let zm = Zone::new(bx, ri.y, 26.0, h_outils);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            zm,
+            lbl,
+            eq.mode_bandes == m,
+            sur(zm),
+            true,
+            7.4,
+            densite,
+        );
+        geo.boutons_mode_bandes[idx] = (zm, m);
+        bx += 28.0;
+    }
+
+    if ri.droite() - bx > 86.0 {
+        texte_droite(
+            toile,
+            img,
+            rep,
+            "Equalizer Stage",
+            &theme.police_sans,
+            9.2,
+            600.0,
+            Zone::new(bx + 4.0, ri.y + 2.0, ri.droite() - bx - 4.0, 15.0),
+            2.0,
+            c_serig,
+            densite,
+        );
+    }
+
+    // 3. Corps BRIK : [ LED Power à gauche ] [ Fentes noires + Faders cubiques 3D ] [ Gros knob alu PRÉ à droite ]
+    let y_corps = ri.y + h_outils + 7.0;
+    let h_corps = (ri.bas() - y_corps).max(46.0);
+    let h_lbl_bas = if h_corps >= 76.0 { 22.0 } else { 14.0 };
+    let h_fente = (h_corps - h_lbl_bas - 4.0).max(30.0);
+
+    // Colonne gauche : LED Power encastrée (comme sur le BRIK)
+    let w_led = if ri.l >= 340.0 { 30.0 } else { 0.0 };
+    if w_led > 1.0 {
+        let cx_l = ri.x + w_led * 0.44;
+        let cy_l = y_corps + h_fente * 0.72;
+        img.disque(
+            Disque::plein([cx_l, cy_l], 4.8, Couleur([24, 26, 30, 240]), rep),
+            Melange::Normal,
+        );
+        let c_led = if eq.actif {
+            theme.accent
+        } else {
+            Couleur([58, 62, 70, 220])
+        };
+        img.disque(Disque::plein([cx_l, cy_l], 3.2, c_led, rep), Melange::Normal);
+        if eq.actif {
+            img.disque(
+                Disque::plein([cx_l, cy_l], 7.5, theme.accent.alpha(0.24), rep),
+                Melange::Normal,
+            );
+        }
+        texte_centre(
+            toile,
+            img,
+            rep,
+            "Power",
+            &theme.police_sans,
+            6.8,
+            500.0,
+            Zone::new(ri.x - 4.0, cy_l + 8.0, w_led + 8.0, 11.0),
+            c_serig_doux,
+            densite,
+        );
+    }
+
+    // Colonne droite : GROS KNOB CYLINDRIQUE EN ALUMINIUM MASSIF pour PRÉAMPLI (fidèle au BRIK)
+    let w_knob_col = (ri.l * 0.145).clamp(48.0, 82.0);
+    let x_knob_col = ri.droite() - w_knob_col;
+    let diam_k = (w_knob_col * 0.88).min(h_fente * 0.82).clamp(36.0, 68.0);
+    let cx_k = x_knob_col + w_knob_col * 0.52;
+    let cy_k = y_corps + h_fente * 0.56;
+    let z_knob = Zone::new(cx_k - diam_k * 0.5, cy_k - diam_k * 0.5, diam_k, diam_k);
+
+    // Puits sombre sous le fût cylindrique + sprite PBR knob_brik_pre
+    peindre_sprite(img, rep, sprites.knob_brik_pre, z_knob, 1.0);
+    let norm_pre = ((eq.preampli_db + 12.0) / 24.0).clamp(0.0, 1.0);
+    let a_pre = (135.0 + norm_pre * 270.0).to_radians();
+    let rk = diam_k * 0.28;
+    let c_rep = if sur(z_knob) || eq.preampli_db.abs() > 0.25 {
+        theme.accent
+    } else if clair {
+        Couleur([46, 50, 56, 235])
+    } else {
+        Couleur([232, 236, 244, 235])
+    };
+    ligne(
+        img,
+        rep,
+        cx_k + a_pre.cos() * (rk * 0.32),
+        cy_k + a_pre.sin() * (rk * 0.32),
+        cx_k + a_pre.cos() * (rk * 0.92),
+        cy_k + a_pre.sin() * (rk * 0.92),
+        c_rep,
+        2.0,
+    );
+    let lbl_pre_val = if sur(z_knob) || eq.preampli_db.abs() > 0.2 {
+        format!("{:+.1}dB", eq.preampli_db)
+    } else {
+        "GAIN".to_string()
+    };
+    texte_centre(
+        toile,
+        img,
+        rep,
+        &lbl_pre_val,
+        &theme.police_mono,
+        7.2,
+        600.0,
+        Zone::new(x_knob_col, y_corps + h_fente + 3.0, w_knob_col, 12.0),
+        if sur(z_knob) { theme.accent } else { c_serig_doux },
+        densite,
+    );
+    // Zone interactive verticale pour glisser/molette sur le préampli
+    geo.piste_preampli = Zone::new(x_knob_col, y_corps, w_knob_col, h_fente);
+
+    // 4. Faders cubiques 3D BRIK dans leurs fentes noires profondes
+    let x_faders = ri.x + w_led + 4.0;
+    let w_faders = (x_knob_col - x_faders - 6.0).max(80.0);
+    let gains = eq.gains_actifs();
+    let nb = gains.len().max(1);
+    let freqs = eq.mode_bandes.frequences();
+    let pas_col = w_faders / nb as f32;
+    let l_fente = (pas_col * 0.16).clamp(3.2, 6.2);
+    let l_cap = (pas_col * 0.62).clamp(11.0, 24.0);
+    let h_cap = (l_cap * 1.46).clamp(18.0, 34.0);
+    let marge_cap = h_cap * 0.42;
+
+    geo.pistes_bandes = Vec::with_capacity(nb);
+    for (i, &g_db) in gains.iter().enumerate() {
+        let cx = x_faders + (i as f32 + 0.5) * pas_col;
+        let z_piste = Zone::new(
+            cx - pas_col * 0.46,
+            y_corps,
+            pas_col * 0.92,
+            h_fente,
+        );
+        geo.pistes_bandes.push(z_piste);
+
+        // Longue fente noire profonde (caractéristique visuelle du BRIK)
+        let z_fente = Zone::new(cx - l_fente * 0.5, y_corps + 2.0, l_fente, h_fente - 4.0);
+        rect_arrondi(img, rep, z_fente, Couleur([8, 10, 12, 255]), 1.2);
+        // Fin reflet clair sur le bord droit/bas de la fente usinée
+        ligne(
+            img,
+            rep,
+            z_fente.droite() + 0.6,
+            z_fente.y + 1.0,
+            z_fente.droite() + 0.6,
+            z_fente.bas() - 1.0,
+            if clair {
+                Couleur([255, 255, 255, 165])
+            } else {
+                Couleur([130, 138, 152, 70])
+            },
+            0.9,
+        );
+        // Discret repère 0 dB gravé de part et d'autre de la fente
+        let y_zero = y_corps + h_fente * 0.5;
+        let c_tick = c_serig_doux.alpha(0.45);
+        ligne(img, rep, cx - l_fente * 0.5 - 3.0, y_zero, cx - l_fente * 0.5 - 1.0, y_zero, c_tick, 1.0);
+        ligne(img, rep, cx + l_fente * 0.5 + 1.0, y_zero, cx + l_fente * 0.5 + 3.0, y_zero, c_tick, 1.0);
+
+        // Position verticale du capuchon cubique 3D (avec motorisation fluide déjà interpolée dans eq!)
+        let norm = ((g_db + 12.0) / 24.0).clamp(0.0, 1.0);
+        let y_centre_cap = y_corps + marge_cap + (1.0 - norm) * (h_fente - 2.0 * marge_cap).max(4.0);
+        let z_cap = Zone::new(cx - l_cap * 0.5, y_centre_cap - h_cap * 0.5, l_cap, h_cap);
+        peindre_sprite(img, rep, sprites.fader_brik, z_cap, 1.0);
+        // Fine lueur sur la rainure centrale si survolé ou non-nul
+        if sur(z_piste) || (eq.actif && g_db.abs() > 0.35) {
+            ligne(
+                img,
+                rep,
+                z_cap.x + l_cap * 0.18,
+                y_centre_cap,
+                z_cap.droite() - l_cap * 0.18,
+                y_centre_cap,
+                if sur(z_piste) { theme.accent } else { theme.accent.alpha(0.70) },
+                1.5,
+            );
+        }
+
+        // Fréquences sérigraphiées en bas en quinconce léger (comme sur la vraie photo du BRIK !)
+        if nb <= 10 || i % 2 == 0 {
+            let f_hz = freqs[i];
+            let lbl_f = if f_hz >= 1000.0 {
+                let k = f_hz / 1000.0;
+                if (k - k.round()).abs() < 0.05 {
+                    format!("{}K", k.round() as u32)
+                } else {
+                    format!("{:.1}K", k)
+                }
+            } else {
+                format!("{}Hz", f_hz.round() as u32)
+            };
+            let decal_y = if h_lbl_bas >= 20.0 && nb <= 10 && i % 2 == 1 { 7.5 } else { 0.0 };
+            texte_centre(
+                toile,
+                img,
+                rep,
+                &lbl_f,
+                &theme.police_sans,
+                if nb <= 10 { 7.4 } else { 6.4 },
+                500.0,
+                Zone::new(cx - pas_col * 0.65, y_corps + h_fente + 2.0 + decal_y, pas_col * 1.30, 11.0),
+                if sur(z_piste) { theme.accent } else { c_serig },
+                densite,
+            );
+        }
+    }
+
+    geo
 }

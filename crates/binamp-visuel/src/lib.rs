@@ -17,6 +17,7 @@ pub mod dessin;
 pub mod disque;
 pub mod effets;
 pub mod eq;
+pub mod hifi_pbr;
 pub mod lecteur_vertical;
 pub mod metal;
 pub mod papier;
@@ -50,6 +51,10 @@ pub use eq::{
     clic_egaliseur, glisser_egaliseur, molette_egaliseur, peindre_egaliseur,
     peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
+pub use hifi_pbr::{
+    largeur_texte_dot_matrix, mettre_a_jour_sprites_hifi, peindre_sprite, peindre_texte_dot_matrix,
+    JeuSpritesHifi,
+};
 pub use lecteur_vertical::{peindre_lecteur_vertical, GeometrieLecteurVertical};
 pub use metal::{
     finaliser_cadre_tele_uhd, mettre_a_jour_textures_metal, peindre_brossage_plaque_hifi,
@@ -67,9 +72,12 @@ pub use rack_fx::{
     GeometriePanneauFx, GeometrieRackSeul, RackFxId,
 };
 pub use theme::{
-    melanger, AccentPreset, AccentThemePerso, BudgetGraphique, FichierTheme, ModeTheme,
-    PaletteClimatTheme, StyleTheme, ThemeBinamp, ACCENTS_HIFI, ACCENTS_PAPIER, ACCENTS_PROPOSES,
-    EXTENSION_THEME, INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
+    melanger, AccentPreset, AccentThemePerso, BudgetGraphique, CommandeTransport,
+    DispositionCompresseur, DispositionEq, DispositionPlaylist, DispositionStereo,
+    DispositionTonalite, DispositionTransport, DispositionTransportPerso, DispositionVisu,
+    FichierTheme, ModeTheme, ModuleSkin, ModulesTheme, PaletteClimatTheme, StyleTheme,
+    ThemeBinamp, ACCENTS_HIFI, ACCENTS_PAPIER, ACCENTS_PROPOSES, EXTENSION_THEME,
+    INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{

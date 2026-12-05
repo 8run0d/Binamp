@@ -246,6 +246,212 @@ pub const ACCENTS_HIFI: &[AccentPreset] = &[
     },
 ];
 
+/// Module de l'interface pouvant recevoir un habillage et une disposition propres dans un thème.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ModuleSkin {
+    Transport,
+    Playlist,
+    Egaliseur,
+    Compresseur,
+    Stereo,
+    Tonalite,
+    Visualisation,
+}
+
+/// Action assignable à un emplacement de bouton dans la disposition déclarative du transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommandeTransport {
+    Aleatoire,
+    Repeter,
+    Infos,
+    Precedent,
+    PlayPause,
+    Stop,
+    Suivant,
+    Ouvrir,
+    Muet,
+}
+
+/// Architecture de façade du module Transport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispositionTransport {
+    #[default]
+    Standard,
+    MarantzCd70,
+}
+
+/// Configuration déclarative des emplacements de commandes du transport.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DispositionTransportPerso {
+    pub mode: DispositionTransport,
+    pub commandes_gauche: Vec<CommandeTransport>,
+    pub commandes_droite: Vec<CommandeTransport>,
+    pub volume_a_gauche: bool,
+    pub pan_sous_droite: bool,
+    pub ouvrir_a_droite: bool,
+    pub ecran_pixel_led: bool,
+    pub afficher_deco: bool,
+}
+
+impl Default for DispositionTransportPerso {
+    fn default() -> Self {
+        Self::standard()
+    }
+}
+
+impl DispositionTransportPerso {
+    pub fn standard() -> Self {
+        Self {
+            mode: DispositionTransport::Standard,
+            commandes_gauche: vec![
+                CommandeTransport::Precedent,
+                CommandeTransport::PlayPause,
+                CommandeTransport::Stop,
+                CommandeTransport::Suivant,
+            ],
+            commandes_droite: vec![
+                CommandeTransport::Aleatoire,
+                CommandeTransport::Repeter,
+                CommandeTransport::Infos,
+                CommandeTransport::Ouvrir,
+            ],
+            volume_a_gauche: false,
+            pan_sous_droite: false,
+            ouvrir_a_droite: false,
+            ecran_pixel_led: false,
+            afficher_deco: true,
+        }
+    }
+
+    /// Disposition fidèle à la façade Marantz CD 70 adaptée aux commandes Binamp :
+    /// aile gauche guillochée = gros knob Volume ; gauche écran = Aléatoire / Répéter / Infos ;
+    /// centre = écran OLED pixel LED ; droite écran = Précédent / Play-Pause / Stop / Suivant + knob Pan ;
+    /// aile droite guillochée = gros bouton Ouvrir.
+    pub fn marantz_cd70() -> Self {
+        Self {
+            mode: DispositionTransport::MarantzCd70,
+            commandes_gauche: vec![
+                CommandeTransport::Aleatoire,
+                CommandeTransport::Repeter,
+                CommandeTransport::Infos,
+            ],
+            commandes_droite: vec![
+                CommandeTransport::Precedent,
+                CommandeTransport::PlayPause,
+                CommandeTransport::Stop,
+                CommandeTransport::Suivant,
+            ],
+            volume_a_gauche: true,
+            pan_sous_droite: true,
+            ouvrir_a_droite: true,
+            ecran_pixel_led: true,
+            afficher_deco: false,
+        }
+    }
+}
+
+/// Habillage du panneau Playlist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispositionPlaylist {
+    #[default]
+    Standard,
+    MoniteurCrt,
+}
+
+/// Habillage du rack Égaliseur.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispositionEq {
+    #[default]
+    Standard,
+    BrikStage,
+}
+
+/// Habillage du rack Compresseur.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispositionCompresseur {
+    #[default]
+    Standard,
+    Studio1176,
+}
+
+/// Habillage du rack Imagerie Stéréo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispositionStereo {
+    #[default]
+    Standard,
+    Rack500,
+}
+
+/// Habillage du rack Tonalité.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispositionTonalite {
+    #[default]
+    Standard,
+    Rack500,
+}
+
+/// Habillage du cadre de Visualisation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DispositionVisu {
+    #[default]
+    Standard,
+    TeleUhd,
+}
+
+/// Déclaration par module des éléments couverts par un thème `.binamptheme`.
+/// Tout champ à `None` signifie que le thème ne fournit pas de skin pour ce module :
+/// Binamp bascule alors automatiquement sur Binamp Classique pour ce module seul.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModulesTheme {
+    pub transport: Option<DispositionTransportPerso>,
+    pub playlist: Option<DispositionPlaylist>,
+    pub egaliseur: Option<DispositionEq>,
+    pub compresseur: Option<DispositionCompresseur>,
+    pub stereo: Option<DispositionStereo>,
+    pub tonalite: Option<DispositionTonalite>,
+    pub visualisation: Option<DispositionVisu>,
+}
+
+impl ModulesTheme {
+    /// Jeu complet de dispositions correspondant à une famille de thème intégrée.
+    pub fn complet_pour_style(style: StyleTheme) -> Self {
+        match style {
+            StyleTheme::Hifi => Self {
+                transport: Some(DispositionTransportPerso::marantz_cd70()),
+                playlist: Some(DispositionPlaylist::MoniteurCrt),
+                egaliseur: Some(DispositionEq::BrikStage),
+                compresseur: Some(DispositionCompresseur::Studio1176),
+                stereo: Some(DispositionStereo::Rack500),
+                tonalite: Some(DispositionTonalite::Rack500),
+                visualisation: Some(DispositionVisu::TeleUhd),
+            },
+            StyleTheme::Classique | StyleTheme::Papier => Self {
+                transport: Some(DispositionTransportPerso::standard()),
+                playlist: Some(DispositionPlaylist::Standard),
+                egaliseur: Some(DispositionEq::Standard),
+                compresseur: Some(DispositionCompresseur::Standard),
+                stereo: Some(DispositionStereo::Standard),
+                tonalite: Some(DispositionTonalite::Standard),
+                visualisation: Some(DispositionVisu::Standard),
+            },
+        }
+    }
+
+    pub fn couvre(&self, module: ModuleSkin) -> bool {
+        match module {
+            ModuleSkin::Transport => self.transport.is_some(),
+            ModuleSkin::Playlist => self.playlist.is_some(),
+            ModuleSkin::Egaliseur => self.egaliseur.is_some(),
+            ModuleSkin::Compresseur => self.compresseur.is_some(),
+            ModuleSkin::Stereo => self.stereo.is_some(),
+            ModuleSkin::Tonalite => self.tonalite.is_some(),
+            ModuleSkin::Visualisation => self.visualisation.is_some(),
+        }
+    }
+}
+
 /// Palette complète calculée à partir du style de thème, du mode, de la couleur d'accent et du budget graphique.
 #[derive(Clone, Debug)]
 pub struct ThemeBinamp {
@@ -278,6 +484,8 @@ pub struct ThemeBinamp {
     pub rayon_bouton: f32,
     /// Intensité globale de l'effet lueur (glow) sur les accents (0.0 = désactivé, 1.0 = fort).
     pub glow_accent: f32,
+    /// Modules habillés et dispositions actives (un module à `None` retombe sur Binamp Classique).
+    pub modules: ModulesTheme,
     pub police_sans: String,
     pub police_mono: String,
 }
@@ -374,6 +582,7 @@ impl ThemeBinamp {
                     rayon_panneau: 4.5,
                     rayon_bouton: 3.0,
                     glow_accent: 0.30,
+                    modules: ModulesTheme::complet_pour_style(style),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -404,6 +613,7 @@ impl ThemeBinamp {
                     rayon_panneau: 4.5,
                     rayon_bouton: 3.0,
                     glow_accent: 0.26,
+                    modules: ModulesTheme::complet_pour_style(style),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -445,6 +655,7 @@ impl ThemeBinamp {
                     rayon_panneau: 22.0,
                     rayon_bouton: 18.0,
                     glow_accent: 0.0,
+                    modules: ModulesTheme::complet_pour_style(style),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -475,6 +686,7 @@ impl ThemeBinamp {
                     rayon_panneau: 22.0,
                     rayon_bouton: 18.0,
                     glow_accent: 0.0,
+                    modules: ModulesTheme::complet_pour_style(style),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -519,6 +731,7 @@ impl ThemeBinamp {
                 rayon_panneau: 0.0,
                 rayon_bouton: 0.0,
                 glow_accent: 0.55,
+                modules: ModulesTheme::complet_pour_style(style),
                 police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                 police_mono: "DejaVu Sans Mono, monospace".into(),
             },
@@ -554,6 +767,7 @@ impl ThemeBinamp {
                 rayon_panneau: 0.0,
                 rayon_bouton: 0.0,
                 glow_accent: 0.55,
+                modules: ModulesTheme::complet_pour_style(style),
                 police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                 police_mono: "DejaVu Sans Mono, monospace".into(),
             },
@@ -592,14 +806,72 @@ impl ThemeBinamp {
     }
 
     pub fn avec_mode(&self, mode: ModeTheme) -> Self {
-        Self::construire_avec_style(
+        let mut t = Self::construire_avec_style(
             self.style,
             mode,
             self.budget,
             self.accent_sombre,
             self.accent_clair,
         )
-        .avec_glow(self.glow_accent)
+        .avec_glow(self.glow_accent);
+        t.modules = self.modules.clone();
+        t
+    }
+
+    /// Résout le thème effectif pour un module précis :
+    /// si le thème actif est incomplet et ne couvre pas ce module, bascule automatiquement
+    /// sur Binamp Classique (même mode clair/sombre et budget) pour garantir un rendu complet.
+    pub fn pour_module(&self, module: ModuleSkin) -> Self {
+        if self.modules.couvre(module) {
+            self.clone()
+        } else {
+            let def = ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT];
+            Self::construire_avec_style(
+                StyleTheme::Classique,
+                self.mode,
+                self.budget,
+                def.sombre,
+                def.clair,
+            )
+        }
+    }
+
+    /// Retourne la disposition active du transport (repli Standard si non définie).
+    pub fn disposition_transport(&self) -> DispositionTransportPerso {
+        self.modules
+            .transport
+            .clone()
+            .unwrap_or_else(DispositionTransportPerso::standard)
+    }
+
+    /// Retourne la disposition active de la playlist (repli Standard si non définie).
+    pub fn disposition_playlist(&self) -> DispositionPlaylist {
+        self.modules.playlist.unwrap_or_default()
+    }
+
+    /// Retourne la disposition active de l'égaliseur (repli Standard si non définie).
+    pub fn disposition_eq(&self) -> DispositionEq {
+        self.modules.egaliseur.unwrap_or_default()
+    }
+
+    /// Retourne la disposition active du compresseur (repli Standard si non définie).
+    pub fn disposition_compresseur(&self) -> DispositionCompresseur {
+        self.modules.compresseur.unwrap_or_default()
+    }
+
+    /// Retourne la disposition active de l'imagerie stéréo (repli Standard si non définie).
+    pub fn disposition_stereo(&self) -> DispositionStereo {
+        self.modules.stereo.unwrap_or_default()
+    }
+
+    /// Retourne la disposition active de la tonalité (repli Standard si non définie).
+    pub fn disposition_tonalite(&self) -> DispositionTonalite {
+        self.modules.tonalite.unwrap_or_default()
+    }
+
+    /// Retourne la disposition active de la visualisation (repli Standard si non définie).
+    pub fn disposition_visu(&self) -> DispositionVisu {
+        self.modules.visualisation.unwrap_or_default()
     }
 
     pub fn avec_budget(&self, budget: BudgetGraphique) -> Self {
@@ -671,7 +943,7 @@ impl ThemeBinamp {
 pub const EXTENSION_THEME: &str = "binamptheme";
 
 /// Version courante du schéma JSON contenu dans un fichier `.binamptheme`.
-pub const VERSION_SCHEMA_THEME: u32 = 1;
+pub const VERSION_SCHEMA_THEME: u32 = 2;
 
 /// Palette d'un climat (sombre ou clair) sérialisée dans un fichier `.binamptheme`.
 /// Les couleurs s'écrivent `#RRGGBB` ou `#RRGGBBAA` dans le fichier échangeable.
@@ -743,6 +1015,10 @@ pub struct FichierTheme {
     /// Finition de la cassette audio (utilisée par les thèmes de style Papier).
     #[serde(default)]
     pub style_cassette: Option<StyleCassette>,
+    /// Dispositions par module (v2). Si `None` (anciens fichiers v1), tous les modules héritent
+    /// du `style` du thème. Si `Some(m)`, tout module laissé à `None` retombe sur Binamp Classique.
+    #[serde(default)]
+    pub modules: Option<ModulesTheme>,
     pub sombre: PaletteClimatTheme,
     pub clair: PaletteClimatTheme,
     #[serde(default)]
@@ -829,6 +1105,7 @@ impl FichierTheme {
             lueur: sombre_t.glow_accent,
             grain_papier: (style == StyleTheme::Papier).then_some(0.82),
             style_cassette: (style == StyleTheme::Papier).then_some(StyleCassette::CremeVintage),
+            modules: Some(ModulesTheme::complet_pour_style(style)),
             sombre: palette_depuis_theme(&sombre_t),
             clair: palette_depuis_theme(&clair_t),
             accents,
@@ -920,6 +1197,10 @@ impl FichierTheme {
         } else {
             glow_utilisateur.clamp(0.0, 1.0)
         };
+        t.modules = self
+            .modules
+            .clone()
+            .unwrap_or_else(|| ModulesTheme::complet_pour_style(self.style));
         t
     }
 }
@@ -987,5 +1268,70 @@ mod tests {
         assert_eq!(t.fond, Couleur([248, 244, 235, 255]));
         assert_eq!(t.glow_accent, 0.0);
         assert_eq!(t.rayon_panneau, 22.0);
+    }
+
+    #[test]
+    fn theme_incomplet_repli_vers_binamp_classique_et_compat_v1() {
+        // Thème v2 qui ne skinne que le Transport (Marantz) et le Compresseur (1176)
+        let json_partiel = r##"{
+            "version": 2,
+            "nom": "Hybride Studio",
+            "style": "Hifi",
+            "mode_defaut": "Sombre",
+            "rayon_panneau": 4.0,
+            "rayon_bouton": 3.0,
+            "lueur": 0.25,
+            "modules": {
+                "transport": {
+                    "mode": "MarantzCd70",
+                    "commandes_gauche": ["Infos", "Aleatoire", "Repeter"],
+                    "commandes_droite": ["Precedent", "PlayPause", "Stop", "Suivant"],
+                    "volume_a_gauche": true,
+                    "pan_sous_droite": true,
+                    "ouvrir_a_droite": true,
+                    "ecran_pixel_led": true,
+                    "afficher_deco": false
+                },
+                "compresseur": "Studio1176"
+            },
+            "sombre": {
+                "fond": "#181B21", "surface": "#22262E", "surface_haute": "#2E333D",
+                "surface_ecran": "#080A0E", "bord": "#444A56", "bord_fort": "#687080",
+                "texte": "#ECF0F6", "texte_secondaire": "#A6ADBA", "texte_discret": "#707886",
+                "bouton_fond": "#2E333D", "grille": "#303540"
+            },
+            "clair": {
+                "fond": "#C6CCD4", "surface": "#D4D9E0", "surface_haute": "#E2E6EC",
+                "surface_ecran": "#0B0D11", "bord": "#969DA8", "bord_fort": "#6A717E",
+                "texte": "#181C23", "texte_secondaire": "#464C56", "texte_discret": "#6C727E",
+                "bouton_fond": "#DEE2E8", "grille": "#AEB4BE"
+            }
+        }"##;
+        let f = FichierTheme::depuis_json(json_partiel).expect("lecture v2 partiel");
+        let (a_s, a_c) = f.accent_defaut_rvb();
+        let t = f.construire_theme(ModeTheme::Sombre, BudgetGraphique::Equilibre, a_s, a_c, 0.3);
+
+        // Les modules définis gardent le style Hifi et l'ordre personnalisé des commandes
+        let t_tr = t.pour_module(ModuleSkin::Transport);
+        assert_eq!(t_tr.style, StyleTheme::Hifi);
+        assert_eq!(
+            t_tr.disposition_transport().commandes_gauche,
+            vec![
+                CommandeTransport::Infos,
+                CommandeTransport::Aleatoire,
+                CommandeTransport::Repeter
+            ]
+        );
+        assert_eq!(
+            t.pour_module(ModuleSkin::Compresseur).disposition_compresseur(),
+            DispositionCompresseur::Studio1176
+        );
+
+        // Les modules absents basculent automatiquement sur Binamp Classique
+        let t_pl = t.pour_module(ModuleSkin::Playlist);
+        assert_eq!(t_pl.style, StyleTheme::Classique);
+        assert_eq!(t_pl.disposition_playlist(), DispositionPlaylist::Standard);
+        assert_eq!(t.pour_module(ModuleSkin::Tonalite).style, StyleTheme::Classique);
+        assert_eq!(t.pour_module(ModuleSkin::Egaliseur).style, StyleTheme::Classique);
     }
 }

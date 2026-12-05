@@ -18,8 +18,9 @@ use crate::effets::{
 use crate::eq::{
     clic_egaliseur, peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
+use crate::hifi_pbr::JeuSpritesHifi;
 use crate::metal::{peindre_corps_bouton_hifi, peindre_vis_hifi};
-use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
+use crate::theme::{ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp};
 use crate::tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 use binamp_audio::{ReglageEffets, ReglageEq, TrameAnalyse};
 use serde::{Deserialize, Serialize};
@@ -549,6 +550,7 @@ pub fn peindre_panneau_fx(
     reduction_gain_db: f32,
     survol: Option<[f32; 2]>,
     densite: f32,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometriePanneauFx {
     let mut geo = GeometriePanneauFx::default();
     if z.l < 120.0 || z.h < 56.0 {
@@ -633,6 +635,7 @@ pub fn peindre_panneau_fx(
             &mut g.eq,
             &mut g.effets,
             &mut g.tonalite,
+            sprites_hifi,
         );
         g.entetes[id.indice()] = (id, g_ent);
     };
@@ -1080,6 +1083,7 @@ pub fn peindre_rack_fx_seul(
     reduction_gain_db: f32,
     survol: Option<[f32; 2]>,
     densite: f32,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometrieRackSeul {
     let mut geo = GeometrieRackSeul::default();
     let inner = z.retrait(6.0);
@@ -1106,6 +1110,7 @@ pub fn peindre_rack_fx_seul(
         &mut geo.eq,
         &mut geo.effets,
         &mut geo.tonalite,
+        sprites_hifi,
     );
     geo
 }
@@ -1145,8 +1150,18 @@ fn peindre_rack_complet(
     geo_eq: &mut GeometrieEq,
     geo_effets: &mut GeometrieEffets,
     geo_tonalite: &mut GeometrieTonalite,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometrieEnteteRack {
     let mut g_ent = GeometrieEnteteRack::default();
+    // Repli automatique sur Binamp Classique pour tout module non habillé dans un thème incomplet
+    let module_skin = match id {
+        RackFxId::Egaliseur => ModuleSkin::Egaliseur,
+        RackFxId::Compresseur => ModuleSkin::Compresseur,
+        RackFxId::Spatial => ModuleSkin::Stereo,
+        RackFxId::Tonalite => ModuleSkin::Tonalite,
+    };
+    let theme_eff = theme.pour_module(module_skin);
+    let theme = &theme_eff;
     let pal = palette_rack(id, theme);
     let clair = theme.mode == ModeTheme::Clair;
     let actif = audio_actif(id, eq, effets);
@@ -1154,8 +1169,8 @@ fn peindre_rack_complet(
     // Châssis 19" complet (arrondi sobre en thème Papier)
     cadre_theme(img, rep, theme, z, pal.facade, pal.bord, 1.1, 8.0);
 
-    // Oreilles de fixation 19" (gauche et droite) avec vis aux 4 coins si largeur suffisante
-    let w_oreille = if z.l >= 240.0 && theme.style != StyleTheme::Papier {
+    // Oreilles de fixation 19" (uniquement en Classique : Papier est arrondi et Hi-Fi possède ses propres façades PBR)
+    let w_oreille = if z.l >= 240.0 && theme.style == StyleTheme::Classique {
         11.0
     } else {
         0.0
@@ -1307,11 +1322,12 @@ fn peindre_rack_complet(
     }
 
     // Corps interne du rack
+    let marge_corps = if theme.style == StyleTheme::Hifi { 2.0 } else { 6.0 };
     let z_corps = Zone::new(
-        z_facade.x + 6.0,
-        z_ent.bas() + 5.0,
-        (z_facade.l - 12.0).max(0.0),
-        (z_facade.bas() - z_ent.bas() - 10.0).max(0.0),
+        z_facade.x + marge_corps,
+        z_ent.bas() + if theme.style == StyleTheme::Hifi { 2.0 } else { 5.0 },
+        (z_facade.l - 2.0 * marge_corps).max(0.0),
+        (z_facade.bas() - z_ent.bas() - if theme.style == StyleTheme::Hifi { 4.0 } else { 10.0 }).max(0.0),
     );
     match id {
         RackFxId::Egaliseur => {
@@ -1328,6 +1344,7 @@ fn peindre_rack_complet(
                 survol,
                 densite,
                 false,
+                sprites_hifi,
             );
         }
         RackFxId::Compresseur => {
@@ -1342,6 +1359,7 @@ fn peindre_rack_complet(
                 survol,
                 densite,
                 geo_effets,
+                sprites_hifi,
             );
         }
         RackFxId::Spatial => {
@@ -1356,6 +1374,7 @@ fn peindre_rack_complet(
                 survol,
                 densite,
                 geo_effets,
+                sprites_hifi,
             );
         }
         RackFxId::Tonalite => {
@@ -1368,6 +1387,7 @@ fn peindre_rack_complet(
                 trame,
                 survol,
                 densite,
+                sprites_hifi,
             );
         }
     }

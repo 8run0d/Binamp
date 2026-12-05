@@ -144,7 +144,15 @@ enum GlisserActif {
     Disque,
     FormeOnde,
     Volume,
+    VolumeKnob {
+        ancre_y: f32,
+        val_init: f32,
+    },
     Balance,
+    BalanceKnob {
+        ancre_y: f32,
+        val_init: f32,
+    },
     Vitesse,
     Budget,
     Teinte,
@@ -2636,6 +2644,7 @@ impl BinampApp {
                 };
                 let eq_courant = self.reglages.eq.clone();
                 let nom_preset = self.nom_preset_eq_courant(&eq_courant);
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_fx = peindre_panneau_fx(
                     toile,
                     image,
@@ -2652,6 +2661,7 @@ impl BinampApp {
                     gr_db,
                     survol_fond,
                     d,
+                    sprites_hifi,
                 );
                 btns
             }
@@ -2669,6 +2679,7 @@ impl BinampApp {
                     survol_fond,
                     d,
                 );
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_playlist = peindre_playlist(
                     toile,
                     image,
@@ -2679,6 +2690,7 @@ impl BinampApp {
                     &mut self.playlist_ui,
                     survol_fond,
                     d,
+                    sprites_hifi,
                 );
                 btns
             }
@@ -4592,15 +4604,18 @@ impl Application for BinampApp {
 
         // Bloc Transport + CD directement posé sur le fond de page (plaque alu en Hi-Fi)
         let z_transport = Zone::new(marge, y0, w_gauche, h_transport);
+        let sprites_hifi = jeu_metal.as_ref().map(|j| &j.sprites);
         if let Some(jeu_m) = jeu_metal {
-            let z_plaque_tr = Zone::new(
-                z_transport.x - 4.0,
-                z_transport.y - 4.0,
-                z_transport.l + 8.0,
-                z_transport.h + 6.0,
-            );
-            cadre_materiel(image, rep, &self.theme, z_plaque_tr, self.theme.surface);
-            peindre_brossage_plaque_hifi(image, rep, &self.theme, z_plaque_tr, jeu_m, d);
+            if self.theme.disposition_transport().mode != binamp_visuel::DispositionTransport::MarantzCd70 {
+                let z_plaque_tr = Zone::new(
+                    z_transport.x - 4.0,
+                    z_transport.y - 4.0,
+                    z_transport.l + 8.0,
+                    z_transport.h + 6.0,
+                );
+                cadre_materiel(image, rep, &self.theme, z_plaque_tr, self.theme.surface);
+                peindre_brossage_plaque_hifi(image, rep, &self.theme, z_plaque_tr, jeu_m, d);
+            }
         }
         self.geo_transport = peindre_transport(
             toile,
@@ -4615,6 +4630,7 @@ impl Application for BinampApp {
             &trame,
             survol_fond,
             d,
+            sprites_hifi,
         );
         // Fin filet séparateur entre commandes et panneaux
         ligne(
@@ -5243,6 +5259,11 @@ impl Application for BinampApp {
                                 self.moteur.regler_volume(v);
                             }
                         }
+                        GlisserActif::VolumeKnob { ancre_y, val_init } => {
+                            let v = (val_init + (ancre_y - *y) / 140.0).clamp(0.0, 1.0);
+                            self.reglages.volume = v;
+                            self.moteur.regler_volume(v);
+                        }
                         GlisserActif::Balance => {
                             let zone = self.geo_transport.barre_balance;
                             if zone.l > 1.0 {
@@ -5253,6 +5274,14 @@ impl Application for BinampApp {
                                 self.reglages.balance = b;
                                 self.moteur.regler_balance(b);
                             }
+                        }
+                        GlisserActif::BalanceKnob { ancre_y, val_init } => {
+                            let mut b = (val_init + (ancre_y - *y) / 90.0).clamp(-1.0, 1.0);
+                            if b.abs() < 0.06 {
+                                b = 0.0;
+                            }
+                            self.reglages.balance = b;
+                            self.moteur.regler_balance(b);
                         }
                         GlisserActif::Vitesse => {
                             let zv = self.geo_vitesse.barre;
@@ -5967,10 +5996,17 @@ impl Application for BinampApp {
                     return;
                 }
                 if self.geo_transport.barre_volume.contient(x, y) {
-                    let v = ((x - self.geo_transport.barre_volume.x) / self.geo_transport.barre_volume.l).clamp(0.0, 1.0);
-                    self.reglages.volume = v;
-                    self.moteur.regler_volume(v);
-                    self.glisser = Some(GlisserActif::Volume);
+                    if self.geo_transport.volume_rotatif {
+                        self.glisser = Some(GlisserActif::VolumeKnob {
+                            ancre_y: y,
+                            val_init: self.reglages.volume,
+                        });
+                    } else {
+                        let v = ((x - self.geo_transport.barre_volume.x) / self.geo_transport.barre_volume.l).clamp(0.0, 1.0);
+                        self.reglages.volume = v;
+                        self.moteur.regler_volume(v);
+                        self.glisser = Some(GlisserActif::Volume);
+                    }
                     return;
                 }
                 if self.geo_transport.barre_balance.contient(x, y) {
@@ -5979,6 +6015,17 @@ impl Application for BinampApp {
                         .dernier_clic_balance
                         .is_some_and(|t| maintenant.duration_since(t).as_millis() < 360);
                     self.dernier_clic_balance = Some(maintenant);
+                    if self.geo_transport.balance_rotatif {
+                        if double_clic {
+                            self.reglages.balance = 0.0;
+                            self.moteur.regler_balance(0.0);
+                        }
+                        self.glisser = Some(GlisserActif::BalanceKnob {
+                            ancre_y: y,
+                            val_init: self.reglages.balance,
+                        });
+                        return;
+                    }
                     let b = if double_clic {
                         0.0
                     } else {
@@ -6494,6 +6541,7 @@ impl Application for BinampApp {
                 let trame = self.trame_courante();
                 let eq_courant = self.reglages.eq.clone();
                 let nom_preset = self.nom_preset_eq_courant(&eq_courant);
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_fille_fx = peindre_panneau_fx(
                     toile,
                     image,
@@ -6510,6 +6558,7 @@ impl Application for BinampApp {
                     gr_db,
                     survol_contenu,
                     d,
+                    sprites_hifi,
                 );
                 en_lecture
                     && (self.reglages.racks_fx.egaliseur == AffichageRackFx::Visible
@@ -6522,6 +6571,7 @@ impl Application for BinampApp {
                 let trame = self.trame_courante();
                 let eq_courant = self.reglages.eq.clone();
                 let nom_preset = self.nom_preset_eq_courant(&eq_courant);
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_fille_rack_eq = peindre_rack_fx_seul(
                     toile,
                     image,
@@ -6537,11 +6587,13 @@ impl Application for BinampApp {
                     gr_db,
                     survol_contenu,
                     d,
+                    sprites_hifi,
                 );
                 en_lecture
             }
             PanneauId::RackSpatial => {
                 let trame = self.trame_courante();
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_fille_rack_spatial = peindre_rack_fx_seul(
                     toile,
                     image,
@@ -6557,10 +6609,12 @@ impl Application for BinampApp {
                     gr_db,
                     survol_contenu,
                     d,
+                    sprites_hifi,
                 );
                 en_lecture
             }
             PanneauId::RackComp => {
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_fille_rack_comp = peindre_rack_fx_seul(
                     toile,
                     image,
@@ -6576,11 +6630,13 @@ impl Application for BinampApp {
                     gr_db,
                     survol_contenu,
                     d,
+                    sprites_hifi,
                 );
                 self.reglages.effets.compresseur.actif && en_lecture
             }
             PanneauId::RackTonalite => {
                 let trame = self.trame_courante();
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_fille_rack_tonalite = peindre_rack_fx_seul(
                     toile,
                     image,
@@ -6596,10 +6652,12 @@ impl Application for BinampApp {
                     gr_db,
                     survol_contenu,
                     d,
+                    sprites_hifi,
                 );
                 en_lecture
             }
             PanneauId::Playlist => {
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_fille_playlist = peindre_playlist(
                     toile,
                     image,
@@ -6610,6 +6668,7 @@ impl Application for BinampApp {
                     &mut self.playlist_ui,
                     survol_contenu,
                     d,
+                    sprites_hifi,
                 );
                 false
             }

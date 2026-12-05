@@ -33,7 +33,7 @@ pub use spectro::SpectrogrammeGpu;
 
 use crate::dessin::{cadre, cadre_arrondi, rect_arrondi, texte, texte_droite, Zone};
 use crate::metal::{finaliser_cadre_tele_uhd, preparer_cadre_tele_uhd};
-use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
+use crate::theme::{DispositionVisu, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp};
 use binamp_audio::TrameAnalyse;
 use serde::{Deserialize, Serialize};
 use toile::{Cadre, Couleur, Image, Toile};
@@ -541,7 +541,9 @@ pub fn peindre_module_visu(
         return geo;
     }
 
-    let est_tele_uhd = !plein_ecran && theme.style == StyleTheme::Hifi;
+    let theme_eff = theme.pour_module(ModuleSkin::Visualisation);
+    let theme = &theme_eff;
+    let est_tele_uhd = !plein_ecran && theme.disposition_visu() == DispositionVisu::TeleUhd;
     let z_ecran = if plein_ecran {
         z
     } else if est_tele_uhd {

@@ -31,24 +31,24 @@ Double-cliquez sur un morceau, la lecture démarre instantanément. Pas de compt
 
 Binamp embarque trois esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture ou lueur, platine choisie).
 
-### Thème *Hi-Fi* : aluminium brossé, lecteur CD vertical, écran OLED & faders motorisés
+### Thème *Hi-Fi* : photoréalisme matériel (façade guillochée, écran OLED pixel LED, CRT, BRIK, 1176 & série 500)
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="./docs/medias/theme-hifi-noir.png" alt="Thème Hi-Fi Noir Anodisé — aluminium brossé, lecteur CD vertical, écran tactile Marantz, EQ motorisé et télé Ultra HD" />
-      <br /><strong>Hi-Fi · Noir Anodisé</strong><br /><sub>Façade aluminium brossé, visserie discrète, lecteur CD vertical métallique et télé Ultra HD</sub>
+      <img src="./docs/medias/theme-hifi-noir.png" alt="Thème Hi-Fi Noir — façade guillochée, gros knob volume, écran pixel LED, moniteur CRT laiton, égaliseur BRIK, compresseur 1176 et série 500" />
+      <br /><strong>Hi-Fi · Noir Anodisé</strong><br /><sub>Ailes guillochées diamant, gros knob volume, écran pixel LED, téléviseur rétro CRT et racks studio</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./docs/medias/theme-hifi-argent.png" alt="Thème Hi-Fi Argent Satiné — châssis aluminium clair, potentiomètres moletés et écran OLED" />
-      <br /><strong>Hi-Fi · Argent Satiné</strong><br /><sub>Aluminium brossé clair, chanfreins usinés, potentiomètres rotatifs et écrans en verre noir</sub>
+      <img src="./docs/medias/theme-hifi-argent.png" alt="Thème Hi-Fi Argent — façade argent satiné, moniteur CRT beige avec prises RCA, égaliseur BRIK Silver et racks 1176 / série 500" />
+      <br /><strong>Hi-Fi · Argent Satiné</strong><br /><sub>Façade argent satiné, moniteur CRT beige, égaliseur BRIK aluminium, 1176LN et modules série 500</sub>
     </td>
   </tr>
 </table>
 
-- **Matériaux hyper-réalistes** : plaques d'aluminium brossé générées en texture GPU, chanfreins usinés avec reflets directionnels et visserie hexagonale discrète aux angles de chaque module.
-- **Lecteur CD vertical métallique** : platine verticale épurée sans boutons à disque apparent rotatif (pochette ou CD irisé) et palet presseur magnétique usiné, manipulable au doigt ou à la souris.
-- **Commandes & modules dédiés** : boutons de transport métalliques à micro-LED, playlist façon **écran tactile OLED d'amplificateur Marantz**, égaliseur à écran OLED encastré et **faders physiques concaves motorisés** (animation fluide lors d'un changement de préréglage ou d'une remise à zéro), racks d'effets à **potentiomètres rotatifs moletés** et visualisation dans un **cadre de téléviseur Ultra HD** contemporain.
+- **Transport photoréaliste** : ailes latérales en métal guilloché diamant, gros potentiomètre de **Volume** à anisotropie radiale à gauche, boutons ronds encastrés à icônes gravées (`Aléatoire`, `Répéter`, `Info` à gauche ; `Précédent`, `Play/Pause`, `Stop`, `Suivant` + petit knob `Pan` à droite), écran OLED noir laqué en **véritable police matricielle pixel LED** (titre, minutage, barre de progression) et gros bouton rond `Ouvrir` à droite.
+- **Playlist moniteur CRT** : boîtier téléviseur rétro noir à double liseré laiton et grille latérale (mode Sombre) ou moniteur beige 80s à biseau anthracite, LED verte et prises RCA (mode Clair), avec verre bombé subtil.
+- **Racks FX inspirés du matériel studio réel** : **Égaliseur** en aluminium brossé horizontal à fentes noires, faders cubiques 3D motorisés et gros knob gain ; **Compresseur** à deux gros knobs bakélite/alu, colonne de poussoirs `RATIO`, vis cruciformes et **vrai VU-mètre analogique ambre** ; **Imagerie Stéréo** et **Tonalité** en modules série 500 anodisés avec knobs colorés, goniomètre encastré et bargraph à LED rondes ; **Visualisation** dans un cadre téléviseur Ultra HD.
 
 ### Thème *Papier* : grain coton réaliste & cassette audio à 2 bobines interactives
 
@@ -86,7 +86,7 @@ Binamp embarque trois esthétiques radicalement distinctes — et conserve les *
 
 ### Formats ouverts & partageables
 
-- **Thèmes `.binamptheme`** : importez, exportez ou déposez un fichier JSON `.binamptheme` dans la fenêtre ([`themes/`](./themes/) : `binamp-classique.binamptheme`, `papier.binamptheme`, `hifi.binamptheme`).
+- **Thèmes `.binamptheme` (v2)** : gèrent les palettes Sombre/Clair, les matériaux, **l'emplacement et la disposition des commandes** par module (`modules`), et assurent une **rétrocompatibilité automatique** : si un thème est incomplet (certains modules non habillés), les éléments manquants retombent automatiquement sur **Binamp Classique** ([`themes/`](./themes/) : `binamp-classique.binamptheme`, `papier.binamptheme`, `hifi.binamptheme`).
 - **Décorations indépendantes `.binampdeco`** : le **clic droit sur le disque, la cassette ou le lecteur vertical** permet de passer instantanément d'une platine à l'autre (`Disque`, `Cassette`, `Lecteur vertical`) quel que soit le thème actif, et d'importer ou d'exporter vos propres décorations ([`decos/`](./decos/)).
 - **Visualisations `.binampvisu`** : enregistrez et partagez un réglage de visualisation complet (moteur, palette ou couleurs personnalisées, options d'affichage) depuis le clic droit sur la visualisation ou les Paramètres ([`visus/`](./visus/)).
 

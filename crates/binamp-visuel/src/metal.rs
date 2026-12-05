@@ -5,19 +5,22 @@
 //! - écrans verre noir OLED/Marantz et cadre téléviseur Ultra HD contemporain.
 
 use crate::dessin::{cadre_arrondi, ligne, rect, rect_arrondi, Zone};
+use crate::hifi_pbr::{mettre_a_jour_sprites_hifi, JeuSpritesHifi};
 use crate::theme::{melanger, ModeTheme, ThemeBinamp};
 use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile, Vignette};
 
 /// Taille de la tuile procédurale d'aluminium brossé sans couture.
 pub const TAILLE_TUILE_METAL: u32 = 512;
 
-/// Textures GPU d'aluminium brossé anodisé générées une seule fois par climat.
+/// Textures GPU d'aluminium brossé anodisé et sprites PBR générés une seule fois par climat.
 #[derive(Clone, Copy, Debug)]
 pub struct JeuTexturesMetal {
     /// Plaque de base en aluminium brossé opaque (fond général).
     pub plaque: Texture,
     /// Voile de micro-stries horizontales semi-transparentes (à superposer aux plaques et boutons).
     pub brossage: Texture,
+    /// Banque complète de sprites PBR photoréalistes (Marantz, BRIK, 1176LN, série 500, CRT).
+    pub sprites: JeuSpritesHifi,
 }
 
 #[inline]
@@ -107,7 +110,7 @@ fn pixels_alu_brossage(mode: ModeTheme) -> Vec<u8> {
     pixels
 }
 
-/// Crée ou met à jour les textures GPU d'aluminium brossé.
+/// Crée ou met à jour les textures GPU d'aluminium brossé et les sprites PBR Hi-Fi.
 pub fn mettre_a_jour_textures_metal(
     toile: &mut Toile,
     existant: Option<JeuTexturesMetal>,
@@ -115,10 +118,18 @@ pub fn mettre_a_jour_textures_metal(
     mode: ModeTheme,
 ) -> JeuTexturesMetal {
     let n = TAILLE_TUILE_METAL;
-    let jeu = existant.unwrap_or_else(|| JeuTexturesMetal {
-        plaque: toile.creer_texture(n, n, FormatTexture::Couleur, false),
-        brossage: toile.creer_texture(n, n, FormatTexture::Couleur, false),
-    });
+    let sprites = mettre_a_jour_sprites_hifi(toile, existant.map(|j| j.sprites), mode);
+    let jeu = match existant {
+        Some(mut j) => {
+            j.sprites = sprites;
+            j
+        }
+        None => JeuTexturesMetal {
+            plaque: toile.creer_texture(n, n, FormatTexture::Couleur, false),
+            brossage: toile.creer_texture(n, n, FormatTexture::Couleur, false),
+            sprites,
+        },
+    };
     let p_plaque = pixels_alu_plaque(base, mode);
     let p_bross = pixels_alu_brossage(mode);
     toile.ecrire_texture(jeu.plaque, [0, 0, n, n], &p_plaque);

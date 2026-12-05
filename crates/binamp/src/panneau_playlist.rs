@@ -2,10 +2,11 @@
 
 use binamp_biblio::{formater_duree, Playlist};
 use binamp_visuel::{
-    bouton_texte, cadre_theme, ligne, peindre_ecran_verre_hifi, rect, rect_theme, texte,
-    texte_droite, tronquer, ModeTheme, StyleTheme, ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_arrondi, cadre_theme, ligne, peindre_sprite, rect, rect_arrondi,
+    rect_theme, texte, texte_droite, tronquer, DispositionPlaylist, JeuSpritesHifi, ModeTheme,
+    ModuleSkin, StyleTheme, ThemeBinamp, Zone,
 };
-use toile::{Couleur, Image, Toile};
+use toile::{Couleur, Disque, Image, Melange, Toile};
 
 #[derive(Clone, Debug)]
 pub struct ActionLignePlaylist {
@@ -59,37 +60,45 @@ pub fn peindre_playlist(
     ui: &mut EtatPlaylistUi,
     survol: Option<[f32; 2]>,
     densite: f32,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometriePlaylist {
     let mut geo = GeometriePlaylist::default();
-    let est_hifi = theme.style == StyleTheme::Hifi;
-    let theme_marantz_stock;
-    let theme_ui: &ThemeBinamp = if est_hifi {
-        // Playlist façon écran tactile d'amplificateur Marantz : dalle verre noir profond encastrée dans la plaque alu
-        let z_verre = z.retrait(7.0);
-        if z_verre.l >= 120.0 && z_verre.h >= 80.0 {
-            peindre_ecran_verre_hifi(img, rep, theme, z_verre, 5.0);
-        }
-        let mut tm = if theme.mode == ModeTheme::Clair {
-            theme.avec_mode(ModeTheme::Sombre)
+    let theme_eff = theme.pour_module(ModuleSkin::Playlist);
+    let est_crt = theme_eff.disposition_playlist() == DispositionPlaylist::MoniteurCrt;
+    let mode_initial = theme_eff.mode;
+    let theme_crt_stock;
+    let (theme_ui, z_tube_crt, inner): (&ThemeBinamp, Option<Zone>, Zone) = if est_crt {
+        let z_boitier = z.retrait(5.0);
+        let z_ecran_int = if z_boitier.l >= 140.0 && z_boitier.h >= 120.0 {
+            if mode_initial == ModeTheme::Clair {
+                peindre_boitier_moniteur_blanc(toile, img, rep, &theme_eff, z_boitier, densite)
+            } else {
+                peindre_boitier_crt_noir(img, rep, z_boitier)
+            }
         } else {
-            theme.clone()
+            z_boitier
         };
-        tm.surface = Couleur([10, 12, 16, 255]);
-        tm.surface_haute = Couleur([18, 21, 28, 255]);
-        tm.surface_ecran = Couleur([8, 10, 14, 255]);
-        tm.bouton_fond = Couleur([20, 24, 32, 255]);
-        tm.bord = Couleur([46, 52, 64, 255]);
-        tm.bord_fort = Couleur([74, 82, 98, 255]);
-        tm.texte = Couleur([242, 238, 228, 255]);
-        tm.texte_secondaire = Couleur([174, 170, 160, 255]);
-        tm.texte_discret = Couleur([114, 114, 118, 255]);
-        theme_marantz_stock = tm;
-        &theme_marantz_stock
+        // Palette CRT phosphor haute lisibilité à l'intérieur du tube bombé
+        let mut tm = if mode_initial == ModeTheme::Clair {
+            theme_eff.avec_mode(ModeTheme::Sombre)
+        } else {
+            theme_eff.clone()
+        };
+        tm.surface = Couleur([18, 24, 23, 255]);
+        tm.surface_haute = Couleur([26, 34, 33, 255]);
+        tm.surface_ecran = Couleur([15, 21, 20, 255]);
+        tm.bouton_fond = Couleur([26, 33, 32, 255]);
+        tm.bord = Couleur([52, 64, 62, 255]);
+        tm.bord_fort = Couleur([82, 98, 94, 255]);
+        tm.texte = Couleur([232, 242, 234, 255]);
+        tm.texte_secondaire = Couleur([164, 180, 172, 255]);
+        tm.texte_discret = Couleur([114, 130, 124, 255]);
+        theme_crt_stock = tm;
+        (&theme_crt_stock, Some(z_ecran_int), z_ecran_int.retrait(9.0))
     } else {
-        theme
+        (&theme_eff, None, z.retrait(10.0))
     };
     let theme = theme_ui;
-    let inner = z.retrait(if est_hifi { 13.0 } else { 10.0 });
     if inner.l < 120.0 || inner.h < 80.0 {
         return geo;
     }
@@ -506,5 +515,212 @@ pub fn peindre_playlist(
         );
     }
 
+    // Voile de verre bombé CRT (reflet vitreux haut-droit + vignettage courbé + scanlines douces)
+    if let (Some(z_tube), Some(sprites)) = (z_tube_crt, sprites_hifi) {
+        peindre_sprite(img, rep, sprites.crt_verre, z_tube, 0.85);
+    }
+
     geo
+}
+
+/// Peint le boîtier téléviseur rétro noir à double filet laiton/champagne et grille de haut-parleur
+/// latérale, puis retourne la zone du tube CRT bombé intérieur.
+fn peindre_boitier_crt_noir(img: &mut Image, rep: u32, z: Zone) -> Zone {
+    let c_boitier = Couleur([20, 21, 24, 255]);
+    let c_laiton = Couleur([172, 152, 112, 225]);
+    let c_laiton_sombre = Couleur([110, 96, 68, 210]);
+    let c_lunette = Couleur([8, 9, 11, 255]);
+    let c_tube = Couleur([22, 29, 28, 255]);
+
+    // Boîtier extérieur noir arrondi + fin reflet haut
+    cadre_arrondi(img, rep, z, c_boitier, Couleur([58, 60, 66, 230]), 1.3, 10.0);
+    ligne(
+        img,
+        rep,
+        z.x + 12.0,
+        z.y + 1.5,
+        z.droite() - 12.0,
+        z.y + 1.5,
+        Couleur([255, 255, 255, 36]),
+        1.2,
+    );
+
+    // Double cadre laiton/champagne caractéristique du téléviseur rétro
+    let z_cadre = z.retrait(5.0);
+    cadre_arrondi(img, rep, z_cadre, Couleur::TRANSPARENT, c_laiton, 1.8, 7.0);
+    cadre_arrondi(img, rep, z_cadre.retrait(2.4), Couleur::TRANSPARENT, c_laiton_sombre, 1.0, 5.5);
+
+    // Bandeau latéral droit à grille horizontale laiton/noir (si assez large)
+    let w_grille = if z_cadre.l >= 300.0 {
+        (z_cadre.l * 0.135).clamp(38.0, 56.0)
+    } else {
+        0.0
+    };
+    let z_bloc_ecran = if w_grille > 1.0 {
+        let z_g = Zone::new(
+            z_cadre.droite() - w_grille - 3.0,
+            z_cadre.y + 3.0,
+            w_grille,
+            z_cadre.h - 6.0,
+        );
+        cadre(img, rep, z_g, Couleur([15, 16, 19, 255]), c_laiton, 1.2);
+        // Petit bandeau capteur IR + voyant en haut de la grille
+        let h_haut = (z_g.h * 0.11).clamp(24.0, 38.0);
+        rect(
+            img,
+            rep,
+            Zone::new(z_g.x + 2.0, z_g.y + 2.0, z_g.l - 4.0, h_haut),
+            Couleur([26, 18, 18, 255]),
+        );
+        // Voyant chromé / ambre discret
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(z_g.droite() - 16.0, z_g.y + h_haut * 0.45, 10.0, 5.0),
+            Couleur([178, 166, 146, 220]),
+            2.0,
+        );
+        // Fines lamelles horizontales de haut-parleur
+        let mut yy = z_g.y + h_haut + 6.0;
+        while yy < z_g.bas() - 4.0 {
+            ligne(
+                img,
+                rep,
+                z_g.x + 3.0,
+                yy,
+                z_g.droite() - 3.0,
+                yy,
+                c_laiton.alpha(0.68),
+                1.4,
+            );
+            yy += 4.2;
+        }
+        Zone::new(
+            z_cadre.x + 3.0,
+            z_cadre.y + 3.0,
+            (z_cadre.l - w_grille - 9.0).max(110.0),
+            z_cadre.h - 6.0,
+        )
+    } else {
+        z_cadre.retrait(3.0)
+    };
+
+    // Lunette intérieure noire profonde biseautée autour du tube bombé
+    rect_arrondi(img, rep, z_bloc_ecran, c_lunette, 6.0);
+    let z_tube = z_bloc_ecran.retrait(8.0);
+    cadre_arrondi(
+        img,
+        rep,
+        z_tube,
+        c_tube,
+        Couleur([46, 54, 52, 200]),
+        1.2,
+        14.0,
+    );
+    z_tube
+}
+
+/// Peint le boîtier moniteur informatique vintage beige/blanc (biseau anthracite profond,
+/// bandeau inférieur avec voyant LED vert allumé, bouton POWER et prises RCA jaune & blanc),
+/// puis retourne la zone du tube CRT intérieur.
+fn peindre_boitier_moniteur_blanc(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    densite: f32,
+) -> Zone {
+    let c_beige = Couleur([205, 199, 189, 255]);
+    let c_beige_clair = Couleur([226, 222, 214, 255]);
+    let c_beige_ombre = Couleur([146, 140, 130, 255]);
+    let c_biseau_ext = Couleur([64, 65, 68, 255]);
+    let c_biseau_int = Couleur([42, 43, 46, 255]);
+    let c_tube = Couleur([20, 26, 27, 255]);
+
+    let h_bandeau_bas = (z.h * 0.135).clamp(44.0, 62.0);
+    let z_haut = Zone::new(z.x, z.y, z.l, (z.h - h_bandeau_bas).max(90.0));
+    let z_bas = Zone::new(z.x, z_haut.bas(), z.l, h_bandeau_bas);
+
+    // Coque supérieure beige moulée avec arêtes éclairées
+    cadre_arrondi(img, rep, z, c_beige, c_beige_ombre, 1.4, 5.0);
+    ligne(img, rep, z.x + 4.0, z.y + 1.5, z.droite() - 4.0, z.y + 1.5, c_beige_clair, 1.6);
+    ligne(img, rep, z.x + 1.5, z.y + 4.0, z.x + 1.5, z.bas() - 4.0, c_beige_clair, 1.4);
+
+    // Cadre intérieur gris anthracite profond en double biseau 3D
+    let z_b1 = z_haut.retrait(9.0);
+    cadre_arrondi(img, rep, z_b1, c_biseau_ext, Couleur([30, 31, 34, 255]), 1.4, 4.0);
+    // Reflet bas du biseau anthracite (comme la lumière du plafond sur le plastique sombre)
+    ligne(
+        img,
+        rep,
+        z_b1.x + 6.0,
+        z_b1.bas() - 2.0,
+        z_b1.droite() - 6.0,
+        z_b1.bas() - 2.0,
+        Couleur([112, 114, 118, 170]),
+        1.4,
+    );
+    let z_b2 = z_b1.retrait(7.0);
+    cadre_arrondi(img, rep, z_b2, c_biseau_int, Couleur([20, 21, 24, 255]), 1.2, 6.0);
+    let z_tube = z_b2.retrait(5.0);
+    cadre_arrondi(img, rep, z_tube, c_tube, Couleur([14, 16, 18, 255]), 1.2, 10.0);
+
+    // Bandeau inférieur beige moulé (rainure horizontale + trappe + LED verte + bouton POWER + prises RCA)
+    ligne(img, rep, z_bas.x + 2.0, z_bas.y, z_bas.droite() - 2.0, z_bas.y, c_beige_ombre, 1.6);
+    ligne(img, rep, z_bas.x + 2.0, z_bas.y + 1.6, z_bas.droite() - 2.0, z_bas.y + 1.6, c_beige_clair, 1.2);
+
+    // Ligne supérieure du bandeau : cartouche gris sombre central + voyant LED vert allumé + bouton POWER
+    let y_mid = z_bas.y + h_bandeau_bas * 0.44;
+    ligne(img, rep, z_bas.x + 4.0, y_mid, z_bas.droite() - 4.0, y_mid, c_beige_ombre, 1.2);
+
+    let w_cart = (z_bas.l * 0.28).clamp(64.0, 128.0);
+    let z_cart = Zone::new(
+        z_bas.x + (z_bas.l - w_cart) * 0.46,
+        z_bas.y + 4.0,
+        w_cart,
+        (y_mid - z_bas.y - 6.0).max(12.0),
+    );
+    cadre(img, rep, z_cart, Couleur([128, 124, 116, 255]), c_beige_ombre, 1.0);
+    // Encoche noire + LED verte allumée
+    let z_led_box = Zone::new(z_cart.droite() - 18.0, z_cart.y + 1.0, 12.0, z_cart.h - 2.0);
+    rect(img, rep, z_led_box, Couleur([22, 24, 24, 255]));
+    rect(
+        img,
+        rep,
+        Zone::new(z_led_box.x + 3.0, z_led_box.y + z_led_box.h * 0.42, 6.0, 2.4),
+        Couleur([78, 232, 134, 255]),
+    );
+
+    // Bouton POWER rectangulaire à droite
+    let z_pwr = Zone::new(z_bas.droite() - 28.0, z_bas.y + 4.0, 18.0, (y_mid - z_bas.y - 8.0).max(10.0));
+    cadre(img, rep, z_pwr, Couleur([148, 144, 136, 255]), Couleur([84, 80, 74, 255]), 1.0);
+    texte(
+        toile,
+        img,
+        rep,
+        "POWER",
+        &theme.police_sans,
+        6.0,
+        600.0,
+        z_pwr.x - 4.0,
+        z_pwr.bas() + 1.0,
+        Couleur([82, 78, 72, 220]),
+        densite,
+    );
+
+    // Deux prises RCA (jaune vidéo + blanc audio) en bas à droite, fidèles à la photo
+    let cy_rca = y_mid + (z_bas.bas() - y_mid) * 0.52;
+    let cx_rca1 = z_bas.droite() - 48.0;
+    let cx_rca2 = z_bas.droite() - 26.0;
+    for &(cx, col_bague) in &[
+        (cx_rca1, Couleur([224, 188, 42, 255])),
+        (cx_rca2, Couleur([238, 238, 234, 255])),
+    ] {
+        img.disque(Disque::plein([cx, cy_rca], 6.4, Couleur([74, 72, 68, 255]), rep), Melange::Normal);
+        img.disque(Disque::plein([cx, cy_rca], 5.0, col_bague, rep), Melange::Normal);
+        img.disque(Disque::plein([cx, cy_rca], 2.3, Couleur([18, 18, 20, 255]), rep), Melange::Normal);
+    }
+
+    z_tube
 }
