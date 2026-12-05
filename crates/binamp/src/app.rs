@@ -44,18 +44,18 @@ use binamp_audio::{
 use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_materiel, cadre_theme, clic_droit_panneau_fx, clic_panneau_fx,
-    clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, generer_tuile_papier,
-    glisser_egaliseur, glisser_potard_effet, grip_perfore, ligne, lueur_rect, molette_egaliseur,
-    molette_rack_effets, ombre_portee_theme, onglet_minimal, peindre_barre_legere,
-    peindre_fond_papier, peindre_logo_binamp, peindre_module_visu, peindre_panneau_fx,
-    peindre_popover_vitesse, peindre_rack_fx_seul, peindre_transport, poignet_redim_perfore, rect,
-    rect_theme, texte, texte_centre, valeur_norm_effet, vitesse_depuis_x, ActionEq,
-    ActionPanneauFx, AffichageRackFx, BudgetGraphique, CurseurEffetActif, CurseurEqActif,
-    DonneesTransport, EtatDisque, EtatRacksFx, EtatVisualiseur, GeometrieLegere,
-    GeometriePanneauFx, GeometriePopoverVitesse, GeometrieRackSeul, GeometrieTransport,
-    GeometrieVisu, ModeFormeOnde, ModeRotationVisu, ModeTheme, ModeVisualiseur, OptionsDisque,
-    PaletteVisu, RackFxId, StyleCassette, StyleTheme, ThemeBinamp, Zone, EXTENSION_THEME,
-    TAILLE_TUILE_PAPIER,
+    clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur,
+    glisser_potard_effet, grip_perfore, ligne, lueur_rect, mettre_a_jour_textures_papier,
+    molette_egaliseur, molette_rack_effets, ombre_portee_theme, onglet_minimal,
+    peindre_barre_legere, peindre_logo_binamp, peindre_lumiere_papier, peindre_module_visu,
+    peindre_panneau_fx, peindre_pate_papier, peindre_popover_vitesse, peindre_rack_fx_seul,
+    peindre_relief_papier, peindre_transport, poignet_redim_perfore, rect, rect_theme, texte,
+    texte_centre, valeur_norm_effet, vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx,
+    BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
+    EtatVisualiseur, GeometrieLegere, GeometriePanneauFx, GeometriePopoverVitesse,
+    GeometrieRackSeul, GeometrieTransport, GeometrieVisu, JeuTexturesPapier, ModeFormeOnde,
+    ModeRotationVisu, ModeTheme, ModeVisualiseur, NiveauPapier, OptionsDisque, PaletteVisu,
+    RackFxId, StyleCassette, StyleTheme, ThemeBinamp, Zone, EXTENSION_THEME,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -250,8 +250,8 @@ pub struct BinampApp {
     texture_pochette: Option<Texture>,
     a_pochette_courante: bool,
     pochette_chemin: Option<PathBuf>,
-    // Cache GPU unique pour la texture papier réaliste tuilable (thème Papier)
-    texture_papier: Option<Texture>,
+    // Cache GPU des 3 textures papier (pâte + relief vélin + relief toilé, thème Papier)
+    textures_papier: Option<JeuTexturesPapier>,
     clef_texture_papier: Option<([u8; 4], ModeTheme, u8)>,
 
     // Géométries du dernier rendu
@@ -598,7 +598,7 @@ impl BinampApp {
             texture_pochette: None,
             a_pochette_courante: false,
             pochette_chemin: None,
-            texture_papier: None,
+            textures_papier: None,
             clef_texture_papier: None,
             geo_haut: ZonesBarreHaut::default(),
             geo_entetes: EntetesPanneaux::default(),
@@ -1874,33 +1874,25 @@ impl BinampApp {
         }
     }
 
-    fn synchroniser_texture_papier(&mut self, toile: &mut Toile) -> Option<Texture> {
+    fn synchroniser_textures_papier(&mut self, toile: &mut Toile) -> Option<JeuTexturesPapier> {
         if self.theme.style != StyleTheme::Papier {
             return None;
         }
         let grain_q = (self.reglages.grain_papier.clamp(0.0, 1.0) * 100.0).round() as u8;
         let clef = (self.theme.fond.0, self.theme.mode, grain_q);
-        if self.clef_texture_papier == Some(clef) && self.texture_papier.is_some() {
-            return self.texture_papier;
+        if self.clef_texture_papier == Some(clef) && self.textures_papier.is_some() {
+            return self.textures_papier;
         }
-        let (tw, th, rgba) =
-            generer_tuile_papier(self.theme.fond, self.theme.mode, self.reglages.grain_papier);
-        let tex = match self.texture_papier {
-            Some(t) => t,
-            None => {
-                let t = toile.creer_texture(
-                    TAILLE_TUILE_PAPIER,
-                    TAILLE_TUILE_PAPIER,
-                    FormatTexture::Couleur,
-                    false,
-                );
-                self.texture_papier = Some(t);
-                t
-            }
-        };
-        toile.ecrire_texture(tex, [0, 0, tw, th], &rgba);
+        let jeu = mettre_a_jour_textures_papier(
+            toile,
+            self.textures_papier,
+            self.theme.fond,
+            self.theme.mode,
+            self.reglages.grain_papier,
+        );
+        self.textures_papier = Some(jeu);
         self.clef_texture_papier = Some(clef);
-        Some(tex)
+        Some(jeu)
     }
 
     fn options_disque_courantes(&self) -> OptionsDisque {
@@ -2288,21 +2280,6 @@ impl BinampApp {
         d: f32,
     ) -> RectPanneauAncre {
         cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
-        if self.theme.style == StyleTheme::Papier {
-            if let Some(tex_p) = self.texture_papier {
-                let a = (52.0 * self.reglages.grain_papier.clamp(0.0, 1.0)).round() as u8;
-                peindre_fond_papier(
-                    image,
-                    rep,
-                    z_pan.retrait(2.0),
-                    tex_p,
-                    self.theme.mode,
-                    self.reglages.grain_papier,
-                    a,
-                    false,
-                );
-            }
-        }
         let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
         let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(20.0));
 
@@ -2425,6 +2402,25 @@ impl BinampApp {
                 btns
             }
         };
+
+        // En thème Papier, le relief toilé gaufré se pose PAR-DESSUS tout le panneau (coins arrondis exacts)
+        if self.theme.style == StyleTheme::Papier {
+            if let Some(jeu) = self.textures_papier {
+                let r_pan = self
+                    .theme
+                    .rayon_boite(z_pan.l, z_pan.h, self.theme.rayon_panneau);
+                peindre_relief_papier(
+                    image,
+                    rep,
+                    z_pan,
+                    r_pan,
+                    jeu,
+                    NiveauPapier::Panneau,
+                    self.reglages.grain_papier,
+                    d,
+                );
+            }
+        }
 
         RectPanneauAncre {
             id: pid,
@@ -3292,21 +3288,6 @@ impl BinampApp {
             1.2,
             self.theme.rayon_panneau,
         );
-        if self.theme.style == StyleTheme::Papier {
-            if let Some(tex_p) = self.texture_papier {
-                let a = (46.0 * self.reglages.grain_papier.clamp(0.0, 1.0)).round() as u8;
-                peindre_fond_papier(
-                    image,
-                    rep,
-                    z_pan.retrait(2.0),
-                    tex_p,
-                    self.theme.mode,
-                    self.reglages.grain_papier,
-                    a,
-                    false,
-                );
-            }
-        }
         if self.theme.style != StyleTheme::Papier {
             rect(
                 image,
@@ -3344,6 +3325,23 @@ impl BinampApp {
             self.survol,
             d,
         );
+        if self.theme.style == StyleTheme::Papier {
+            if let Some(jeu) = self.textures_papier {
+                let r_par = self
+                    .theme
+                    .rayon_boite(z_pan.l, z_pan.h, self.theme.rayon_panneau);
+                peindre_relief_papier(
+                    image,
+                    rep,
+                    z_pan,
+                    r_par,
+                    jeu,
+                    NiveauPapier::Section,
+                    self.reglages.grain_papier,
+                    d,
+                );
+            }
+        }
         z_fermer
     }
 
@@ -3921,17 +3919,9 @@ impl Application for BinampApp {
         let ecran_mat = orthographic(0.0, w, h, 0.0, -1.0, 1.0);
         let rep = image.repere(ecran_mat);
         rect(image, rep, Zone::new(0.0, 0.0, w, h), self.theme.fond);
-        if let Some(tex_papier) = self.synchroniser_texture_papier(toile) {
-            peindre_fond_papier(
-                image,
-                rep,
-                Zone::new(0.0, 0.0, w, h),
-                tex_papier,
-                self.theme.mode,
-                self.reglages.grain_papier,
-                255,
-                true,
-            );
+        let jeu_papier = self.synchroniser_textures_papier(toile);
+        if let Some(jeu) = jeu_papier {
+            peindre_pate_papier(image, rep, Zone::new(0.0, 0.0, w, h), jeu, d);
         }
 
         self.synchroniser_pochette(toile);
@@ -4088,6 +4078,18 @@ impl Application for BinampApp {
 
         self.geo_leger = GeometrieLegere::default();
         self.peindre_barre_superieure(toile, image, rep, w, d);
+        if let Some(jeu) = jeu_papier {
+            peindre_relief_papier(
+                image,
+                rep,
+                Zone::new(0.0, 0.0, w, 34.0),
+                0.0,
+                jeu,
+                NiveauPapier::Section,
+                self.reglages.grain_papier,
+                d,
+            );
+        }
 
         let marge = 12.0;
         let h_pied = 22.0;
@@ -4205,6 +4207,19 @@ impl Application for BinampApp {
             self.theme.bord,
             1.0,
         );
+        // En thème Papier : relief vélin 1,0× posé sur tout le fond et par-dessus la zone Transport
+        if let Some(jeu) = jeu_papier {
+            peindre_relief_papier(
+                image,
+                rep,
+                Zone::new(0.0, 34.0, w, (h - 34.0 - h_pied).max(40.0)),
+                0.0,
+                jeu,
+                NiveauPapier::Page,
+                self.reglages.grain_papier,
+                d,
+            );
+        }
 
         let cy = z_transport.bas() + marge + 2.0;
         let reste_sous_transport = (limite_bas - cy).max(0.0);
@@ -4357,6 +4372,18 @@ impl Application for BinampApp {
             self.theme.texte_discret,
             d,
         );
+        if let Some(jeu) = jeu_papier {
+            peindre_relief_papier(
+                image,
+                rep,
+                z_pied,
+                0.0,
+                jeu,
+                NiveauPapier::Section,
+                self.reglages.grain_papier,
+                d,
+            );
+        }
 
         // ——— Calques supérieurs : Modales avec légère ombre portée ———
         self.geo_params = GeometrieParametres::default();
@@ -4677,6 +4704,17 @@ impl Application for BinampApp {
                     }
                 }
             }
+        }
+
+        // Lumière chaude théâtrale Timplanning posée par-dessus toute la page en thème Papier
+        if jeu_papier.is_some() {
+            peindre_lumiere_papier(
+                image,
+                rep,
+                z_ecran,
+                self.theme.mode,
+                self.reglages.grain_papier,
+            );
         }
 
         // Cadence stricte via `prochaine_image()` + `reprendre()` (sauf si fenêtre fille Visu détachée)
@@ -5905,18 +5943,9 @@ impl Application for BinampApp {
         let survol = self.survol_fille.get(id).copied();
 
         cadre_materiel(image, rep, &self.theme, Zone::new(0.0, 0.0, w, h), self.theme.surface);
-        if let Some(tex_p) = self.synchroniser_texture_papier(toile) {
-            let a = (76.0 * self.reglages.grain_papier.clamp(0.0, 1.0)).round() as u8;
-            peindre_fond_papier(
-                image,
-                rep,
-                Zone::new(1.0, 1.0, (w - 2.0).max(1.0), (h - 2.0).max(1.0)),
-                tex_p,
-                self.theme.mode,
-                self.reglages.grain_papier,
-                a,
-                false,
-            );
+        let jeu_fille = self.synchroniser_textures_papier(toile);
+        if let Some(jeu) = jeu_fille {
+            peindre_pate_papier(image, rep, Zone::new(0.0, 0.0, w, h), jeu, d);
         }
         poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
         let z_ent = Zone::new(0.0, 0.0, w, 28.0);
@@ -6178,6 +6207,26 @@ impl Application for BinampApp {
                 Some(&nom_preset),
                 survol,
                 d,
+            );
+        }
+
+        if let Some(jeu) = jeu_fille {
+            peindre_relief_papier(
+                image,
+                rep,
+                Zone::new(0.0, 0.0, w, h),
+                0.0,
+                jeu,
+                NiveauPapier::Panneau,
+                self.reglages.grain_papier,
+                d,
+            );
+            peindre_lumiere_papier(
+                image,
+                rep,
+                Zone::new(0.0, 0.0, w, h),
+                self.theme.mode,
+                self.reglages.grain_papier,
             );
         }
 

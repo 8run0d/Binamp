@@ -940,7 +940,18 @@ fn peindre_bouton_symbole(
     if actif || survole {
         lueur_rect(img, rep, theme, z, theme.accent, if survole { 1.0 } else { 0.85 });
     }
-    cadre_theme(img, rep, theme, z, fond, bord, 1.1, theme.rayon_bouton);
+    if theme.style == StyleTheme::Papier && (actif || survole) {
+        let r_o = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+        rect_theme(
+            img,
+            rep,
+            theme,
+            Zone::new(z.x + 1.0, z.y + 2.0, z.l, z.h),
+            theme.ombre_encre.alpha(0.35),
+            r_o,
+        );
+    }
+    cadre_theme(img, rep, theme, z, fond, bord, 1.15, theme.rayon_bouton);
 
     let [cx, cy] = z.centre();
     let s = (z.h * 0.24).clamp(4.5, 7.0);
@@ -1027,7 +1038,7 @@ fn peindre_jauge_volume(
     if !muet && z_rempl.l > 1.0 {
         lueur_rect(img, rep, theme, z_rempl, c_rempl, 0.55);
     }
-    rect_theme(img, rep, theme, z_rempl, c_rempl.alpha(0.88), 4.0);
+    rect_theme(img, rep, theme, z_rempl, c_rempl.alpha(0.92), theme.rayon_bouton);
     let pct = format!("{}%", (volume * 100.0).round() as u32);
     let c_pct = if norm > 0.38 && !muet {
         theme.bouton_texte_survol

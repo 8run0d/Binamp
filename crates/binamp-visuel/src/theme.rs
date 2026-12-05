@@ -163,7 +163,7 @@ pub const ACCENTS_PROPOSES: &[AccentPreset] = &[
 /// Indice de la couleur d'accent par défaut sur une installation vierge (« Jaune Balise »).
 pub const INDEX_ACCENT_DEFAUT: usize = 0;
 
-/// Six couleurs d'accent du thème Papier (palette éditoriale chaude, inspirée des pochettes 70s/80s).
+/// Six couleurs d'accent du thème Papier (palette éditoriale chaude Timplanning, jaquettes 70s/80s).
 pub const ACCENTS_PAPIER: &[AccentPreset] = &[
     AccentPreset {
         nom: "Vermillon",
@@ -171,19 +171,9 @@ pub const ACCENTS_PAPIER: &[AccentPreset] = &[
         clair: [196, 70, 43],
     },
     AccentPreset {
-        nom: "Vert",
+        nom: "Vert Jaquette",
         sombre: [156, 222, 61],
-        clair: [96, 152, 46],
-    },
-    AccentPreset {
-        nom: "Jaune",
-        sombre: [249, 220, 41],
-        clair: [188, 146, 12],
-    },
-    AccentPreset {
-        nom: "Orange",
-        sombre: [255, 157, 69],
-        clair: [212, 104, 18],
+        clair: [105, 168, 50],
     },
     AccentPreset {
         nom: "Bleu Ardoise",
@@ -191,9 +181,19 @@ pub const ACCENTS_PAPIER: &[AccentPreset] = &[
         clair: [69, 87, 124],
     },
     AccentPreset {
-        nom: "Rose",
+        nom: "Jaune Soleil",
+        sombre: [249, 220, 41],
+        clair: [212, 162, 10],
+    },
+    AccentPreset {
+        nom: "Rose Dragée",
         sombre: [255, 162, 196],
-        clair: [182, 86, 122],
+        clair: [198, 92, 130],
+    },
+    AccentPreset {
+        nom: "Sarcelle 70s",
+        sombre: [79, 209, 193],
+        clair: [31, 138, 128],
     },
 ];
 
@@ -305,26 +305,26 @@ impl ThemeBinamp {
                     budget,
                     accent_sombre,
                     accent_clair,
-                    // Papier chaud crème (palette Jour Timplanning)
+                    // Papier chaud crème & sable (palette Jour Timplanning L100)
                     fond: Couleur([248, 244, 235, 255]),
                     surface: Couleur([242, 236, 221, 255]),
                     surface_haute: Couleur([254, 252, 248, 255]),
-                    surface_ecran: Couleur([235, 228, 210, 255]),
-                    bord: Couleur([198, 190, 174, 255]),
-                    bord_fort: Couleur([132, 128, 120, 255]),
+                    surface_ecran: Couleur([239, 229, 206, 255]),
+                    bord: Couleur([210, 197, 170, 255]),
+                    bord_fort: Couleur([126, 120, 110, 255]),
                     texte: Couleur([49, 52, 59, 255]),
                     texte_secondaire: Couleur([92, 95, 102, 255]),
-                    texte_discret: Couleur([128, 126, 118, 255]),
+                    texte_discret: Couleur([132, 126, 114, 255]),
                     accent,
                     accent_vif,
-                    accent_sombre_fond: melanger(Couleur([254, 252, 248, 255]), accent, 0.16),
+                    accent_sombre_fond: melanger(Couleur([254, 252, 248, 255]), accent, 0.22),
                     bouton_fond: Couleur([254, 252, 248, 255]),
                     bouton_survol: accent,
                     bouton_texte_survol: texte_sur_accent,
-                    grille: Couleur([220, 213, 198, 255]),
-                    ombre_encre: Couleur([49, 52, 59, 44]),
-                    rayon_panneau: 10.0,
-                    rayon_bouton: 7.0,
+                    grille: Couleur([224, 214, 194, 255]),
+                    ombre_encre: Couleur([49, 52, 59, 46]),
+                    rayon_panneau: 22.0,
+                    rayon_bouton: 18.0,
                     glow_accent: 0.0,
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
@@ -337,24 +337,24 @@ impl ThemeBinamp {
                     accent_clair,
                     // Carton anthracite & encre crème (palette Nuit Timplanning)
                     fond: Couleur([46, 49, 56, 255]),
-                    surface: Couleur([35, 37, 43, 255]),
+                    surface: Couleur([32, 34, 39, 255]),
                     surface_haute: Couleur([56, 59, 67, 255]),
-                    surface_ecran: Couleur([28, 30, 35, 255]),
-                    bord: Couleur([74, 77, 86, 255]),
-                    bord_fort: Couleur([112, 115, 126, 255]),
+                    surface_ecran: Couleur([38, 41, 48, 255]),
+                    bord: Couleur([75, 79, 90, 255]),
+                    bord_fort: Couleur([126, 130, 142, 255]),
                     texte: Couleur([249, 245, 216, 255]),
-                    texte_secondaire: Couleur([184, 180, 166, 255]),
-                    texte_discret: Couleur([136, 134, 124, 255]),
+                    texte_secondaire: Couleur([179, 176, 164, 255]),
+                    texte_discret: Couleur([134, 131, 121, 255]),
                     accent,
                     accent_vif,
-                    accent_sombre_fond: melanger(Couleur([46, 49, 56, 255]), accent, 0.24),
-                    bouton_fond: Couleur([52, 55, 63, 255]),
+                    accent_sombre_fond: melanger(Couleur([46, 49, 56, 255]), accent, 0.26),
+                    bouton_fond: Couleur([56, 59, 67, 255]),
                     bouton_survol: accent,
                     bouton_texte_survol: texte_sur_accent,
-                    grille: Couleur([60, 63, 72, 255]),
-                    ombre_encre: Couleur([16, 18, 22, 130]),
-                    rayon_panneau: 10.0,
-                    rayon_bouton: 7.0,
+                    grille: Couleur([62, 65, 74, 255]),
+                    ombre_encre: Couleur([12, 14, 18, 136]),
+                    rayon_panneau: 22.0,
+                    rayon_bouton: 18.0,
                     glow_accent: 0.0,
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
@@ -441,15 +441,18 @@ impl ThemeBinamp {
         }
     }
 
-    /// Calcule un rayon de coin proportionné à la boîte : toujours 0 en `Binamp Classique`,
-    /// borné à la petite dimension en `Papier` (pour garder des petits coins sur les petites cartes).
+    /// Calcule un rayon de coin proportionné à la boîte : toujours 0 en `Binamp Classique` ;
+    /// en `Papier`, boutons/onglets en pilule complète (façon Timplanning) et grands panneaux généreusement arrondis.
     #[inline]
     pub fn rayon_boite(&self, l: f32, h: f32, base: f32) -> f32 {
         if self.style == StyleTheme::Classique || base <= 0.0 {
             return 0.0;
         }
         let min_dim = l.min(h).max(0.0);
-        base.min(min_dim * 0.36)
+        if min_dim <= 34.0 && base >= 7.0 {
+            return min_dim * 0.5;
+        }
+        base.min(min_dim * 0.44)
     }
 
     pub fn appliquer_preset(&mut self, idx: usize) {
@@ -713,8 +716,8 @@ impl FichierTheme {
         if f.nom.is_empty() {
             return Err("Le theme doit definir un nom non vide.".into());
         }
-        f.rayon_panneau = f.rayon_panneau.clamp(0.0, 24.0);
-        f.rayon_bouton = f.rayon_bouton.clamp(0.0, 16.0);
+        f.rayon_panneau = f.rayon_panneau.clamp(0.0, 32.0);
+        f.rayon_bouton = f.rayon_bouton.clamp(0.0, 24.0);
         f.lueur = f.lueur.clamp(0.0, 1.0);
         if f.accents.is_empty() {
             f.accents = f
@@ -784,8 +787,8 @@ impl FichierTheme {
             t.accent,
             if mode == ModeTheme::Clair { 0.16 } else { 0.24 },
         );
-        t.rayon_panneau = self.rayon_panneau.clamp(0.0, 24.0);
-        t.rayon_bouton = self.rayon_bouton.clamp(0.0, 16.0);
+        t.rayon_panneau = self.rayon_panneau.clamp(0.0, 32.0);
+        t.rayon_bouton = self.rayon_bouton.clamp(0.0, 24.0);
         t.glow_accent = if self.style == StyleTheme::Papier && self.lueur <= 0.01 {
             0.0
         } else {
@@ -825,8 +828,8 @@ mod tests {
         .avec_glow(0.8);
         assert_eq!(jour.style, StyleTheme::Papier);
         assert_eq!(jour.glow_accent, 0.0);
-        assert!(jour.rayon_panneau > 0.0);
-        assert!(jour.rayon_boite(16.0, 16.0, 10.0) <= 6.0);
+        assert!(jour.rayon_panneau >= 20.0);
+        assert!(jour.rayon_boite(16.0, 16.0, 18.0) <= 8.0);
         assert_eq!(jour.fond, Couleur([248, 244, 235, 255]));
         assert_eq!(jour.texte, Couleur([49, 52, 59, 255]));
 
@@ -857,6 +860,6 @@ mod tests {
         let t = relu.construire_theme(ModeTheme::Clair, BudgetGraphique::Equilibre, a_s, a_c, 0.5);
         assert_eq!(t.fond, Couleur([248, 244, 235, 255]));
         assert_eq!(t.glow_accent, 0.0);
-        assert_eq!(t.rayon_panneau, 10.0);
+        assert_eq!(t.rayon_panneau, 22.0);
     }
 }

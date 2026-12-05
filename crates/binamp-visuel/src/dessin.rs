@@ -160,15 +160,22 @@ pub fn coins_visee(img: &mut Image, rep: u32, z: Zone, c: Couleur, taille: f32, 
 pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, fond: Couleur) {
     if theme.style == StyleTheme::Papier {
         let r = theme.rayon_boite(z.l, z.h, theme.rayon_panneau);
-        // Légère ombre portée imprimée façon fiche posée sur la table
+        // Double ombre douce d'imprimerie façon carte papier posée sur la table
         rect_arrondi(
             img,
             rep,
-            Zone::new(z.x + 2.0, z.y + 2.5, z.l, z.h),
-            theme.ombre_encre.alpha(0.32),
+            Zone::new(z.x + 3.0, z.y + 4.0, z.l, z.h),
+            theme.ombre_encre.alpha(0.24),
+            r + 1.0,
+        );
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(z.x + 1.5, z.y + 2.0, z.l, z.h),
+            theme.ombre_encre.alpha(0.36),
             r,
         );
-        cadre_arrondi(img, rep, z, fond, theme.bord, 1.15, r);
+        cadre_arrondi(img, rep, z, fond, theme.bord, 1.25, r);
         return;
     }
     cadre(img, rep, z, fond, theme.bord, 1.0);
@@ -515,7 +522,7 @@ pub fn onglet_minimal(
     densite: f32,
 ) {
     if theme.style == StyleTheme::Papier {
-        let r = theme.rayon_boite(z.l, z.h, 8.0);
+        let r = z.l.min(z.h) * 0.5;
         let (fond, bord, encre) = if survole {
             (theme.bouton_survol, theme.accent, theme.bouton_texte_survol)
         } else if actif {
@@ -524,15 +531,14 @@ pub fn onglet_minimal(
             (Couleur::TRANSPARENT, Couleur::TRANSPARENT, theme.texte_secondaire)
         };
         if fond != Couleur::TRANSPARENT || bord != Couleur::TRANSPARENT {
-            cadre_arrondi(img, rep, z, fond, bord, if actif { 1.1 } else { 0.0 }, r);
+            cadre_arrondi(img, rep, z, fond, bord, if actif { 1.2 } else { 0.0 }, r);
         }
         if actif && !survole && z.l >= 28.0 {
-            // Petit point d'encre accent discret au bord gauche de l'onglet actif
             img.disque(
-                Disque::plein([z.x + 6.0, z.y + z.h * 0.5], 2.2, theme.accent, rep),
+                Disque::plein([z.x + 8.0, z.y + z.h * 0.5], 2.6, theme.accent, rep),
                 Melange::Normal,
             );
-            let z_txt = Zone::new(z.x + 6.0, z.y, (z.l - 6.0).max(8.0), z.h);
+            let z_txt = Zone::new(z.x + 8.0, z.y, (z.l - 8.0).max(8.0), z.h);
             texte_centre(
                 toile,
                 img,
@@ -751,19 +757,28 @@ pub fn entete_panneau(
     let s_mas = survol.is_some_and(|[px, py]| z_masquer.contient(px, py));
 
     if theme.style == StyleTheme::Papier {
-        // En-tête papier éditorial : pastille ronde accent + titre sans crochets + fin filet en retrait
+        // En-tête papier éditorial Timplanning : pastille ronde teintée par rôle + titre sans crochets + boutons ronds
+        let c_pastille = match (code, theme.mode) {
+            ("02", ModeTheme::Clair) => Couleur([69, 87, 124, 255]),   // Bleu Ardoise Timplanning
+            ("02", ModeTheme::Sombre) => Couleur([163, 187, 245, 255]),
+            ("03", ModeTheme::Clair) => Couleur([212, 104, 18, 255]),  // Orange 70s
+            ("03", ModeTheme::Sombre) => Couleur([255, 157, 69, 255]),
+            ("04", ModeTheme::Clair) => Couleur([105, 168, 50, 255]),  // Vert Jaquette Timplanning
+            ("04", ModeTheme::Sombre) => Couleur([156, 222, 61, 255]),
+            _ => theme.accent,
+        };
         ligne(
             img,
             rep,
-            z.x + 10.0,
+            z.x + 14.0,
             z.bas(),
-            z.droite() - 10.0,
+            z.droite() - 14.0,
             z.bas(),
             theme.bord,
             1.0,
         );
         img.disque(
-            Disque::plein([z.x + 15.0, z.y + z.h * 0.5], 3.8, theme.accent, rep),
+            Disque::plein([z.x + 16.0, z.y + z.h * 0.5], 4.4, c_pastille, rep),
             Melange::Normal,
         );
         let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
@@ -775,16 +790,20 @@ pub fn entete_panneau(
             &theme.police_sans,
             11.5,
             700.0,
-            z.x + 25.0,
+            z.x + 27.0,
             z.y + (z.h - 14.0) * 0.5,
             theme.texte,
             densite,
         );
-        bouton_icone_detacher(img, rep, theme, z_detacher, est_detache, s_det);
+        let z_mas_r = Zone::new(z.droite() - bh - 8.0, by, bh, bh);
+        let z_det_r = Zone::new(z_mas_r.x - bh - 5.0, by, bh, bh);
+        let s_det_r = survol.is_some_and(|[px, py]| z_det_r.contient(px, py));
+        let s_mas_r = survol.is_some_and(|[px, py]| z_mas_r.contient(px, py));
+        bouton_icone_detacher(img, rep, theme, z_det_r, est_detache, s_det_r);
         bouton_texte(
-            toile, img, rep, theme, z_masquer, "×", false, s_mas, false, 12.0, densite,
+            toile, img, rep, theme, z_mas_r, "×", false, s_mas_r, false, 12.0, densite,
         );
-        return (z_detacher, z_masquer);
+        return (z_det_r, z_mas_r);
     }
 
     rect(img, rep, z, theme.surface_haute);

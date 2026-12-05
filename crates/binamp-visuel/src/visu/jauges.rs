@@ -1,7 +1,7 @@
 //! Composants de mesure partagés : barre de navigation multi-modes (forme d'onde piste, ondes
 //! temps réel, vumètre fluide, barres spectrales), vumètres L/R et micro-spectre.
 
-use crate::dessin::{cadre, ligne, lueur_rect, rect, texte, Zone};
+use crate::dessin::{cadre_theme, ligne, lueur_rect, rect, texte, Zone};
 use crate::theme::{ModeTheme, ThemeBinamp};
 use binamp_audio::{FormeOndePiste, TrameAnalyse, NB_BANDES, NB_POINTS_OSCILLO};
 use toile::{Couleur, Image, Toile};
@@ -161,7 +161,7 @@ pub fn peindre_barre_navigation(
         return;
     }
 
-    cadre(img, rep, z, theme.surface_ecran, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, z, theme.surface_ecran, theme.bord, 1.0, 14.0);
     let inner = z.retrait(3.0);
     if inner.l < 8.0 || inner.h < 8.0 {
         return;
@@ -512,7 +512,7 @@ pub fn peindre_forme_onde_piste(
     progression: f32,
     survol_part: Option<f32>,
 ) {
-    cadre(img, rep, z, theme.surface_ecran, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, z, theme.surface_ecran, theme.bord, 1.0, 14.0);
     let inner = z.retrait(3.0);
     if inner.l < 8.0 || inner.h < 8.0 {
         return;
@@ -588,7 +588,7 @@ pub fn peindre_vumetres(
     trame: &TrameAnalyse,
     densite: f32,
 ) {
-    cadre(img, rep, z, theme.surface_ecran, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, z, theme.surface_ecran, theme.bord, 1.0, 14.0);
     let inner = z.retrait(4.0);
     if inner.l < 40.0 || inner.h < 12.0 {
         return;
@@ -709,7 +709,7 @@ pub fn peindre_vumetres_verticaux(
     z: Zone,
     trame: &TrameAnalyse,
 ) {
-    cadre(img, rep, z, theme.surface_ecran, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, z, theme.surface_ecran, theme.bord, 1.0, 14.0);
     let inner = z.retrait(3.0);
     if inner.l < 8.0 || inner.h < 18.0 {
         return;
@@ -793,7 +793,7 @@ pub fn peindre_mini_spectre(
     z: Zone,
     trame: &TrameAnalyse,
 ) {
-    cadre(img, rep, z, theme.surface_ecran, theme.bord, 1.0);
+    cadre_theme(img, rep, theme, z, theme.surface_ecran, theme.bord, 1.0, 14.0);
     let inner = z.retrait(2.0);
     if inner.l < 16.0 || inner.h < 6.0 {
         return;

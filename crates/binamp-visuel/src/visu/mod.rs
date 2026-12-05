@@ -669,7 +669,7 @@ pub fn peindre_visualiseur(
     }
 
     let c = palette.couleurs(theme);
-    cadre_theme(img, rep, theme, z, c.fond, theme.bord, 1.0, 8.0);
+    cadre_theme(img, rep, theme, z, c.fond, theme.bord, 1.0, 16.0);
 
     let inner = z.retrait(1.0);
     match mode {

@@ -1,7 +1,7 @@
 //! Palettes chromatiques dédiées aux visualisations audio :
 //! Accent, Monochrome, Noir & Blanc, Duo, Gradient et Halo réaliste.
 
-use crate::theme::{melanger, ModeTheme, ThemeBinamp};
+use crate::theme::{melanger, ModeTheme, StyleTheme, ThemeBinamp};
 use serde::{Deserialize, Serialize};
 use toile::{Couleur, Melange};
 
@@ -67,8 +67,16 @@ impl PaletteVisu {
                 let b = ((255u8.saturating_sub(ab / 2)) as f32 * 0.48 + 32.0).clamp(92.0, 148.0) as u8;
                 Couleur([r, g, b, 240])
             };
-            let fond_papier = Couleur([216, 212, 204, 255]);
-            let grille_papier = Couleur([182, 178, 170, 255]);
+            let fond_papier = if theme.style == StyleTheme::Papier {
+                theme.surface_ecran
+            } else {
+                Couleur([216, 212, 204, 255])
+            };
+            let grille_papier = if theme.style == StyleTheme::Papier {
+                theme.grille
+            } else {
+                Couleur([182, 178, 170, 255])
+            };
 
             return match self {
                 Self::Accent => CouleursVisu {
@@ -150,13 +158,32 @@ impl PaletteVisu {
             255,
         ]);
 
+        let fond_sombre = if theme.style == StyleTheme::Papier {
+            theme.surface_ecran
+        } else {
+            Couleur([4, 4, 6, 255])
+        };
+        let grille_sombre = if theme.style == StyleTheme::Papier {
+            theme.grille
+        } else {
+            Couleur([24, 26, 32, 255])
+        };
+
         match self {
             Self::Accent => CouleursVisu {
-                fond: Couleur([4, 4, 6, 255]),
-                grille: Couleur([24, 26, 32, 255]),
+                fond: fond_sombre,
+                grille: grille_sombre,
                 primaire: accent,
-                secondaire: Couleur([214, 218, 226, 230]),
-                crete: Couleur([255, 255, 255, 255]),
+                secondaire: if theme.style == StyleTheme::Papier {
+                    theme.texte
+                } else {
+                    Couleur([214, 218, 226, 230])
+                },
+                crete: if theme.style == StyleTheme::Papier {
+                    Couleur([249, 245, 216, 255])
+                } else {
+                    Couleur([255, 255, 255, 255])
+                },
                 halo_a: accent.alpha(0.24),
                 halo_b: Couleur([242, 245, 252, 46]),
                 palette: self,

@@ -271,18 +271,15 @@ pub fn peindre_playlist(
             } else {
                 fond_liste
             };
-            rect(img, rep, zl, fond);
+            if theme.style == StyleTheme::Papier && (est_courante || est_survol || est_sel) {
+                let z_pil = Zone::new(zl.x + 4.0, zl.y + 1.5, (zl.l - 8.0).max(8.0), (zl.h - 3.0).max(8.0));
+                rect_theme(img, rep, theme, z_pil, fond, 12.0);
+            } else {
+                rect(img, rep, zl, fond);
+            }
 
-            if est_courante {
-                let dy = if theme.style == StyleTheme::Papier { 3.0 } else { 0.0 };
-                rect_theme(
-                    img,
-                    rep,
-                    theme,
-                    Zone::new(zl.x + if theme.style == StyleTheme::Papier { 2.0 } else { 0.0 }, zl.y + dy, 3.5, (zl.h - 2.0 * dy).max(4.0)),
-                    theme.accent,
-                    2.0,
-                );
+            if est_courante && theme.style != StyleTheme::Papier {
+                rect(img, rep, Zone::new(zl.x, zl.y, 3.5, zl.h), theme.accent);
             }
 
             // Numéro ou symbole lecture

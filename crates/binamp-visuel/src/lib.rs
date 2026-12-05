@@ -43,7 +43,10 @@ pub use eq::{
     clic_egaliseur, glisser_egaliseur, molette_egaliseur, peindre_egaliseur,
     peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
-pub use papier::{generer_tuile_papier, peindre_fond_papier, TAILLE_TUILE_PAPIER};
+pub use papier::{
+    mettre_a_jour_textures_papier, peindre_lumiere_papier, peindre_pate_papier,
+    peindre_relief_papier, JeuTexturesPapier, NiveauPapier, TAILLE_TUILE_PAPIER,
+};
 pub use rack_fx::{
     clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, peindre_panneau_fx,
     peindre_rack_fx_seul, ActionPanneauFx, AffichageRackFx, EtatRacksFx, GeometrieEnteteRack,
