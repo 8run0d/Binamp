@@ -1,38 +1,34 @@
-# Binamp : pour les IA
+# Binamp : consignes techniques
 
-Valable pour tout agent (`CLAUDE.md` renvoie ici) ; règles communes dans le dépôt de documentation de l'écosystème.
-**Binamp** est le lecteur audio desktop natif BVue (hommage à Winamp), publié sous licence `0BSD` sur
-`https://github.com/8run0d/Binamp`, modulaire, à vues masquables et détachables, avec variante légère,
-export/conversion audio et mises à jour optionnelles via GitHub Releases.
+**Binamp** est un lecteur de musique desktop natif écrit en Rust (licence `0BSD`, dépôt `https://github.com/8run0d/Binamp`), inspiré de Winamp : démarrage instantané, modulaire, à panneaux masquables et détachables, variante légère, racks FX studio, export/conversion audio et mises à jour optionnelles via GitHub Releases.
 
 ## Lire d'abord
-1. `LisezMoi.md` (état court daté, travail disponible, questions à trancher).
+1. `LisezMoi.md` (présentation, fonctionnalités, raccourcis).
 2. `LICENSE` (licence `0BSD`).
 
 ## La carte
-- `crates/binamp-audio/` : cœur audio temps réel 4 fils sans UI (Symphonia fichier `BufReader` 64 Kio + mémoire sans disque avec `effacer_octets` / `stop_et_effacer`, anneau circulaire fixe bit-perfect + Hermite 4 points, DSP Biquad `f64` sans dénormaux court-circuité à plat, callback asynchrone zéro-copie `libpulse.so.0` / `PipeWire RT` avec `PA_STREAM_ADJUST_LATENCY` et compteur d'underflows, analyseur spectral isolé 60 Hz max avec `beat_pulse`, worker forme d'onde unique annulable, `enveloppe_fichier` / `enveloppe_octets`).
-- `crates/binamp-biblio/` : playlists (`.m3u`, `.m3u8`, `.pls`), file d'attente, aléatoire/répétition, métadonnées `lofty`, persistance `~/.config/binamp/playlist.json`.
-- `crates/binamp-visuel/` : composants BVue réutilisables (châssis biseauté + grips perforés ergonomiques, thème paramétrable accent rouge par défaut, budget graphique 3 crans, disque rotatif multi-échelles, module Visualisation autonome à lumière optique sèche avec 10 visualisations inspirées d'Eiko et 6 palettes dans `visu/`, forme d'onde interactive, vumètres, égaliseur 10 bandes avec cache de courbe, transport complet, barre légère et façade `apercu_audio::ApercuAudio` pour Fichiers et Eiko).
-- `crates/binamp/` : application desktop BVue (`hote::Application` avec fenêtres filles détachables, IPC socket Unix, MPRIS2 D-Bus, mode léger, `--capture`).
-- `outils/` : lanceur `binamp`, icône `binamp.svg`, entrée `binamp.desktop`.
+- `crates/binamp-audio/` : cœur audio temps réel 4 fils sans UI (Symphonia, Media Foundation sous Windows, `ffmpeg` pour les pistes audio des vidéos, anneau circulaire fixe bit-perfect + Hermite 4 points, DSP `f64` anti-clic égaliseur 5/10/20B + compresseur studio + imagerie stéréo, analyseur spectral + détecteur de tonalité YIN/Krumhansl-Schmuckler, export/conversion audio).
+- `crates/binamp-biblio/` : playlists (`.playlist`, `.m3u`, `.m3u8`, `.pls`), file d'attente, aléatoire/répétition, métadonnées `lofty`, extraction de pochettes.
+- `crates/binamp-visuel/` : composants graphiques (thème sombre/clair, budget graphique 3 crans, disque rotatif, 13 visualisations + 6 palettes, 4 racks FX studio 19", transport, barre légère).
+- `crates/binamp/` : application desktop (`hote::Application`, fenêtres filles détachables, IPC, MPRIS2 sous Linux, mode léger, modale d'export, mises à jour optionnelles GitHub dans `maj.rs`, captures hors écran `--capture`).
+- `crates/binamp-installeur/` : installeur autonome Windows Win32 (`Binamp-Setup.exe`) avec mode mise à jour `--maj`.
+- `outils/` : lanceur Linux `binamp`, script de build Windows `construire-installeur-windows.ps1`, icônes et fichiers `.desktop`.
 
 ## Les règles
 - **Jamais bloquer le fil audio temps réel** : la visualisation lit uniquement des instantanés ; aucun verrou long côté audio.
-- **Thème minimalisme militaire par défaut** : boutons et cadres pleins à angles droits (rayon 0, V10.33), accent paramétrable rouge vif par défaut, couleurs montrées en pastilles (jamais de code hexadécimal, V10.30).
+- **Démarrage instantané** : aucune requête réseau au lancement ; lecture immédiate sur ouverture de fichier ; vérification des mises à jour strictement différée en arrière-plan et entièrement désactivable (mode hors-ligne total).
 - **Ce qui ne se voit pas ne travaille pas** : rendu suspendu quand la fenêtre est cachée, la lecture audio continue en fond.
-- **Jamais de fenêtre ouverte à l'écran** sans demande : vérifier visuellement via `--capture` hors écran.
-- **Compilation isolée** : compiler dans `APP/Binamp/target` (ne pas écrire dans `APP/BVue/target`), avec `CARGO_BUILD_JOBS=4`.
-- **Dépôt neuf** : ne jamais pousser vers un distant sans l'accord explicite de Bruno.
-- **Dates, secrets, commits, porte** : dates JJ/MM/AAAA, unités SI, aucun secret, commits français sans signature ni `Co-Authored-By`, `README.md` généré à partir de `LisezMoi.md`.
-- **Démarrage instantané** : aucune requête réseau au lancement ; vérification des mises à jour strictement différée en arrière-plan et désactivable (mode hors-ligne total).
+- **Vérification visuelle hors écran** : tester les changements d'interface avec `--capture` sans ouvrir de fenêtre.
+- **Compilation isolée** : compiler dans `target/` local avec `CARGO_BUILD_JOBS=4`.
+- **Dates, secrets, commits** : dates `JJ/MM/AAAA`, unités SI, aucun secret ni chemin local personnel, commits français factuels sans signature.
 
-## Les commandes
+## Commandes utiles
 - Tests : `CARGO_BUILD_JOBS=4 cargo test --workspace`
 - Capture hors écran : `cargo run --release -p binamp -- --capture .archives/apercu.png --demo`
 - Mode léger hors écran : `cargo run --release -p binamp -- --capture .archives/leger.png --demo --leger`
-- Installation locale : `outils/binamp --installer` (installe dans `~/.local/share/binamp/bin/binamp`, relié depuis `~/bin/binamp`).
+- Installation locale Linux : `outils/binamp --installer`
+- Build installeur Windows : `powershell -ExecutionPolicy Bypass -File outils\construire-installeur-windows.ps1`
 
 ## Condensé
-- Lecteur audio desktop natif BVue (licence `0BSD`, dépôt public `8run0d/Binamp`) : `binamp-audio` (Symphonia/Media Foundation/ffmpeg, DSP EQ + Compresseur + Imagerie Stéréo, analyse FFT + Tonalité YIN/Krumhansl-Schmuckler, export audio), `binamp-biblio` (playlists `.playlist`/M3U8 + tags `lofty`), `binamp-visuel` (13 visualisations + 6 palettes + 4 racks FX studio 19" + disque CD + `ApercuAudio`), `binamp` (desktop BVue + fenêtres filles + mode léger + IPC + MPRIS2 + MAJ GitHub optionnelles), `binamp-installeur` (installeur autonome Win32 avec mode `--maj`).
-- Jalons : J1 lecteur desktop BVue (en service et publié) → J2 variante TUI + aperçu audio Fichiers → J3 module VAM (mixeur + routage PipeWire / Windows).
+- Lecteur de musique desktop natif en Rust (licence `0BSD`, `8run0d/Binamp`) : `binamp-audio` (lecture multi-formats + pistes son vidéo + DSP studio + analyse tonale + export audio), `binamp-biblio` (playlists + tags + pochettes), `binamp-visuel` (13 visualisations + 4 racks FX studio 19" + disque CD), `binamp` (desktop modulable + mode léger + MAJ GitHub optionnelles), `binamp-installeur` (setup Windows autonome + `--maj`).
 - Mis à jour le 05/12/2026.
