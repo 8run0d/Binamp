@@ -11,7 +11,8 @@ use crate::midi::EtatMidi;
 use crate::reglages::{tsl_vers_rvb, ReglagesBinamp};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte, texte_centre,
-    tronquer, BudgetGraphique, FichierTheme, ModeTheme, StyleTheme, ThemeBinamp, Zone,
+    tronquer, BudgetGraphique, FichierTheme, ModeTheme, StyleCassette, StyleDisque, StyleTheme,
+    ThemeBinamp, Zone,
 };
 use std::path::PathBuf;
 use toile::{Couleur, Disque, Image, Melange, Toile};
@@ -55,6 +56,12 @@ pub struct GeometrieParametres {
     pub barre_teinte: Zone,
     pub bouton_glow_off: Zone,
     pub barre_glow: Zone,
+    // Réglages spécifiques au thème Papier
+    pub barre_grain_papier: Zone,
+    pub boutons_style_cassette: [(Zone, StyleCassette); 3],
+    // Réglages spécifiques au thème Binamp Classique
+    pub boutons_style_disque: Vec<(Zone, StyleDisque)>,
+    pub bouton_glow_disque: Zone,
     // Onglet Contrôles & MIDI
     pub bouton_scanner_midi: Zone,
     pub boutons_sous_vue: [(Zone, SousVueControles); 2],
@@ -653,28 +660,31 @@ fn peindre_onglet_apparence(
     );
     cy += 33.0;
 
-    // 2. Climat + Lueur / Finition
+    // 2. Réglages d'apparence propres au thème actif
+    let est_papier = reglages.style_theme == StyleTheme::Papier;
+    let nom_theme_court = reglages
+        .theme_perso
+        .as_ref()
+        .map(|p| p.nom.to_ascii_uppercase())
+        .unwrap_or_else(|| reglages.style_theme.etiquette().to_string());
+    let pct_grain = (reglages.grain_papier.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let pct_glow = (reglages.glow_accent.clamp(0.0, 1.0) * 100.0).round() as u32;
+
     texte(
         toile,
         img,
         rep,
-        "CLIMAT",
+        &format!("CLIMAT · {}", tronquer(&nom_theme_court, 18)),
         &theme.police_mono,
-        9.0,
+        8.6,
         700.0,
         inner.x,
         cy,
         theme.accent,
         densite,
     );
-    let pct_glow = (reglages.glow_accent.clamp(0.0, 1.0) * 100.0).round() as u32;
-    let sans_lueur = reglages.style_theme == StyleTheme::Papier
-        && reglages
-            .theme_perso
-            .as_ref()
-            .is_none_or(|p| p.lueur <= 0.01);
-    let lbl_droite = if sans_lueur {
-        "FINITION".to_string()
+    let lbl_droite = if est_papier {
+        format!("TEXTURE PAPIER · {pct_grain}%")
     } else {
         format!("LUEUR · {pct_glow}%")
     };
@@ -684,22 +694,29 @@ fn peindre_onglet_apparence(
         rep,
         &lbl_droite,
         &theme.police_mono,
-        9.0,
+        8.6,
         700.0,
         x_d,
         cy,
         theme.accent,
         densite,
     );
-    cy += 15.0;
+    cy += 14.0;
 
     let bw_m = ((w_g - 6.0) * 0.5).floor();
-    let modes = [
-        (ModeTheme::Sombre, IconeParam::Lune, "SOMBRE"),
-        (ModeTheme::Clair, IconeParam::Soleil, "CLAIR"),
-    ];
+    let modes = if est_papier {
+        [
+            (ModeTheme::Sombre, IconeParam::Lune, "NUIT"),
+            (ModeTheme::Clair, IconeParam::Soleil, "JOUR"),
+        ]
+    } else {
+        [
+            (ModeTheme::Sombre, IconeParam::Lune, "SOMBRE"),
+            (ModeTheme::Clair, IconeParam::Soleil, "CLAIR"),
+        ]
+    };
     for (i, (m, ic, lbl)) in modes.into_iter().enumerate() {
-        let zb = Zone::new(inner.x + i as f32 * (bw_m + 6.0), cy, bw_m, 24.0);
+        let zb = Zone::new(inner.x + i as f32 * (bw_m + 6.0), cy, bw_m, 23.0);
         bouton_icone_sobre(
             toile,
             img,
@@ -711,38 +728,66 @@ fn peindre_onglet_apparence(
             reglages.mode_theme == m,
             sur(zb),
             true,
-            8.6,
+            8.4,
             densite,
         );
         geo.boutons_mode[i] = (zb, m);
     }
 
-    if sans_lueur {
-        let z_fin = Zone::new(x_d, cy, w_d, 24.0);
+    if est_papier {
+        geo.barre_grain_papier = Zone::new(x_d, cy, w_d, 23.0);
         cadre_theme(
             img,
             rep,
             theme,
-            z_fin,
+            geo.barre_grain_papier,
             theme.surface_ecran,
-            theme.bord,
+            if sur(geo.barre_grain_papier) {
+                theme.accent
+            } else {
+                theme.bord
+            },
             1.0,
             theme.rayon_bouton,
         );
+        let ig = geo.barre_grain_papier.retrait(3.0);
+        let norm_gp = reglages.grain_papier.clamp(0.0, 1.0);
+        if norm_gp > 0.01 {
+            rect_theme(
+                img,
+                rep,
+                theme,
+                Zone::new(ig.x, ig.y, ig.l * norm_gp, ig.h),
+                theme.accent.alpha(0.75),
+                4.0,
+            );
+        }
         texte_centre(
             toile,
             img,
             rep,
-            "Encre mate · sans lueur",
+            if norm_gp < 0.05 {
+                "Lisse"
+            } else if norm_gp < 0.5 {
+                "Grain léger"
+            } else if norm_gp < 0.85 {
+                "Papier coton"
+            } else {
+                "Vergé prononcé"
+            },
             &theme.police_sans,
-            9.2,
-            500.0,
-            z_fin,
-            theme.texte_discret,
+            8.8,
+            600.0,
+            geo.barre_grain_papier,
+            if norm_gp > 0.52 {
+                theme.bouton_texte_survol
+            } else {
+                theme.texte
+            },
             densite,
         );
     } else {
-        geo.bouton_glow_off = Zone::new(x_d, cy, 38.0, 24.0);
+        geo.bouton_glow_off = Zone::new(x_d, cy, 38.0, 23.0);
         bouton_texte(
             toile,
             img,
@@ -753,11 +798,11 @@ fn peindre_onglet_apparence(
             reglages.glow_accent <= 0.01,
             sur(geo.bouton_glow_off),
             true,
-            8.5,
+            8.4,
             densite,
         );
         let x_bg = geo.bouton_glow_off.droite() + 6.0;
-        geo.barre_glow = Zone::new(x_bg, cy, (inner.droite() - x_bg).max(50.0), 24.0);
+        geo.barre_glow = Zone::new(x_bg, cy, (inner.droite() - x_bg).max(50.0), 23.0);
         cadre_theme(
             img,
             rep,
@@ -781,7 +826,107 @@ fn peindre_onglet_apparence(
             );
         }
     }
-    cy += 33.0;
+    cy += 30.0;
+
+    // 3. Support rotatif propre au thème : Cassette audio (Papier) ou Disque CD/Vinyle (Classique)
+    if est_papier {
+        texte(
+            toile,
+            img,
+            rep,
+            "CASSETTE AUDIO (2 BOBINES INTERACTIVES)",
+            &theme.police_mono,
+            8.6,
+            700.0,
+            inner.x,
+            cy,
+            theme.accent,
+            densite,
+        );
+        cy += 14.0;
+        let gap_c = 6.0;
+        let w_c = ((inner.l - 2.0 * gap_c) / 3.0).floor();
+        for (i, st) in StyleCassette::TOUS.into_iter().enumerate() {
+            let wc = if i == 2 {
+                (inner.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
+            } else {
+                w_c
+            };
+            let zc = Zone::new(inner.x + i as f32 * (w_c + gap_c), cy, wc, 23.0);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                zc,
+                st.etiquette(),
+                reglages.style_cassette == st,
+                sur(zc),
+                false,
+                8.4,
+                densite,
+            );
+            geo.boutons_style_cassette[i] = (zc, st);
+        }
+    } else {
+        texte(
+            toile,
+            img,
+            rep,
+            "DISQUE ROTATIF",
+            &theme.police_mono,
+            8.6,
+            700.0,
+            inner.x,
+            cy,
+            theme.accent,
+            densite,
+        );
+        cy += 14.0;
+        let w_halo = 64.0;
+        let zone_styles_l = (inner.l - w_halo - 6.0).max(160.0);
+        let styles_d = [
+            (StyleDisque::AlbumAuto, "POCHETTE"),
+            (StyleDisque::Aluminium, "ALU"),
+            (StyleDisque::VinyleNoir, "VINYLE"),
+            (StyleDisque::TitaneFume, "TITANE"),
+            (StyleDisque::Minimal, "MINIMAL"),
+        ];
+        let gap_d = 4.0;
+        let w_d_btn = ((zone_styles_l - gap_d * (styles_d.len() as f32 - 1.0)) / styles_d.len() as f32).floor();
+        for (i, (st, lbl)) in styles_d.into_iter().enumerate() {
+            let zd = Zone::new(inner.x + i as f32 * (w_d_btn + gap_d), cy, w_d_btn, 23.0);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                zd,
+                lbl,
+                reglages.style_disque == st,
+                sur(zd),
+                false,
+                8.0,
+                densite,
+            );
+            geo.boutons_style_disque.push((zd, st));
+        }
+        geo.bouton_glow_disque = Zone::new(inner.droite() - w_halo, cy, w_halo, 23.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_glow_disque,
+            if reglages.glow_disque { "HALO ON" } else { "HALO OFF" },
+            reglages.glow_disque,
+            sur(geo.bouton_glow_disque),
+            true,
+            8.0,
+            densite,
+        );
+    }
+    cy += 30.0;
 
     // 3. Couleur d'accent (6 pastilles du thème actif + spectre continu)
     texte(

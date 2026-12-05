@@ -11,10 +11,12 @@ pub const MODULE_VISU_BADGE: &str = "Binamp";
 pub const MODULE_VISU_VERSION: u32 = 1;
 
 pub mod apercu_audio;
+pub mod cassette;
 pub mod dessin;
 pub mod disque;
 pub mod effets;
 pub mod eq;
+pub mod papier;
 pub mod rack_fx;
 pub mod theme;
 pub mod tonalite;
@@ -22,6 +24,7 @@ pub mod transport;
 pub mod visu;
 
 pub use apercu_audio::{ActionApercu, ApercuAudio, StyleApercu};
+pub use cassette::{peindre_cassette, GeometrieCassette, StyleCassette};
 pub use dessin::{
     bouton_texte, cadre, cadre_arrondi, cadre_materiel, cadre_theme, coins_visee,
     enregistrer_polices, entete_modale, entete_panneau, grip_perfore, ligne, lueur_rect,
@@ -40,6 +43,7 @@ pub use eq::{
     clic_egaliseur, glisser_egaliseur, molette_egaliseur, peindre_egaliseur,
     peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
+pub use papier::{generer_tuile_papier, peindre_fond_papier, TAILLE_TUILE_PAPIER};
 pub use rack_fx::{
     clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, peindre_panneau_fx,
     peindre_rack_fx_seul, ActionPanneauFx, AffichageRackFx, EtatRacksFx, GeometrieEnteteRack,

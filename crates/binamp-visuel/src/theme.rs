@@ -1,5 +1,6 @@
 //! Thèmes visuels de Binamp (`Binamp Classique` et `Papier`), budget graphique et rampes du spectrogramme.
 
+use crate::cassette::StyleCassette;
 use serde::{Deserialize, Serialize};
 use toile::Couleur;
 
@@ -610,6 +611,12 @@ pub struct FichierTheme {
     pub rayon_bouton: f32,
     #[serde(default)]
     pub lueur: f32,
+    /// Intensité du grain papier (0.0 à 1.0, utilisé par les thèmes de style Papier).
+    #[serde(default)]
+    pub grain_papier: Option<f32>,
+    /// Finition de la cassette audio (utilisée par les thèmes de style Papier).
+    #[serde(default)]
+    pub style_cassette: Option<StyleCassette>,
     pub sombre: PaletteClimatTheme,
     pub clair: PaletteClimatTheme,
     #[serde(default)]
@@ -691,6 +698,8 @@ impl FichierTheme {
             rayon_panneau: sombre_t.rayon_panneau,
             rayon_bouton: sombre_t.rayon_bouton,
             lueur: sombre_t.glow_accent,
+            grain_papier: (style == StyleTheme::Papier).then_some(0.82),
+            style_cassette: (style == StyleTheme::Papier).then_some(StyleCassette::CremeVintage),
             sombre: palette_depuis_theme(&sombre_t),
             clair: palette_depuis_theme(&clair_t),
             accents,

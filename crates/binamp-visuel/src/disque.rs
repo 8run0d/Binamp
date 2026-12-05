@@ -67,10 +67,16 @@ impl Default for OptionsDisque {
     }
 }
 
-/// État physique et tactile/souris du disque rotatif.
+/// État physique et tactile/souris du disque rotatif (et des deux bobines de la cassette Papier).
 #[derive(Clone, Debug)]
 pub struct EtatDisque {
     pub angle_rad: f32,
+    /// Angle courant de la bobine gauche (débitrice) de la cassette Papier.
+    pub angle_bobine_g: f32,
+    /// Angle courant de la bobine droite (réceptrice) de la cassette Papier.
+    pub angle_bobine_d: f32,
+    /// Identifiant de la bobine saisie (`0` = disque ou bobine gauche, `1` = bobine droite).
+    pub bobine_saisie: u8,
     pub vitesse_courante: f32,
     pub vitesse_cible_geste: Option<f32>,
     pub saisi: bool,
@@ -83,6 +89,9 @@ impl Default for EtatDisque {
     fn default() -> Self {
         Self {
             angle_rad: -0.52,
+            angle_bobine_g: 0.35,
+            angle_bobine_d: 1.42,
+            bobine_saisie: 0,
             vitesse_courante: 0.0,
             vitesse_cible_geste: None,
             saisi: false,
@@ -93,9 +102,33 @@ impl Default for EtatDisque {
     }
 }
 
+/// Rayons normalisés (relatifs au rayon maximal de bande) des deux bobines de cassette
+/// selon la progression du morceau (`0.0` = début, gauche pleine ; `1.0` = fin, droite pleine).
+#[inline]
+fn rayons_bobines_norm(progression: f32) -> (f32, f32) {
+    let p = progression.clamp(0.0, 1.0);
+    let r_hub2 = 0.41_f32 * 0.41_f32;
+    let diff = 1.0 - r_hub2;
+    let rg = (r_hub2 + (1.0 - p) * diff).sqrt();
+    let rd = (r_hub2 + p * diff).sqrt();
+    (rg, rd)
+}
+
 impl EtatDisque {
     pub fn saisir(&mut self, centre: [f32; 2], px: f32, py: f32, contact_id: Option<u64>) {
+        self.saisir_bobine(0, centre, px, py, contact_id);
+    }
+
+    pub fn saisir_bobine(
+        &mut self,
+        bobine: u8,
+        centre: [f32; 2],
+        px: f32,
+        py: f32,
+        contact_id: Option<u64>,
+    ) {
         self.saisi = true;
+        self.bobine_saisie = bobine;
         self.contact_tactile = contact_id;
         self.dernier_angle_main = (py - centre[1]).atan2(px - centre[0]);
         self.vitesse_cible_geste = Some(0.0);
@@ -103,12 +136,23 @@ impl EtatDisque {
     }
 
     pub fn deplacer(&mut self, centre: [f32; 2], px: f32, py: f32, dt: f32) -> f32 {
+        self.deplacer_avec_progression(centre, px, py, dt, 0.38)
+    }
+
+    pub fn deplacer_avec_progression(
+        &mut self,
+        centre: [f32; 2],
+        px: f32,
+        py: f32,
+        dt: f32,
+        progression: f32,
+    ) -> f32 {
         if !self.saisi {
             return self.vitesse_courante;
         }
         let dx = px - centre[0];
         let dy = py - centre[1];
-        if dx * dx + dy * dy < 36.0 {
+        if dx * dx + dy * dy < 25.0 {
             return self.vitesse_cible_geste.unwrap_or(0.0);
         }
         let angle = dy.atan2(dx);
@@ -123,6 +167,16 @@ impl EtatDisque {
 
         if delta.abs() > 0.0008 {
             self.angle_rad = (self.angle_rad + delta).rem_euclid(2.0 * PI);
+            // Couplage mécanique réaliste entre les deux bobines de la cassette
+            let (rg, rd) = rayons_bobines_norm(progression);
+            let (dg, dd) = if self.bobine_saisie == 1 {
+                (delta * (rd / rg), delta)
+            } else {
+                (delta, delta * (rg / rd))
+            };
+            self.angle_bobine_g = (self.angle_bobine_g + dg).rem_euclid(2.0 * PI);
+            self.angle_bobine_d = (self.angle_bobine_d + dd).rem_euclid(2.0 * PI);
+
             let dt_s = dt.clamp(0.004, 0.05);
             let brut = (delta / dt_s) / VITESSE_ANGULAIRE_BASE;
             let borne = brut.clamp(-4.0, 4.0);
@@ -139,12 +193,22 @@ impl EtatDisque {
 
     pub fn relacher(&mut self) {
         self.saisi = false;
+        self.bobine_saisie = 0;
         self.contact_tactile = None;
         self.vitesse_cible_geste = None;
         self.temps_sans_mouvement = 0.0;
     }
 
     pub fn avancer(&mut self, dt: f32, en_lecture: bool) -> Option<f32> {
+        self.avancer_avec_progression(dt, en_lecture, 0.38)
+    }
+
+    pub fn avancer_avec_progression(
+        &mut self,
+        dt: f32,
+        en_lecture: bool,
+        progression: f32,
+    ) -> Option<f32> {
         let dt_s = dt.clamp(0.0, 0.05);
         if self.saisi {
             self.temps_sans_mouvement += dt_s;
@@ -165,9 +229,13 @@ impl EtatDisque {
         if (self.vitesse_courante - cible).abs() < 0.002 {
             self.vitesse_courante = cible;
         }
-        self.angle_rad =
-            (self.angle_rad + self.vitesse_courante * VITESSE_ANGULAIRE_BASE * dt_s)
-                .rem_euclid(2.0 * PI);
+        let d_ang = self.vitesse_courante * VITESSE_ANGULAIRE_BASE * dt_s;
+        self.angle_rad = (self.angle_rad + d_ang).rem_euclid(2.0 * PI);
+        // Vitesse angulaire inversement proportionnelle au rayon de bande de chaque bobine
+        let (rg, rd) = rayons_bobines_norm(progression);
+        let d_bande = self.vitesse_courante * 1.95 * dt_s;
+        self.angle_bobine_g = (self.angle_bobine_g + d_bande / rg).rem_euclid(2.0 * PI);
+        self.angle_bobine_d = (self.angle_bobine_d + d_bande / rd).rem_euclid(2.0 * PI);
         None
     }
 }

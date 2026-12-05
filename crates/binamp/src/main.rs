@@ -18,7 +18,9 @@ mod reglages;
 
 use app::{BinampApp, OptionsApp};
 use binamp_audio::ModeBandesEq;
-use binamp_visuel::{ModeFormeOnde, ModeVisualiseur, PaletteVisu, RackFxId, StyleTheme};
+use binamp_visuel::{
+    ModeFormeOnde, ModeVisualiseur, PaletteVisu, RackFxId, StyleCassette, StyleTheme,
+};
 use hote::{capturer, lancer, OptionsFenetre};
 use ipc::MessageIpc;
 use std::env;
@@ -123,6 +125,8 @@ fn main() {
                 opts.onglet_params_initial = 2;
             }
             "--vitesse-popover" => opts.ouvrir_popover_vitesse = true,
+            "--sans-visu-fx" => opts.masquer_visu_fx = true,
+            "--ordre-pl-gauche" => opts.playlist_sous_controles = true,
             "--vitesse" => {
                 i += 1;
                 if let Some(s) = args.get(i) {
@@ -144,6 +148,17 @@ fn main() {
                     opts.style_theme_initial = match s.to_ascii_lowercase().as_str() {
                         "classique" | "binamp" => Some(StyleTheme::Classique),
                         "papier" | "paper" => Some(StyleTheme::Papier),
+                        _ => None,
+                    };
+                }
+            }
+            "--cassette" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.style_cassette_initial = match s.to_ascii_lowercase().as_str() {
+                        "creme" | "vintage" | "type1" => Some(StyleCassette::CremeVintage),
+                        "chrome" | "studio" | "type2" => Some(StyleCassette::ChromeStudio),
+                        "fumee" | "transparente" => Some(StyleCassette::FumeeTransparente),
                         _ => None,
                     };
                 }

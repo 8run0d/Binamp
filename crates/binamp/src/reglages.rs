@@ -5,10 +5,11 @@ use crate::assignations::TableAssignations;
 use binamp_audio::{ReglageEffets, ReglageEq};
 use binamp_visuel::{
     BudgetGraphique, ConfigShowcase, EtatRacksFx, FichierTheme, ModeFormeOnde, ModeTheme,
-    ModeVisualiseur, PaletteVisu, RackFxId, StyleDisque, StyleTheme, ThemeBinamp, ACCENTS_PROPOSES,
-    EXTENSION_THEME, INDEX_ACCENT_DEFAUT,
+    ModeVisualiseur, PaletteVisu, RackFxId, StyleCassette, StyleDisque, StyleTheme, ThemeBinamp,
+    ACCENTS_PROPOSES, EXTENSION_THEME, INDEX_ACCENT_DEFAUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
@@ -127,6 +128,64 @@ fn etat_masque() -> EtatPanneau {
     EtatPanneau::Masque
 }
 
+/// Les trois panneaux de contenu ancrables, réordonnables et détachables dans la fenêtre principale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PanneauContenu {
+    Visu,
+    Fx,
+    Playlist,
+}
+
+impl PanneauContenu {
+    pub const TOUS: [Self; 3] = [Self::Visu, Self::Fx, Self::Playlist];
+
+    pub fn vers_id(self) -> PanneauId {
+        match self {
+            Self::Visu => PanneauId::Visu,
+            Self::Fx => PanneauId::Fx,
+            Self::Playlist => PanneauId::Playlist,
+        }
+    }
+
+    pub fn depuis_id(id: PanneauId) -> Option<Self> {
+        match id {
+            PanneauId::Visu => Some(Self::Visu),
+            PanneauId::Fx => Some(Self::Fx),
+            PanneauId::Playlist => Some(Self::Playlist),
+            _ => None,
+        }
+    }
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Self::Visu => "Visualisation",
+            Self::Fx => "Rack FX",
+            Self::Playlist => "Playlist",
+        }
+    }
+}
+
+/// Zone d'ancrage d'un panneau dans la fenêtre principale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ZoneAncrage {
+    /// Empilé sous les contrôles de lecture (colonne principale).
+    Principal,
+    /// Empilé dans la colonne latérale de droite (en mode paysage large).
+    Droite,
+}
+
+fn ordre_principal_defaut() -> Vec<PanneauContenu> {
+    vec![PanneauContenu::Visu, PanneauContenu::Fx]
+}
+
+fn ordre_droite_defaut() -> Vec<PanneauContenu> {
+    vec![PanneauContenu::Playlist]
+}
+
+fn ratio_colonnes_defaut() -> f32 {
+    0.63
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DispositionPanneaux {
     #[serde(default = "etat_ancre")]
@@ -137,6 +196,15 @@ pub struct DispositionPanneaux {
     pub playlist: EtatPanneau,
     #[serde(default = "etat_masque")]
     pub parametres: EtatPanneau,
+    /// Ordre des panneaux placés dans la colonne principale (sous les contrôles).
+    #[serde(default = "ordre_principal_defaut")]
+    pub ordre_principal: Vec<PanneauContenu>,
+    /// Ordre des panneaux placés dans la colonne de droite (paysage).
+    #[serde(default = "ordre_droite_defaut")]
+    pub ordre_droite: Vec<PanneauContenu>,
+    /// Part de largeur allouée à la colonne principale lorsque les deux colonnes sont affichées.
+    #[serde(default = "ratio_colonnes_defaut")]
+    pub ratio_colonnes: f32,
 }
 
 impl Default for DispositionPanneaux {
@@ -146,6 +214,9 @@ impl Default for DispositionPanneaux {
             fx: EtatPanneau::Ancre,
             playlist: EtatPanneau::Ancre,
             parametres: EtatPanneau::Masque,
+            ordre_principal: ordre_principal_defaut(),
+            ordre_droite: ordre_droite_defaut(),
+            ratio_colonnes: ratio_colonnes_defaut(),
         }
     }
 }
@@ -194,6 +265,148 @@ impl DispositionPanneaux {
         };
         self.definir(id, next);
     }
+
+    /// Garantit que chaque panneau de contenu apparaît exactement une fois entre les deux colonnes.
+    pub fn normaliser(&mut self) {
+        let mut vus = Vec::with_capacity(3);
+        self.ordre_principal.retain(|&p| {
+            if vus.contains(&p) {
+                false
+            } else {
+                vus.push(p);
+                true
+            }
+        });
+        self.ordre_droite.retain(|&p| {
+            if vus.contains(&p) {
+                false
+            } else {
+                vus.push(p);
+                true
+            }
+        });
+        for p in PanneauContenu::TOUS {
+            if !vus.contains(&p) {
+                if p == PanneauContenu::Playlist {
+                    self.ordre_droite.push(p);
+                } else {
+                    self.ordre_principal.push(p);
+                }
+            }
+        }
+        self.ratio_colonnes = self.ratio_colonnes.clamp(0.38, 0.78);
+    }
+
+    /// Retourne `(principal_ancres, droite_ancres)` dans l'ordre exact défini par l'utilisateur.
+    pub fn ancres_par_zone(&self) -> (Vec<PanneauContenu>, Vec<PanneauContenu>) {
+        let mut p_gauche = Vec::with_capacity(3);
+        let mut p_droite = Vec::with_capacity(3);
+        let mut vus = Vec::with_capacity(3);
+        for &p in &self.ordre_principal {
+            if !vus.contains(&p) {
+                vus.push(p);
+                if self.etat(p.vers_id()) == EtatPanneau::Ancre {
+                    p_gauche.push(p);
+                }
+            }
+        }
+        for &p in &self.ordre_droite {
+            if !vus.contains(&p) {
+                vus.push(p);
+                if self.etat(p.vers_id()) == EtatPanneau::Ancre {
+                    p_droite.push(p);
+                }
+            }
+        }
+        // Sécurité si un panneau n'était dans aucune liste
+        for p in PanneauContenu::TOUS {
+            if !vus.contains(&p) && self.etat(p.vers_id()) == EtatPanneau::Ancre {
+                if p == PanneauContenu::Playlist {
+                    p_droite.push(p);
+                } else {
+                    p_gauche.push(p);
+                }
+            }
+        }
+        (p_gauche, p_droite)
+    }
+
+    /// Retourne la zone d'ancrage actuelle d'un panneau de contenu.
+    pub fn zone_de(&self, p: PanneauContenu) -> ZoneAncrage {
+        if self.ordre_droite.contains(&p) {
+            ZoneAncrage::Droite
+        } else {
+            ZoneAncrage::Principal
+        }
+    }
+
+    /// Ancre `p` dans la zone `zone` à l'indice `index` (en le retirant de son ancien emplacement).
+    pub fn placer_panneau(&mut self, p: PanneauContenu, zone: ZoneAncrage, index: usize) {
+        self.normaliser();
+        self.ordre_principal.retain(|&x| x != p);
+        self.ordre_droite.retain(|&x| x != p);
+        let liste = match zone {
+            ZoneAncrage::Principal => &mut self.ordre_principal,
+            ZoneAncrage::Droite => &mut self.ordre_droite,
+        };
+        let idx = index.min(liste.len());
+        liste.insert(idx, p);
+        self.definir(p.vers_id(), EtatPanneau::Ancre);
+    }
+
+    /// Insère `p` juste au-dessus ou juste en dessous d'un panneau `cible` (dans la même colonne que `cible`).
+    pub fn placer_relatif(&mut self, p: PanneauContenu, cible: PanneauContenu, au_dessus: bool) {
+        if p == cible {
+            self.definir(p.vers_id(), EtatPanneau::Ancre);
+            return;
+        }
+        self.normaliser();
+        let zone = self.zone_de(cible);
+        self.ordre_principal.retain(|&x| x != p);
+        self.ordre_droite.retain(|&x| x != p);
+        let liste = match zone {
+            ZoneAncrage::Principal => &mut self.ordre_principal,
+            ZoneAncrage::Droite => &mut self.ordre_droite,
+        };
+        let pos = liste.iter().position(|&x| x == cible).unwrap_or(liste.len());
+        let idx = if au_dessus { pos } else { (pos + 1).min(liste.len()) };
+        liste.insert(idx, p);
+        self.definir(p.vers_id(), EtatPanneau::Ancre);
+    }
+
+    /// Monte ou descend `p` d'un cran dans sa pile actuelle (ou dans la pile globale unifiée en portrait).
+    pub fn deplacer_vertical(&mut self, p: PanneauContenu, monter: bool, colonne_unique: bool) {
+        self.normaliser();
+        if colonne_unique {
+            // Unifie dans l'ordre visuel actuel (principal puis droite) et réordonne dans `ordre_principal`
+            let mut tous = self.ordre_principal.clone();
+            tous.extend(self.ordre_droite.iter().copied());
+            if let Some(pos) = tous.iter().position(|&x| x == p) {
+                let cible = if monter {
+                    pos.saturating_sub(1)
+                } else {
+                    (pos + 1).min(tous.len().saturating_sub(1))
+                };
+                tous.swap(pos, cible);
+                self.ordre_principal = tous;
+                self.ordre_droite.clear();
+            }
+            return;
+        }
+        let liste = if self.ordre_droite.contains(&p) {
+            &mut self.ordre_droite
+        } else {
+            &mut self.ordre_principal
+        };
+        if let Some(pos) = liste.iter().position(|&x| x == p) {
+            let cible = if monter {
+                pos.saturating_sub(1)
+            } else {
+                (pos + 1).min(liste.len().saturating_sub(1))
+            };
+            liste.swap(pos, cible);
+        }
+    }
 }
 
 fn deserialiser_mode_visu<'de, D>(deserializer: D) -> Result<ModeVisualiseur, D::Error>
@@ -210,6 +423,67 @@ fn vrai_defaut() -> bool {
 
 fn glow_defaut() -> f32 {
     0.55
+}
+
+fn grain_papier_defaut() -> f32 {
+    0.82
+}
+
+/// Préférences visuelles mémorisées indépendamment pour chaque thème (`Binamp Classique`,
+/// `Papier`, ou chaque fichier `.binamptheme` utilisateur).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PreferencesTheme {
+    pub mode: ModeTheme,
+    pub accent_sombre: [u8; 3],
+    pub accent_clair: [u8; 3],
+    #[serde(default)]
+    pub teinte_libre: Option<f32>,
+    #[serde(default = "glow_defaut")]
+    pub glow_accent: f32,
+    #[serde(default)]
+    pub style_disque: StyleDisque,
+    #[serde(default = "vrai_defaut")]
+    pub glow_disque: bool,
+    #[serde(default = "grain_papier_defaut")]
+    pub grain_papier: f32,
+    #[serde(default)]
+    pub style_cassette: StyleCassette,
+}
+
+impl PreferencesTheme {
+    pub fn pour_style(style: StyleTheme) -> Self {
+        let def = style.accent_defaut();
+        Self {
+            mode: style.mode_defaut(),
+            accent_sombre: def.sombre,
+            accent_clair: def.clair,
+            teinte_libre: None,
+            glow_accent: if style == StyleTheme::Papier {
+                0.0
+            } else {
+                glow_defaut()
+            },
+            style_disque: StyleDisque::AlbumAuto,
+            glow_disque: true,
+            grain_papier: grain_papier_defaut(),
+            style_cassette: StyleCassette::CremeVintage,
+        }
+    }
+
+    pub fn pour_fichier(fichier: &FichierTheme) -> Self {
+        let (a_s, a_c) = fichier.accent_defaut_rvb();
+        Self {
+            mode: fichier.mode_defaut,
+            accent_sombre: a_s,
+            accent_clair: a_c,
+            teinte_libre: None,
+            glow_accent: fichier.lueur,
+            style_disque: StyleDisque::AlbumAuto,
+            glow_disque: true,
+            grain_papier: fichier.grain_papier.unwrap_or_else(grain_papier_defaut),
+            style_cassette: fichier.style_cassette.unwrap_or(StyleCassette::CremeVintage),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -236,6 +510,15 @@ pub struct ReglagesBinamp {
     pub style_disque: StyleDisque,
     #[serde(default = "vrai_defaut")]
     pub glow_disque: bool,
+    /// Intensité du grain et des fibres de la texture papier (0.0..=1.0, propre au thème Papier).
+    #[serde(default = "grain_papier_defaut")]
+    pub grain_papier: f32,
+    /// Finition matérielle de la cassette audio (propre au thème Papier).
+    #[serde(default)]
+    pub style_cassette: StyleCassette,
+    /// Réglages d'apparence conservés séparément pour chaque thème.
+    #[serde(default)]
+    pub prefs_par_theme: HashMap<String, PreferencesTheme>,
     #[serde(default)]
     pub mode_forme_onde: ModeFormeOnde,
     #[serde(default)]
@@ -286,6 +569,9 @@ impl Default for ReglagesBinamp {
             showcase: ConfigShowcase::default(),
             style_disque: StyleDisque::AlbumAuto,
             glow_disque: true,
+            grain_papier: grain_papier_defaut(),
+            style_cassette: StyleCassette::CremeVintage,
+            prefs_par_theme: HashMap::new(),
             mode_forme_onde: ModeFormeOnde::PisteComplete,
             minutage_restant: false,
             minutage_millisecondes: false,
@@ -329,32 +615,70 @@ impl ReglagesBinamp {
         .avec_glow(self.glow_accent)
     }
 
-    /// Change de famille de thème intégré (`Binamp Classique` ↔ `Papier`) en adoptant son climat
-    /// naturel et son accent signature si aucune teinte libre personnalisée n'était choisie.
+    /// Clef stable identifiant le thème actif pour la table `prefs_par_theme`.
+    pub fn clef_theme_courant(&self) -> String {
+        if let Some(ref perso) = self.theme_perso {
+            format!("perso:{}", perso.nom)
+        } else {
+            match self.style_theme {
+                StyleTheme::Classique => "classique".into(),
+                StyleTheme::Papier => "papier".into(),
+            }
+        }
+    }
+
+    /// Sauvegarde les réglages d'apparence actuels dans la fiche propre au thème actif.
+    pub fn memoriser_prefs_theme_courant(&mut self) {
+        let clef = self.clef_theme_courant();
+        let prefs = PreferencesTheme {
+            mode: self.mode_theme,
+            accent_sombre: self.accent_sombre,
+            accent_clair: self.accent_clair,
+            teinte_libre: self.teinte_libre,
+            glow_accent: self.glow_accent,
+            style_disque: self.style_disque,
+            glow_disque: self.glow_disque,
+            grain_papier: self.grain_papier,
+            style_cassette: self.style_cassette,
+        };
+        self.prefs_par_theme.insert(clef, prefs);
+    }
+
+    fn charger_prefs_theme(&mut self, clef: &str, defaut: PreferencesTheme) {
+        let p = self.prefs_par_theme.get(clef).cloned().unwrap_or(defaut);
+        self.mode_theme = p.mode;
+        self.accent_sombre = p.accent_sombre;
+        self.accent_clair = p.accent_clair;
+        self.teinte_libre = p.teinte_libre;
+        self.glow_accent = p.glow_accent;
+        self.style_disque = p.style_disque;
+        self.glow_disque = p.glow_disque;
+        self.grain_papier = p.grain_papier.clamp(0.0, 1.0);
+        self.style_cassette = p.style_cassette;
+    }
+
+    /// Change de famille de thème intégré (`Binamp Classique` ↔ `Papier`) tout en préservant
+    /// indépendamment les réglages d'apparence de chaque thème.
     pub fn appliquer_style_theme(&mut self, style: StyleTheme) {
         if self.theme_perso.is_none() && self.style_theme == style {
             return;
         }
+        self.memoriser_prefs_theme_courant();
         self.theme_perso = None;
         self.style_theme = style;
-        self.mode_theme = style.mode_defaut();
-        if self.teinte_libre.is_none() {
-            let def = style.accent_defaut();
-            self.accent_sombre = def.sombre;
-            self.accent_clair = def.clair;
-        }
+        let clef = self.clef_theme_courant();
+        self.charger_prefs_theme(&clef, PreferencesTheme::pour_style(style));
     }
 
-    /// Applique un thème chargé depuis un fichier `.binamptheme`.
+    /// Applique un thème chargé depuis un fichier `.binamptheme` en préservant les réglages propres
+    /// à l'ancien thème et en restaurant ceux de ce fichier s'il a déjà été personnalisé.
     pub fn appliquer_fichier_theme(&mut self, fichier: FichierTheme) {
+        self.memoriser_prefs_theme_courant();
+        let defaut = PreferencesTheme::pour_fichier(&fichier);
         self.style_theme = fichier.style;
-        self.mode_theme = fichier.mode_defaut;
-        self.teinte_libre = None;
-        let (a_s, a_c) = fichier.accent_defaut_rvb();
-        self.accent_sombre = a_s;
-        self.accent_clair = a_c;
-        self.glow_accent = fichier.lueur;
         self.theme_perso = Some(fichier);
+        let clef = self.clef_theme_courant();
+        self.charger_prefs_theme(&clef, defaut);
     }
 
     /// Construit le `.binamptheme` représentatif du thème actuel (prêt à exporter/partager).
@@ -365,6 +689,10 @@ impl ReglagesBinamp {
             .unwrap_or_else(|| FichierTheme::depuis_style(self.style_theme));
         f.mode_defaut = self.mode_theme;
         f.lueur = self.glow_accent;
+        if self.style_theme == StyleTheme::Papier {
+            f.grain_papier = Some(self.grain_papier);
+            f.style_cassette = Some(self.style_cassette);
+        }
         // Met la couleur d'accent courante en première position pour que l'import retrouve le rendu exact
         let hex_s = format!(
             "#{:02X}{:02X}{:02X}",
@@ -422,6 +750,7 @@ impl ReglagesBinamp {
         self.teinte_libre = Some(h);
         self.accent_sombre = tsl_vers_rvb(h, 0.94, 0.56);
         self.accent_clair = tsl_vers_rvb(h, 0.88, 0.40);
+        self.memoriser_prefs_theme_courant();
     }
 
     pub fn charger() -> Self {
@@ -739,4 +1068,82 @@ pub fn tsl_vers_rvb(h: f32, s: f32, l: f32) -> [u8; 3] {
         ((g + m) * 255.0).round().clamp(0.0, 255.0) as u8,
         ((b + m) * 255.0).round().clamp(0.0, 255.0) as u8,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disposition_panneaux_reordonne_et_place_proprement() {
+        let mut d = DispositionPanneaux::default();
+        assert_eq!(
+            d.ancres_par_zone(),
+            (
+                vec![PanneauContenu::Visu, PanneauContenu::Fx],
+                vec![PanneauContenu::Playlist]
+            )
+        );
+
+        // Placer Playlist au-dessus de Visu dans la colonne principale
+        d.placer_relatif(PanneauContenu::Playlist, PanneauContenu::Visu, true);
+        assert_eq!(
+            d.ancres_par_zone(),
+            (
+                vec![PanneauContenu::Playlist, PanneauContenu::Visu, PanneauContenu::Fx],
+                vec![]
+            )
+        );
+
+        // Placer FX dans la colonne de droite
+        d.placer_panneau(PanneauContenu::Fx, ZoneAncrage::Droite, 0);
+        assert_eq!(
+            d.ancres_par_zone(),
+            (
+                vec![PanneauContenu::Playlist, PanneauContenu::Visu],
+                vec![PanneauContenu::Fx]
+            )
+        );
+
+        // Descendre Playlist d'un cran
+        d.deplacer_vertical(PanneauContenu::Playlist, false, false);
+        assert_eq!(
+            d.ancres_par_zone(),
+            (
+                vec![PanneauContenu::Visu, PanneauContenu::Playlist],
+                vec![PanneauContenu::Fx]
+            )
+        );
+    }
+
+    #[test]
+    fn reglages_apparence_sont_propres_a_chaque_theme() {
+        let mut r = ReglagesBinamp::default();
+        // Personnaliser Binamp Classique
+        r.mode_theme = ModeTheme::Sombre;
+        r.glow_accent = 0.85;
+        r.style_disque = StyleDisque::VinyleNoir;
+        r.accent_sombre = [24, 214, 245];
+        r.memoriser_prefs_theme_courant();
+
+        // Basculer en Papier et personnaliser indépendamment
+        r.appliquer_style_theme(StyleTheme::Papier);
+        assert_eq!(r.mode_theme, ModeTheme::Clair);
+        r.grain_papier = 0.95;
+        r.style_cassette = StyleCassette::FumeeTransparente;
+        r.mode_theme = ModeTheme::Sombre;
+        r.memoriser_prefs_theme_courant();
+
+        // Retour en Binamp Classique → tout est restauré à l'identique
+        r.appliquer_style_theme(StyleTheme::Classique);
+        assert_eq!(r.glow_accent, 0.85);
+        assert_eq!(r.style_disque, StyleDisque::VinyleNoir);
+        assert_eq!(r.accent_sombre, [24, 214, 245]);
+
+        // Retour en Papier → grain, cassette et mode Nuit sont restaurés
+        r.appliquer_style_theme(StyleTheme::Papier);
+        assert_eq!(r.mode_theme, ModeTheme::Sombre);
+        assert_eq!(r.grain_papier, 0.95);
+        assert_eq!(r.style_cassette, StyleCassette::FumeeTransparente);
+    }
 }

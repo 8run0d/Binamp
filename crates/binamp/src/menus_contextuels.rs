@@ -4,11 +4,11 @@
 //! - Clic droit Minutage (temps écoulé / restant + affichage millisecondes)
 //! - Bouton Presets de l'Égaliseur (préréglages intégrés + presets utilisateur sauvegardés)
 
-use crate::reglages::PresetEqPerso;
+use crate::reglages::{PanneauContenu, PresetEqPerso, ZoneAncrage};
 use binamp_audio::PrereglageEq;
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, rect, texte, texte_centre,
-    tronquer, ModeFormeOnde, ModeTheme, StyleDisque, StyleTheme, ThemeBinamp, Zone,
+    tronquer, ModeFormeOnde, ModeTheme, StyleCassette, StyleDisque, StyleTheme, ThemeBinamp, Zone,
 };
 use toile::{Image, Toile};
 
@@ -17,6 +17,9 @@ use toile::{Image, Toile};
 pub enum MenuContextuel {
     Aucun,
     Disque {
+        ancre: [f32; 2],
+    },
+    Cassette {
         ancre: [f32; 2],
     },
     FormeOnde {
@@ -30,6 +33,11 @@ pub enum MenuContextuel {
         defilement: f32,
         saisie_nom: String,
         champ_actif: bool,
+    },
+    PanneauDock {
+        ancre: [f32; 2],
+        panneau: PanneauContenu,
+        est_detache: bool,
     },
 }
 
@@ -58,9 +66,10 @@ pub struct GeometrieMenuContextuel {
     pub boite: Zone,
     pub fermer: Zone,
     pub zone_liste: Zone,
-    // Disque
+    // Disque / Cassette
     pub disque_glow: Zone,
     pub disque_styles: Vec<(Zone, StyleDisque)>,
+    pub cassette_styles: Vec<(Zone, StyleCassette)>,
     // Forme d'onde
     pub modes_onde: Vec<(Zone, ModeFormeOnde)>,
     // Minutage
@@ -72,6 +81,8 @@ pub struct GeometrieMenuContextuel {
     pub presets_perso: Vec<(Zone, Zone, usize)>, // (zone_ligne, zone_suppr, index)
     pub champ_nom_preset: Zone,
     pub bouton_sauver_preset: Zone,
+    // Menu placement panneau (dock)
+    pub dock_actions: Vec<(Zone, ActionMenuContextuel)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +91,7 @@ pub enum ActionMenuContextuel {
     Fermer,
     BasculerGlowDisque,
     ChoisirStyleDisque(StyleDisque),
+    ChoisirStyleCassette(StyleCassette),
     ChoisirModeOnde(ModeFormeOnde),
     DefinirMinutageRestant(bool),
     BasculerMinutageMs,
@@ -88,6 +100,10 @@ pub enum ActionMenuContextuel {
     SupprimerPresetEqPerso(usize),
     ActiverChampPresetEq,
     SauverPresetEqPerso,
+    DockDeplacer { panneau: PanneauContenu, monter: bool },
+    DockPlacer { panneau: PanneauContenu, zone: ZoneAncrage, en_haut: bool },
+    DockDetacher(PanneauContenu),
+    DockMasquer(PanneauContenu),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -100,6 +116,7 @@ pub fn peindre_menu_contextuel(
     menu: &mut MenuContextuel,
     glow_disque: bool,
     style_disque: StyleDisque,
+    style_cassette: StyleCassette,
     a_pochette_album: bool,
     mode_onde: ModeFormeOnde,
     minutage_restant: bool,
@@ -121,6 +138,17 @@ pub fn peindre_menu_contextuel(
             glow_disque,
             style_disque,
             a_pochette_album,
+            survol,
+            densite,
+        ),
+        MenuContextuel::Cassette { ancre } => peindre_menu_cassette(
+            toile,
+            img,
+            rep,
+            theme,
+            ecran,
+            *ancre,
+            style_cassette,
             survol,
             densite,
         ),
@@ -167,7 +195,162 @@ pub fn peindre_menu_contextuel(
             survol,
             densite,
         ),
+        MenuContextuel::PanneauDock {
+            ancre,
+            panneau,
+            est_detache,
+        } => peindre_menu_panneau_dock(
+            toile,
+            img,
+            rep,
+            theme,
+            ecran,
+            *ancre,
+            *panneau,
+            *est_detache,
+            survol,
+            densite,
+        ),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_menu_panneau_dock(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    panneau: PanneauContenu,
+    est_detache: bool,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    let mut items: Vec<(&str, ActionMenuContextuel)> = Vec::new();
+    if !est_detache {
+        items.push((
+            "↑  Monter le panneau",
+            ActionMenuContextuel::DockDeplacer {
+                panneau,
+                monter: true,
+            },
+        ));
+        items.push((
+            "↓  Descendre le panneau",
+            ActionMenuContextuel::DockDeplacer {
+                panneau,
+                monter: false,
+            },
+        ));
+    }
+    items.push((
+        "↙  Ancrer sous les contrôles (haut)",
+        ActionMenuContextuel::DockPlacer {
+            panneau,
+            zone: ZoneAncrage::Principal,
+            en_haut: true,
+        },
+    ));
+    items.push((
+        "↙  Ancrer sous les contrôles (bas)",
+        ActionMenuContextuel::DockPlacer {
+            panneau,
+            zone: ZoneAncrage::Principal,
+            en_haut: false,
+        },
+    ));
+    items.push((
+        "→  Ancrer dans la colonne de droite",
+        ActionMenuContextuel::DockPlacer {
+            panneau,
+            zone: ZoneAncrage::Droite,
+            en_haut: false,
+        },
+    ));
+    if !est_detache {
+        items.push((
+            "↗  Détacher en fenêtre séparée",
+            ActionMenuContextuel::DockDetacher(panneau),
+        ));
+    }
+    items.push(("×  Masquer", ActionMenuContextuel::DockMasquer(panneau)));
+
+    let mw = 252.0_f32;
+    let mh = 34.0 + items.len() as f32 * 26.0 + 10.0;
+    let titre = if theme.style == StyleTheme::Papier {
+        format!("Placer · {}", panneau.nom())
+    } else {
+        format!("[ PLACER · {} ]", panneau.nom().to_ascii_uppercase())
+    };
+    let (boite, fermer, mut cy) = cadre_menu(
+        toile, img, rep, theme, ecran, ancre, mw, mh, &titre, survol, densite,
+    );
+    let mut geo = GeometrieMenuContextuel {
+        boite,
+        fermer,
+        ..Default::default()
+    };
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let x0 = boite.x + 8.0;
+    let w_btn = (boite.l - 16.0).max(40.0);
+    for (lbl, act) in items {
+        let zr = Zone::new(x0, cy, w_btn, 22.0);
+        bouton_texte(toile, img, rep, theme, zr, lbl, false, sur(zr), false, 9.2, densite);
+        geo.dock_actions.push((zr, act));
+        cy += 26.0;
+    }
+    geo
+}
+
+fn peindre_menu_cassette(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    style_actif: StyleCassette,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    let mw = 228.0_f32;
+    let mh = 34.0 + StyleCassette::TOUS.len() as f32 * 26.0 + 12.0;
+    let titre = if theme.style == StyleTheme::Papier {
+        "Cassette audio"
+    } else {
+        "[ CASSETTE AUDIO ]"
+    };
+    let (boite, fermer, mut cy) = cadre_menu(
+        toile, img, rep, theme, ecran, ancre, mw, mh, titre, survol, densite,
+    );
+    let mut geo = GeometrieMenuContextuel {
+        boite,
+        fermer,
+        ..Default::default()
+    };
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let x0 = boite.x + 8.0;
+    let w_btn = (boite.l - 16.0).max(40.0);
+    for st in StyleCassette::TOUS {
+        let zr = Zone::new(x0, cy, w_btn, 22.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            zr,
+            st.etiquette(),
+            st == style_actif,
+            sur(zr),
+            false,
+            9.2,
+            densite,
+        );
+        geo.cassette_styles.push((zr, st));
+        cy += 26.0;
+    }
+    geo
 }
 
 fn cadre_menu(
@@ -807,6 +990,14 @@ pub fn clic_menu_contextuel(
             }
             ActionMenuContextuel::Aucune
         }
+        MenuContextuel::Cassette { .. } => {
+            for &(zr, st) in &geo.cassette_styles {
+                if zr.contient(x, y) {
+                    return ActionMenuContextuel::ChoisirStyleCassette(st);
+                }
+            }
+            ActionMenuContextuel::Aucune
+        }
         MenuContextuel::FormeOnde { .. } => {
             for &(zr, m) in &geo.modes_onde {
                 if zr.contient(x, y) {
@@ -847,6 +1038,14 @@ pub fn clic_menu_contextuel(
                     if zr.contient(x, y) {
                         return ActionMenuContextuel::ChargerPresetEqIntegre(p);
                     }
+                }
+            }
+            ActionMenuContextuel::Aucune
+        }
+        MenuContextuel::PanneauDock { .. } => {
+            for (zr, act) in &geo.dock_actions {
+                if zr.contient(x, y) {
+                    return act.clone();
                 }
             }
             ActionMenuContextuel::Aucune

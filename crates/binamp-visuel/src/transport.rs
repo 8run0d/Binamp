@@ -1,6 +1,7 @@
 //! Commandes de lecture Winamp militaires (plein, angles droits, icônes vectorielles)
 //! et variante légère / compacte (« mode barre »).
 
+use crate::cassette::{peindre_cassette, StyleCassette};
 use crate::dessin::{
     bouton_texte, cadre, cadre_theme, ligne, lueur_rect, ombre_portee_theme, onglet_minimal, rect,
     rect_theme, texte, texte_centre, texte_droite, tronquer, Zone,
@@ -33,6 +34,7 @@ pub struct DonneesTransport<'a> {
     pub repetition: ModeRepetition,
     pub backend: &'a str,
     pub options_disque: OptionsDisque,
+    pub style_cassette: StyleCassette,
     pub mode_forme_onde: ModeFormeOnde,
     pub minutage_restant: bool,
     pub minutage_millisecondes: bool,
@@ -42,7 +44,12 @@ pub struct DonneesTransport<'a> {
 /// Zones cliquables du panneau de lecture.
 #[derive(Clone, Debug, Default)]
 pub struct GeometrieTransport {
+    /// Disque rotatif principal (CD/vinyle en Classique, bobine gauche de la cassette en Papier).
     pub disque: GeometrieDisque,
+    /// Bobine droite de la cassette audio en thème Papier.
+    pub disque_secondaire: Option<GeometrieDisque>,
+    /// Boîte englobante de la cassette (thème Papier, pour le clic droit).
+    pub zone_cassette: Zone,
     pub zone_titre: Zone,
     pub zone_minutage: Zone,
     pub badge_vitesse: Zone,
@@ -58,6 +65,35 @@ pub struct GeometrieTransport {
     pub forme_onde: Zone,
     pub bouton_tags: Zone,
     pub bouton_ouvrir: Zone,
+}
+
+impl GeometrieTransport {
+    /// Retourne `(index_bobine, geometrie)` si `(x, y)` touche le CD ou l'une des deux bobines.
+    pub fn disque_sous(&self, x: f32, y: f32) -> Option<(u8, GeometrieDisque)> {
+        if self.disque.contient(x, y) {
+            return Some((0, self.disque));
+        }
+        if let Some(d2) = self.disque_secondaire {
+            if d2.contient(x, y) {
+                return Some((1, d2));
+            }
+        }
+        None
+    }
+
+    pub fn contient_disque(&self, x: f32, y: f32) -> bool {
+        self.disque_sous(x, y).is_some()
+    }
+
+    pub fn centre_bobine(&self, bobine: u8) -> [f32; 2] {
+        if bobine == 1 {
+            self.disque_secondaire
+                .map(|d| d.centre)
+                .unwrap_or(self.disque.centre)
+        } else {
+            self.disque.centre
+        }
+    }
 }
 
 /// Peint le panneau de lecture principal (disque interactif, informations piste, chronomètre,
@@ -83,65 +119,111 @@ pub fn peindre_transport(
         return geo;
     }
 
-    // Emplacement libre du CD plein directement sur le fond de page (visible aussi sur fenêtre étroite)
+    // Emplacement libre du support rotatif à gauche :
+    // - Thème Papier : cassette audio réaliste à 2 bobines interactives qui se remplissent/vident.
+    // - Binamp Classique : plateau CD/vinyle rotatif.
     let inner = if tout.l >= 340.0 {
-        let cote = if tout.l >= 560.0 {
-            tout.h.clamp(124.0, 178.0)
-        } else {
-            tout.h.clamp(84.0, 118.0)
-        };
-        let z_disque = Zone::new(tout.x + 2.0, tout.y + (tout.h - cote) * 0.5, cote, cote);
-
-        let texte_bande = if d.infos.frequence_hz > 0 {
-            format!("{} {:.0}k", d.infos.codec, d.infos.frequence_hz as f32 / 1000.0)
-        } else if !d.titre.is_empty() {
-            d.titre.to_string()
-        } else {
-            "BINAMP".into()
-        };
-        let surv_disque = survol.is_some_and(|[px, py]| {
-            let c = z_disque.centre();
-            let r = z_disque.l.min(z_disque.h) * 0.5;
-            (px - c[0]).powi(2) + (py - c[1]).powi(2) <= r * r
-        });
-        let niveau = 0.5 * (trame.rms_g + trame.rms_d);
-        geo.disque = peindre_disque_complet(
-            toile,
-            img,
-            rep,
-            ecran_mat,
-            theme,
-            z_disque,
-            disque,
-            &texte_bande,
-            d.titre,
-            &d.options_disque,
-            niveau,
-            surv_disque,
-            densite,
-        );
-        // Indication discrète au survol avant saisie
-        if surv_disque && !disque.saisi {
-            texte(
+        if theme.style == StyleTheme::Papier {
+            let w_cass = if tout.l >= 560.0 {
+                (tout.h * 1.38).clamp(176.0, 224.0)
+            } else {
+                (tout.h * 1.15).clamp(124.0, 154.0)
+            };
+            let h_cass = (tout.h - 8.0).clamp(78.0, 142.0);
+            let z_cass = Zone::new(tout.x + 2.0, tout.y + (tout.h - h_cass) * 0.5, w_cass, h_cass);
+            let prog_cass = if d.duree_sec > 0.01 {
+                (d.position_sec / d.duree_sec) as f32
+            } else {
+                0.0
+            };
+            let badge = if !d.infos.codec.is_empty() {
+                d.infos.codec.as_str()
+            } else {
+                "C-90"
+            };
+            let gc = peindre_cassette(
                 toile,
                 img,
                 rep,
-                "TOURNER · RETENIR",
-                &theme.police_mono,
-                8.0,
-                600.0,
-                z_disque.x + (z_disque.l - 84.0) * 0.5,
-                z_disque.bas() - 2.0,
-                theme.texte_discret,
+                theme,
+                z_cass,
+                disque,
+                d.style_cassette,
+                prog_cass,
+                d.titre,
+                d.artiste,
+                badge,
+                survol,
                 densite,
             );
+            geo.zone_cassette = gc.boite;
+            geo.disque = gc.bobine_gauche;
+            geo.disque_secondaire = Some(gc.bobine_droite);
+            Zone::new(
+                z_cass.droite() + 18.0,
+                tout.y,
+                (tout.l - w_cass - 20.0).max(200.0),
+                tout.h,
+            )
+        } else {
+            let cote = if tout.l >= 560.0 {
+                tout.h.clamp(124.0, 178.0)
+            } else {
+                tout.h.clamp(84.0, 118.0)
+            };
+            let z_disque = Zone::new(tout.x + 2.0, tout.y + (tout.h - cote) * 0.5, cote, cote);
+
+            let texte_bande = if d.infos.frequence_hz > 0 {
+                format!("{} {:.0}k", d.infos.codec, d.infos.frequence_hz as f32 / 1000.0)
+            } else if !d.titre.is_empty() {
+                d.titre.to_string()
+            } else {
+                "BINAMP".into()
+            };
+            let surv_disque = survol.is_some_and(|[px, py]| {
+                let c = z_disque.centre();
+                let r = z_disque.l.min(z_disque.h) * 0.5;
+                (px - c[0]).powi(2) + (py - c[1]).powi(2) <= r * r
+            });
+            let niveau = 0.5 * (trame.rms_g + trame.rms_d);
+            geo.disque = peindre_disque_complet(
+                toile,
+                img,
+                rep,
+                ecran_mat,
+                theme,
+                z_disque,
+                disque,
+                &texte_bande,
+                d.titre,
+                &d.options_disque,
+                niveau,
+                surv_disque,
+                densite,
+            );
+            // Indication discrète au survol avant saisie
+            if surv_disque && !disque.saisi {
+                texte(
+                    toile,
+                    img,
+                    rep,
+                    "TOURNER · RETENIR",
+                    &theme.police_mono,
+                    8.0,
+                    600.0,
+                    z_disque.x + (z_disque.l - 84.0) * 0.5,
+                    z_disque.bas() - 2.0,
+                    theme.texte_discret,
+                    densite,
+                );
+            }
+            Zone::new(
+                z_disque.droite() + 18.0,
+                tout.y,
+                (tout.l - cote - 20.0).max(200.0),
+                tout.h,
+            )
         }
-        Zone::new(
-            z_disque.droite() + 18.0,
-            tout.y,
-            (tout.l - cote - 20.0).max(200.0),
-            tout.h,
-        )
     } else {
         tout
     };
@@ -529,8 +611,9 @@ pub fn peindre_transport(
         }
     };
 
-    // ALÉAT. et REP uniquement si l'espace disponible le permet sans chevauchement
-    if cx + 132.0 <= limite_gauche_droite {
+    // Priorité au volume sur fenêtre étroite : ALÉAT./REP ne s'affichent que si le volume garde sa place
+    let espace_cmd = limite_gauche_droite - cx;
+    if espace_cmd >= 230.0 {
         geo.aleatoire = Zone::new(cx, y_cmd, 52.0, bh);
         cx += 55.0;
         geo.repetition = Zone::new(cx, y_cmd, 74.0, bh);
@@ -562,7 +645,7 @@ pub fn peindre_transport(
 
     // Volume + Muet + Balance dans l'espace restant
     let dispo_droite = limite_gauche_droite;
-    if dispo_droite - cx >= 100.0 {
+    if dispo_droite - cx >= 84.0 {
         geo.muet = Zone::new(cx, y_cmd, 36.0, bh);
         bouton_texte(
             toile,

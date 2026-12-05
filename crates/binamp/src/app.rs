@@ -33,7 +33,8 @@ use crate::panneau_parametres::{
 use crate::panneau_playlist::{peindre_playlist, EtatPlaylistUi, GeometriePlaylist};
 use crate::reglages::{
     dossier_themes, exporter_fichier_theme, importer_fichier_theme, lister_themes_utilisateur,
-    EtatPanneau, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee,
+    EtatPanneau, PanneauContenu, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee,
+    ZoneAncrage,
 };
 use binamp_audio::{
     exporter_piste, forme_onde_demonstration, nom_fichier_export, trame_demonstration,
@@ -43,17 +44,18 @@ use binamp_audio::{
 use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_materiel, cadre_theme, clic_droit_panneau_fx, clic_panneau_fx,
-    clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur,
-    glisser_potard_effet, grip_perfore, ligne, lueur_rect, molette_egaliseur, molette_rack_effets,
-    ombre_portee_theme, onglet_minimal, peindre_barre_legere, peindre_logo_binamp,
-    peindre_module_visu, peindre_panneau_fx, peindre_popover_vitesse, peindre_rack_fx_seul,
-    peindre_transport, poignet_redim_perfore, rect, rect_theme, texte, texte_centre,
-    valeur_norm_effet, vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx,
-    BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
-    EtatVisualiseur, GeometrieLegere, GeometriePanneauFx, GeometriePopoverVitesse,
-    GeometrieRackSeul, GeometrieTransport, GeometrieVisu, ModeFormeOnde, ModeRotationVisu,
-    ModeTheme, ModeVisualiseur, OptionsDisque, PaletteVisu, RackFxId, StyleTheme, ThemeBinamp,
-    Zone, EXTENSION_THEME,
+    clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, generer_tuile_papier,
+    glisser_egaliseur, glisser_potard_effet, grip_perfore, ligne, lueur_rect, molette_egaliseur,
+    molette_rack_effets, ombre_portee_theme, onglet_minimal, peindre_barre_legere,
+    peindre_fond_papier, peindre_logo_binamp, peindre_module_visu, peindre_panneau_fx,
+    peindre_popover_vitesse, peindre_rack_fx_seul, peindre_transport, poignet_redim_perfore, rect,
+    rect_theme, texte, texte_centre, valeur_norm_effet, vitesse_depuis_x, ActionEq,
+    ActionPanneauFx, AffichageRackFx, BudgetGraphique, CurseurEffetActif, CurseurEqActif,
+    DonneesTransport, EtatDisque, EtatRacksFx, EtatVisualiseur, GeometrieLegere,
+    GeometriePanneauFx, GeometriePopoverVitesse, GeometrieRackSeul, GeometrieTransport,
+    GeometrieVisu, ModeFormeOnde, ModeRotationVisu, ModeTheme, ModeVisualiseur, OptionsDisque,
+    PaletteVisu, RackFxId, StyleCassette, StyleTheme, ThemeBinamp, Zone, EXTENSION_THEME,
+    TAILLE_TUILE_PAPIER,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -79,6 +81,8 @@ pub struct OptionsApp {
     pub ouvrir_parametres: bool,
     pub onglet_params_initial: u8,
     pub ouvrir_popover_vitesse: bool,
+    pub masquer_visu_fx: bool,
+    pub playlist_sous_controles: bool,
     pub vitesse_initiale: Option<f32>,
     pub simuler_maj_dispo: bool,
     pub ouvrir_menu_visu: bool,
@@ -88,6 +92,7 @@ pub struct OptionsApp {
     pub forcer_clair: bool,
     pub forcer_sombre: bool,
     pub style_theme_initial: Option<StyleTheme>,
+    pub style_cassette_initial: Option<StyleCassette>,
     pub forcer_riche: bool,
     pub forcer_ms: bool,
     pub ouvrir_effets: bool,
@@ -126,6 +131,7 @@ enum GlisserActif {
     Budget,
     Teinte,
     Glow,
+    GrainPapier,
     Eq(CurseurEqActif),
     Effet {
         curseur: CurseurEffetActif,
@@ -136,6 +142,38 @@ enum GlisserActif {
         ancre_souris: [f32; 2],
         decalage_init: [f32; 2],
     },
+    SeparateurColonnes,
+    PanneauDock {
+        id: PanneauContenu,
+        depart: [f32; 2],
+        depuis_onglet: bool,
+        actif: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RectPanneauAncre {
+    id: PanneauContenu,
+    zone_panneau: Zone,
+    zone_entete: Zone,
+    zone_detacher: Zone,
+    zone_masquer: Zone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CibleDock {
+    Ancrer {
+        zone: ZoneAncrage,
+        index: usize,
+        apercu: Zone,
+        libelle: &'static str,
+    },
+    AncrerRelatif {
+        cible: PanneauContenu,
+        au_dessus: bool,
+        apercu: Zone,
+    },
+    Detacher,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -154,12 +192,9 @@ struct ZonesBarreHaut {
 
 #[derive(Clone, Debug, Default)]
 struct EntetesPanneaux {
-    visu_det: Zone,
-    visu_mas: Zone,
-    fx_det: Zone,
-    fx_mas: Zone,
-    pl_det: Zone,
-    pl_mas: Zone,
+    panneaux: Vec<RectPanneauAncre>,
+    separateur_colonnes: Zone,
+    mode_colonne_unique: bool,
     par_mas: Zone,
 }
 
@@ -215,6 +250,9 @@ pub struct BinampApp {
     texture_pochette: Option<Texture>,
     a_pochette_courante: bool,
     pochette_chemin: Option<PathBuf>,
+    // Cache GPU unique pour la texture papier réaliste tuilable (thème Papier)
+    texture_papier: Option<Texture>,
+    clef_texture_papier: Option<([u8; 4], ModeTheme, u8)>,
 
     // Géométries du dernier rendu
     geo_haut: ZonesBarreHaut,
@@ -290,6 +328,9 @@ impl BinampApp {
         if let Some(st) = opts.style_theme_initial {
             reglages.appliquer_style_theme(st);
         }
+        if let Some(sc) = opts.style_cassette_initial {
+            reglages.style_cassette = sc;
+        }
         if opts.forcer_clair {
             reglages.mode_theme = ModeTheme::Clair;
         }
@@ -316,6 +357,20 @@ impl BinampApp {
         if opts.ouvrir_selecteur_fx {
             reglages.panneaux.fx = EtatPanneau::Ancre;
         }
+        if opts.masquer_visu_fx {
+            reglages.panneaux.visu = EtatPanneau::Masque;
+            reglages.panneaux.fx = EtatPanneau::Masque;
+            reglages.panneaux.playlist = EtatPanneau::Ancre;
+        }
+        if opts.playlist_sous_controles {
+            reglages
+                .panneaux
+                .placer_panneau(PanneauContenu::Playlist, ZoneAncrage::Principal, 0);
+            reglages
+                .panneaux
+                .placer_panneau(PanneauContenu::Fx, ZoneAncrage::Droite, 0);
+        }
+        reglages.panneaux.normaliser();
         if let Some(rz) = opts.zoom_fx_initial {
             reglages.panneaux.fx = EtatPanneau::Ancre;
             reglages.racks_fx.basculer_zoom(rz);
@@ -543,6 +598,8 @@ impl BinampApp {
             texture_pochette: None,
             a_pochette_courante: false,
             pochette_chemin: None,
+            texture_papier: None,
+            clef_texture_papier: None,
             geo_haut: ZonesBarreHaut::default(),
             geo_entetes: EntetesPanneaux::default(),
             geo_transport: GeometrieTransport::default(),
@@ -1817,6 +1874,35 @@ impl BinampApp {
         }
     }
 
+    fn synchroniser_texture_papier(&mut self, toile: &mut Toile) -> Option<Texture> {
+        if self.theme.style != StyleTheme::Papier {
+            return None;
+        }
+        let grain_q = (self.reglages.grain_papier.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let clef = (self.theme.fond.0, self.theme.mode, grain_q);
+        if self.clef_texture_papier == Some(clef) && self.texture_papier.is_some() {
+            return self.texture_papier;
+        }
+        let (tw, th, rgba) =
+            generer_tuile_papier(self.theme.fond, self.theme.mode, self.reglages.grain_papier);
+        let tex = match self.texture_papier {
+            Some(t) => t,
+            None => {
+                let t = toile.creer_texture(
+                    TAILLE_TUILE_PAPIER,
+                    TAILLE_TUILE_PAPIER,
+                    FormatTexture::Couleur,
+                    false,
+                );
+                self.texture_papier = Some(t);
+                t
+            }
+        };
+        toile.ecrire_texture(tex, [0, 0, tw, th], &rgba);
+        self.clef_texture_papier = Some(clef);
+        Some(tex)
+    }
+
     fn options_disque_courantes(&self) -> OptionsDisque {
         OptionsDisque {
             style: self.reglages.style_disque,
@@ -1882,6 +1968,7 @@ impl BinampApp {
             }
             ActionMenuContextuel::BasculerGlowDisque => {
                 self.reglages.glow_disque = !self.reglages.glow_disque;
+                self.reglages.memoriser_prefs_theme_courant();
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(if self.reglages.glow_disque {
                     "GLOW DISQUE : ACTIVÉ"
@@ -1891,8 +1978,16 @@ impl BinampApp {
             }
             ActionMenuContextuel::ChoisirStyleDisque(st) => {
                 self.reglages.style_disque = st;
+                self.reglages.memoriser_prefs_theme_courant();
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(format!("DISQUE : {}", st.etiquette()));
+            }
+            ActionMenuContextuel::ChoisirStyleCassette(st) => {
+                self.reglages.style_cassette = st;
+                self.reglages.memoriser_prefs_theme_courant();
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("CASSETTE : {}", st.etiquette()));
             }
             ActionMenuContextuel::ChoisirModeOnde(m) => {
                 self.reglages.mode_forme_onde = m;
@@ -1987,6 +2082,356 @@ impl BinampApp {
                     nom_brut.to_ascii_uppercase()
                 ));
             }
+            ActionMenuContextuel::DockDeplacer { panneau, monter } => {
+                let col_u = self.geo_entetes.mode_colonne_unique;
+                self.reglages.panneaux.deplacer_vertical(panneau, monter, col_u);
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!(
+                    "{} {}",
+                    panneau.nom().to_ascii_uppercase(),
+                    if monter { "MONTÉ" } else { "DESCENDU" }
+                ));
+            }
+            ActionMenuContextuel::DockPlacer {
+                panneau,
+                zone,
+                en_haut,
+            } => {
+                let idx = if en_haut { 0 } else { 99 };
+                self.reglages.panneaux.placer_panneau(panneau, zone, idx);
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                let ou = match zone {
+                    ZoneAncrage::Principal => "SOUS LES CONTRÔLES",
+                    ZoneAncrage::Droite => "À DROITE",
+                };
+                self.notifier_statut(format!("{} ANCRÉ {ou}", panneau.nom().to_ascii_uppercase()));
+            }
+            ActionMenuContextuel::DockDetacher(panneau) => {
+                self.reglages
+                    .panneaux
+                    .definir(panneau.vers_id(), EtatPanneau::Detache);
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("{} DÉTACHÉ", panneau.nom().to_ascii_uppercase()));
+            }
+            ActionMenuContextuel::DockMasquer(panneau) => {
+                self.reglages
+                    .panneaux
+                    .definir(panneau.vers_id(), EtatPanneau::Masque);
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+            }
+        }
+    }
+
+    /// Calcule la cible d'ancrage (ou détachement) lors d'un glisser-déposer de panneau / onglet.
+    fn calculer_cible_dock(&self, id: PanneauContenu, x: f32, y: f32) -> CibleDock {
+        let [w, h] = self.taille_fenetre;
+        let marge = 12.0;
+        let y0 = 34.0 + marge;
+        let h_pied = 22.0;
+        let limite_bas = (h - h_pied - marge).max(y0 + 80.0);
+        let w_dispo = (w - 2.0 * marge).max(200.0);
+        let h_dispo = (limite_bas - y0).max(80.0);
+
+        // Sortie au ras du bord extérieur → détacher en fenêtre libre
+        if x < 10.0 || x > w - 10.0 || y < 10.0 || y > h - 10.0 {
+            return CibleDock::Detacher;
+        }
+
+        let est_portrait_ou_etroit =
+            w_dispo < 820.0 || (w_dispo < 1000.0 && h_dispo > w_dispo * 0.92);
+        let autres: Vec<RectPanneauAncre> = self
+            .geo_entetes
+            .panneaux
+            .iter()
+            .copied()
+            .filter(|p| p.id != id)
+            .collect();
+
+        // Sur écran paysage large : le quart droit permet d'ancrer en colonne de droite
+        let seuil_droite = w - (w_dispo * 0.28).clamp(180.0, 320.0);
+        if !est_portrait_ou_etroit && !autres.is_empty() && x >= seuil_droite && y >= y0 {
+            let dans_droite: Vec<RectPanneauAncre> = autres
+                .iter()
+                .copied()
+                .filter(|p| self.reglages.panneaux.zone_de(p.id) == ZoneAncrage::Droite)
+                .collect();
+            for p in &dans_droite {
+                if p.zone_panneau.contient(x, y) {
+                    let au_dessus = y < p.zone_panneau.y + p.zone_panneau.h * 0.5;
+                    let ap = if au_dessus {
+                        Zone::new(
+                            p.zone_panneau.x,
+                            p.zone_panneau.y,
+                            p.zone_panneau.l,
+                            p.zone_panneau.h * 0.5,
+                        )
+                    } else {
+                        Zone::new(
+                            p.zone_panneau.x,
+                            p.zone_panneau.y + p.zone_panneau.h * 0.5,
+                            p.zone_panneau.l,
+                            p.zone_panneau.h * 0.5,
+                        )
+                    };
+                    return CibleDock::AncrerRelatif {
+                        cible: p.id,
+                        au_dessus,
+                        apercu: ap,
+                    };
+                }
+            }
+            let w_ap = (w_dispo * (1.0 - self.reglages.panneaux.ratio_colonnes))
+                .clamp(200.0, w_dispo * 0.45);
+            return CibleDock::Ancrer {
+                zone: ZoneAncrage::Droite,
+                index: if y < y0 + h_dispo * 0.5 { 0 } else { 99 },
+                apercu: Zone::new(w - marge - w_ap, y0, w_ap, h_dispo),
+                libelle: "→ ANCRER DANS LA COLONNE DE DROITE",
+            };
+        }
+
+        // Survol direct d'un autre panneau → insérer juste au-dessus ou en dessous de lui
+        for p in &autres {
+            if p.zone_panneau.contient(x, y) {
+                let au_dessus = y < p.zone_panneau.y + p.zone_panneau.h * 0.5;
+                let ap = if au_dessus {
+                    Zone::new(
+                        p.zone_panneau.x,
+                        p.zone_panneau.y,
+                        p.zone_panneau.l,
+                        p.zone_panneau.h * 0.5,
+                    )
+                } else {
+                    Zone::new(
+                        p.zone_panneau.x,
+                        p.zone_panneau.y + p.zone_panneau.h * 0.5,
+                        p.zone_panneau.l,
+                        p.zone_panneau.h * 0.5,
+                    )
+                };
+                return CibleDock::AncrerRelatif {
+                    cible: p.id,
+                    au_dessus,
+                    apercu: ap,
+                };
+            }
+        }
+
+        // Sinon : ancrer sous les contrôles (haut ou bas selon y)
+        let y_trans_bas = (y0 + 190.0).min(limite_bas - 60.0);
+        let h_ap = (limite_bas - y_trans_bas).max(60.0);
+        let en_haut = y < y_trans_bas + h_ap * 0.5;
+        CibleDock::Ancrer {
+            zone: ZoneAncrage::Principal,
+            index: if en_haut { 0 } else { 99 },
+            apercu: Zone::new(marge, y_trans_bas, w_dispo, h_ap),
+            libelle: if en_haut {
+                "↙ ANCRER SOUS LES CONTRÔLES (HAUT)"
+            } else {
+                "↙ ANCRER SOUS LES CONTRÔLES (BAS)"
+            },
+        }
+    }
+
+    fn appliquer_cible_dock(&mut self, id: PanneauContenu, cible: CibleDock) {
+        match cible {
+            CibleDock::Detacher => {
+                self.reglages
+                    .panneaux
+                    .definir(id.vers_id(), EtatPanneau::Detache);
+                self.notifier_statut(format!("{} DÉTACHÉ", id.nom().to_ascii_uppercase()));
+            }
+            CibleDock::Ancrer { zone, index, .. } => {
+                self.reglages.panneaux.placer_panneau(id, zone, index);
+                let ou = match zone {
+                    ZoneAncrage::Principal => "SOUS LES CONTRÔLES",
+                    ZoneAncrage::Droite => "À DROITE",
+                };
+                self.notifier_statut(format!("{} ANCRÉ {ou}", id.nom().to_ascii_uppercase()));
+            }
+            CibleDock::AncrerRelatif {
+                cible: ref_pan,
+                au_dessus,
+                ..
+            } => {
+                self.reglages
+                    .panneaux
+                    .placer_relatif(id, ref_pan, au_dessus);
+                self.notifier_statut(format!(
+                    "{} PLACÉ {} {}",
+                    id.nom().to_ascii_uppercase(),
+                    if au_dessus { "AU-DESSUS DE" } else { "SOUS" },
+                    ref_pan.nom().to_ascii_uppercase()
+                ));
+            }
+        }
+        self.planifier_sauvegarde(false);
+    }
+
+    /// Peint un panneau de contenu (`Visu`, `Fx` ou `Playlist`) dans le rectangle arbitraire `z_pan`.
+    #[allow(clippy::too_many_arguments)]
+    fn peindre_panneau_contenu(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        pid: PanneauContenu,
+        z_pan: Zone,
+        etat: &InstantaneMoteur,
+        trame: &TrameAnalyse,
+        en_lecture_visu: bool,
+        survol_fond: Option<[f32; 2]>,
+        d: f32,
+    ) -> RectPanneauAncre {
+        cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
+        if self.theme.style == StyleTheme::Papier {
+            if let Some(tex_p) = self.texture_papier {
+                let a = (52.0 * self.reglages.grain_papier.clamp(0.0, 1.0)).round() as u8;
+                peindre_fond_papier(
+                    image,
+                    rep,
+                    z_pan.retrait(2.0),
+                    tex_p,
+                    self.theme.mode,
+                    self.reglages.grain_papier,
+                    a,
+                    false,
+                );
+            }
+        }
+        let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
+        let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(20.0));
+
+        let (zd, zm) = match pid {
+            PanneauContenu::Visu => {
+                let titre_entete_visu = format!(
+                    "[ VISUALISATION · {} · {} ]",
+                    self.reglages.mode_visu.etiquette(),
+                    self.reglages.showcase.mode_rotation.etiquette()
+                );
+                let btns = entete_panneau(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ent,
+                    "02",
+                    &titre_entete_visu,
+                    false,
+                    survol_fond,
+                    d,
+                );
+                let surv_visu = survol_fond.is_some_and(|[px, py]| z_corps.contient(px, py));
+                self.visu_mere.avancer_showcase(
+                    self.dernier_dt,
+                    &mut self.reglages.mode_visu,
+                    &self.reglages.showcase,
+                    trame,
+                    en_lecture_visu,
+                );
+                self.geo_visu = peindre_module_visu(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_corps,
+                    self.reglages.mode_visu,
+                    self.reglages.palette_visu,
+                    &self.reglages.showcase,
+                    trame,
+                    &mut self.visu_mere,
+                    None,
+                    false,
+                    surv_visu,
+                    d,
+                );
+                btns
+            }
+            PanneauContenu::Fx => {
+                let titre_fx = match self.reglages.racks_fx.zoom {
+                    Some(rz) => format!(
+                        "[ RACK FX · FOCUS {} ]",
+                        rz.titre_rack(self.reglages.eq.mode_bandes.nb_bandes())
+                    ),
+                    None => "[ RACK FX ]".to_string(),
+                };
+                let btns = entete_panneau(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ent,
+                    "03",
+                    &titre_fx,
+                    false,
+                    survol_fond,
+                    d,
+                );
+                let gr_db = if self.demo && self.reglages.effets.compresseur.actif {
+                    -(3.5 + 3.2 * (self.temps_demo * 4.2).sin().abs())
+                } else {
+                    etat.reduction_gain_db
+                };
+                let eq_courant = self.reglages.eq.clone();
+                let nom_preset = self.nom_preset_eq_courant(&eq_courant);
+                self.geo_fx = peindre_panneau_fx(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_corps,
+                    &self.reglages.racks_fx,
+                    self.selecteur_fx_ouvert,
+                    &eq_courant,
+                    &nom_preset,
+                    self.menu_ctx.est_presets_eq(),
+                    Some(trame),
+                    &self.reglages.effets,
+                    gr_db,
+                    survol_fond,
+                    d,
+                );
+                btns
+            }
+            PanneauContenu::Playlist => {
+                let titre_pl = self.titre_entete_playlist();
+                let btns = entete_panneau(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ent,
+                    "04",
+                    &titre_pl,
+                    false,
+                    survol_fond,
+                    d,
+                );
+                self.geo_playlist = peindre_playlist(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_corps,
+                    &self.playlist,
+                    &mut self.playlist_ui,
+                    survol_fond,
+                    d,
+                );
+                btns
+            }
+        };
+
+        RectPanneauAncre {
+            id: pid,
+            zone_panneau: z_pan,
+            zone_entete: z_ent,
+            zone_detacher: zd,
+            zone_masquer: zm,
         }
     }
 
@@ -2167,6 +2612,7 @@ impl BinampApp {
     }
 
     fn rafraichir_theme(&mut self) {
+        self.reglages.memoriser_prefs_theme_courant();
         self.theme = self.reglages.theme();
         self.planifier_sauvegarde(true);
     }
@@ -2468,7 +2914,7 @@ impl BinampApp {
                 album,
                 infos,
                 EtatLecture::EnLecture,
-                74.0 + (self.temps_demo as f64) % 10.0,
+                (74.0 + self.temps_demo as f64) % duree.max(194.0),
                 duree.max(194.0),
                 "PipeWire".into(),
             )
@@ -2824,7 +3270,7 @@ impl BinampApp {
             Couleur([0, 0, 0, if clair { 44 } else { 108 }]),
         );
         let mw = 540.0_f32.min((w - 32.0).max(280.0));
-        let h_cible = 472.0_f32;
+        let h_cible = 510.0_f32;
         let mh = h_cible.min((h - 32.0).max(260.0));
         let base_x = (w - mw) * 0.5;
         let base_y = (h - mh) * 0.5;
@@ -2846,6 +3292,21 @@ impl BinampApp {
             1.2,
             self.theme.rayon_panneau,
         );
+        if self.theme.style == StyleTheme::Papier {
+            if let Some(tex_p) = self.texture_papier {
+                let a = (46.0 * self.reglages.grain_papier.clamp(0.0, 1.0)).round() as u8;
+                peindre_fond_papier(
+                    image,
+                    rep,
+                    z_pan.retrait(2.0),
+                    tex_p,
+                    self.theme.mode,
+                    self.reglages.grain_papier,
+                    a,
+                    false,
+                );
+            }
+        }
         if self.theme.style != StyleTheme::Papier {
             rect(
                 image,
@@ -3025,6 +3486,33 @@ impl BinampApp {
         if geo.barre_glow.l > 0.0 && geo.barre_glow.contient(x, y) {
             let part = ((x - geo.barre_glow.x) / geo.barre_glow.l).clamp(0.0, 1.0);
             self.reglages.glow_accent = part;
+            self.rafraichir_theme();
+            return true;
+        }
+        if geo.barre_grain_papier.l > 0.0 && geo.barre_grain_papier.contient(x, y) {
+            let part = ((x - geo.barre_grain_papier.x) / geo.barre_grain_papier.l).clamp(0.0, 1.0);
+            self.reglages.grain_papier = part;
+            self.rafraichir_theme();
+            return true;
+        }
+        for (zc, st) in geo.boutons_style_cassette {
+            if zc.l > 0.0 && zc.contient(x, y) {
+                self.reglages.style_cassette = st;
+                self.rafraichir_theme();
+                self.notifier_statut(format!("CASSETTE : {}", st.etiquette()));
+                return true;
+            }
+        }
+        for &(zd, st) in &geo.boutons_style_disque {
+            if zd.l > 0.0 && zd.contient(x, y) {
+                self.reglages.style_disque = st;
+                self.rafraichir_theme();
+                self.notifier_statut(format!("DISQUE : {}", st.etiquette()));
+                return true;
+            }
+        }
+        if geo.bouton_glow_disque.l > 0.0 && geo.bouton_glow_disque.contient(x, y) {
+            self.reglages.glow_disque = !self.reglages.glow_disque;
             self.rafraichir_theme();
             return true;
         }
@@ -3328,6 +3816,9 @@ impl Application for BinampApp {
         let Some([x, y]) = self.survol else {
             return Curseur::Defaut;
         };
+        if self.glisser == Some(GlisserActif::SeparateurColonnes) {
+            return Curseur::RedimH;
+        }
         if self.glisser.is_some() || self.disque.saisi {
             return Curseur::Saisie;
         }
@@ -3339,13 +3830,29 @@ impl Application for BinampApp {
                 Bord::HautDroite | Bord::BasGauche => Curseur::RedimContreDiagonale,
             };
         }
+        if !self.a_modale_ouverte()
+            && self.geo_entetes.separateur_colonnes.l > 0.0
+            && self.geo_entetes.separateur_colonnes.contient(x, y)
+        {
+            return Curseur::RedimH;
+        }
+        if !self.a_modale_ouverte() {
+            for p in &self.geo_entetes.panneaux {
+                if p.zone_detacher.contient(x, y) || p.zone_masquer.contient(x, y) {
+                    return Curseur::Main;
+                }
+                if p.zone_entete.contient(x, y) {
+                    return Curseur::Saisir;
+                }
+            }
+        }
         if self.reglages.panneaux.parametres != EtatPanneau::Masque
             && self.geo_entete_params.contient(x, y)
             && !self.geo_entetes.par_mas.contient(x, y)
         {
             return Curseur::Saisir;
         }
-        if self.geo_transport.disque.contient(x, y) || self.geo_leger.disque.contient(x, y) {
+        if self.geo_transport.contient_disque(x, y) || self.geo_leger.disque.contient(x, y) {
             return Curseur::Saisir;
         }
         if self.geo_playlist.champ_filtre.contient(x, y) {
@@ -3414,6 +3921,18 @@ impl Application for BinampApp {
         let ecran_mat = orthographic(0.0, w, h, 0.0, -1.0, 1.0);
         let rep = image.repere(ecran_mat);
         rect(image, rep, Zone::new(0.0, 0.0, w, h), self.theme.fond);
+        if let Some(tex_papier) = self.synchroniser_texture_papier(toile) {
+            peindre_fond_papier(
+                image,
+                rep,
+                Zone::new(0.0, 0.0, w, h),
+                tex_papier,
+                self.theme.mode,
+                self.reglages.grain_papier,
+                255,
+                true,
+            );
+        }
 
         self.synchroniser_pochette(toile);
         let trame = if self.demo || self.dernier_analyse_active {
@@ -3425,9 +3944,17 @@ impl Application for BinampApp {
         let (titre, artiste, album, infos, etat_lect, pos_sec, duree_sec, backend) =
             self.donnees_transport_courantes(&etat);
 
-        // Physique du disque rotatif (mode complet ET mode réduit/léger)
+        // Physique du disque rotatif et des deux bobines de la cassette (mode complet ET léger)
         let en_lecture_visu = etat_lect == EtatLecture::EnLecture || self.demo;
-        if let Some(v_geste) = self.disque.avancer(dt_eff, en_lecture_visu) {
+        let prog_courante = if duree_sec > 0.01 {
+            (pos_sec / duree_sec) as f32
+        } else {
+            0.0
+        };
+        if let Some(v_geste) =
+            self.disque
+                .avancer_avec_progression(dt_eff, en_lecture_visu, prog_courante)
+        {
             self.moteur.regler_vitesse_manuelle(Some(v_geste));
         }
 
@@ -3447,6 +3974,7 @@ impl Application for BinampApp {
             repetition: self.playlist.repetition,
             backend: &backend,
             options_disque,
+            style_cassette: self.reglages.style_cassette,
             mode_forme_onde: self.reglages.mode_forme_onde,
             minutage_restant: self.reglages.minutage_restant,
             minutage_millisecondes: self.reglages.minutage_millisecondes,
@@ -3544,6 +4072,7 @@ impl Application for BinampApp {
                     &mut self.menu_ctx,
                     self.reglages.glow_disque,
                     self.reglages.style_disque,
+                    self.reglages.style_cassette,
                     self.a_pochette_courante,
                     self.reglages.mode_forme_onde,
                     self.reglages.minutage_restant,
@@ -3566,28 +4095,90 @@ impl Application for BinampApp {
         let h_dispo = (h - y0 - marge - h_pied).max(120.0);
         let w_dispo = (w - 2.0 * marge).max(240.0);
 
-        let pl_ancre = self.reglages.panneaux.playlist == EtatPanneau::Ancre;
         let par_modale = self.reglages.panneaux.parametres == EtatPanneau::Ancre;
-        let visu_ancre = self.reglages.panneaux.visu == EtatPanneau::Ancre;
-        let fx_ancre = self.reglages.panneaux.fx == EtatPanneau::Ancre;
-
-        // La playlist occupe toute la colonne droite quand elle est ancrée ; Paramètres s'ouvre en modale ombrée
-        let colonne_droite = pl_ancre && w_dispo >= 740.0;
-        let w_gauche = if colonne_droite {
-            (w_dispo * 0.63).floor()
-        } else {
-            w_dispo
-        };
-        let x_droite = marge + w_gauche + marge;
-        let w_droite = (w - x_droite - marge).max(0.0);
+        let (p_gauche, p_droite) = self.reglages.panneaux.ancres_par_zone();
+        let est_portrait_ou_etroit =
+            w_dispo < 820.0 || (w_dispo < 1000.0 && h_dispo > w_dispo * 0.92);
+        let est_colonne_unique =
+            est_portrait_ou_etroit || p_gauche.is_empty() || p_droite.is_empty();
 
         // Survol masqué pour les calques sous une modale ouverte
         let survol_fond = if self.a_modale_ouverte() { None } else { self.survol };
 
-        let mut entetes = EntetesPanneaux::default();
+        let mut entetes = EntetesPanneaux {
+            mode_colonne_unique: est_colonne_unique,
+            ..Default::default()
+        };
+        self.geo_visu = GeometrieVisu::default();
+        self.geo_fx = GeometriePanneauFx::default();
+        self.geo_playlist = GeometriePlaylist::default();
 
-        // Colonne gauche : bloc Transport + CD directement posé sur le fond de page (même fond que les commandes)
-        let h_transport = 186.0_f32.min(h_dispo);
+        let nb_racks_visibles = if self.reglages.racks_fx.zoom.is_some() {
+            1
+        } else {
+            self.reglages.racks_fx.visibles_dans_panneau().len()
+        };
+
+        let repartir_pile = |panneaux: &[PanneauContenu],
+                             x: f32,
+                             y_deb: f32,
+                             l: f32,
+                             h_tot: f32|
+         -> Vec<(PanneauContenu, Zone)> {
+            if panneaux.is_empty() || h_tot < 44.0 || l < 120.0 {
+                return Vec::new();
+            }
+            let n = panneaux.len();
+            let espaces = marge * (n.saturating_sub(1) as f32);
+            let h_utile = (h_tot - espaces).max(40.0 * (n as f32));
+            let poids: Vec<f32> = panneaux
+                .iter()
+                .map(|p| match p {
+                    PanneauContenu::Playlist => 1.15,
+                    PanneauContenu::Fx => {
+                        if nb_racks_visibles >= 2 {
+                            1.35
+                        } else {
+                            0.95
+                        }
+                    }
+                    PanneauContenu::Visu => 0.90,
+                })
+                .collect();
+            let somme: f32 = poids.iter().sum::<f32>().max(0.01);
+            let mut out = Vec::with_capacity(n);
+            let mut cy_loc = y_deb;
+            let y_fin = y_deb + h_tot;
+            for (i, &pc) in panneaux.iter().enumerate() {
+                let h_p = if i + 1 == n {
+                    (y_fin - cy_loc).max(44.0)
+                } else {
+                    (h_utile * (poids[i] / somme)).floor().max(56.0)
+                };
+                out.push((pc, Zone::new(x, cy_loc, l, h_p)));
+                cy_loc += h_p + marge;
+            }
+            out
+        };
+
+        let limite_bas = h - h_pied - marge;
+        let h_transport = if est_colonne_unique && (p_gauche.len() + p_droite.len()) >= 3 {
+            168.0_f32.min(h_dispo)
+        } else {
+            186.0_f32.min(h_dispo)
+        };
+
+        let w_gauche = if est_colonne_unique {
+            w_dispo
+        } else {
+            let ratio = self.reglages.panneaux.ratio_colonnes.clamp(0.38, 0.78);
+            (w_dispo * ratio)
+                .floor()
+                .max(260.0)
+                .min((w_dispo - 180.0 - marge).max(220.0))
+        };
+
+        // Bloc Transport + CD directement posé sur le fond de page
         let z_transport = Zone::new(marge, y0, w_gauche, h_transport);
         self.geo_transport = peindre_transport(
             toile,
@@ -3603,7 +4194,7 @@ impl Application for BinampApp {
             survol_fond,
             d,
         );
-        // Fin filet séparateur entre commandes et visualisation
+        // Fin filet séparateur entre commandes et panneaux
         ligne(
             image,
             rep,
@@ -3615,164 +4206,89 @@ impl Application for BinampApp {
             1.0,
         );
 
-        let mut cy = z_transport.bas() + marge + 2.0;
-        let limite_bas = h - h_pied - marge;
-        let reste_gauche = (limite_bas - cy).max(0.0);
+        let cy = z_transport.bas() + marge + 2.0;
+        let reste_sous_transport = (limite_bas - cy).max(0.0);
 
-        // Au plus 2 panneaux dans la colonne gauche sous le transport : VISU + FX unifié
-        let nb_racks_visibles = if self.reglages.racks_fx.zoom.is_some() {
-            1
+        if est_colonne_unique {
+            // Mode adaptatif 1 colonne (portrait, fenêtre étroite, ou une seule colonne active) :
+            // aucun vide sous les contrôles, tous les panneaux actifs occupent 100 % de la largeur.
+            let mut pile = p_gauche;
+            pile.extend(p_droite);
+            for (pc, z_pan) in repartir_pile(&pile, marge, cy, w_dispo, reste_sous_transport) {
+                let r = self.peindre_panneau_contenu(
+                    toile,
+                    image,
+                    rep,
+                    pc,
+                    z_pan,
+                    &etat,
+                    &trame,
+                    en_lecture_visu,
+                    survol_fond,
+                    d,
+                );
+                entetes.panneaux.push(r);
+            }
         } else {
-            self.reglages.racks_fx.visibles_dans_panneau().len()
-        };
+            // Mode 2 colonnes (paysage avec au moins 1 panneau sous les contrôles et 1 à droite)
+            for (pc, z_pan) in repartir_pile(&p_gauche, marge, cy, w_gauche, reste_sous_transport) {
+                let r = self.peindre_panneau_contenu(
+                    toile,
+                    image,
+                    rep,
+                    pc,
+                    z_pan,
+                    &etat,
+                    &trame,
+                    en_lecture_visu,
+                    survol_fond,
+                    d,
+                );
+                entetes.panneaux.push(r);
+            }
 
-        if visu_ancre && reste_gauche > 80.0 {
-            let h_visu = if fx_ancre {
-                let part_visu = if nb_racks_visibles >= 2 { 0.42 } else { 0.50 };
-                ((reste_gauche - marge) * part_visu).floor().max(80.0)
-            } else {
-                reste_gauche
-            };
-            let z_pan = Zone::new(marge, cy, w_gauche, h_visu);
-            cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
-            let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
-            let titre_entete_visu = format!(
-                "[ VISUALISATION · {} · {} ]",
-                self.reglages.mode_visu.etiquette(),
-                self.reglages.showcase.mode_rotation.etiquette()
-            );
-            let (zd, zm) = entete_panneau(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_ent,
-                "02",
-                &titre_entete_visu,
-                false,
-                survol_fond,
-                d,
-            );
-            entetes.visu_det = zd;
-            entetes.visu_mas = zm;
-            let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(40.0));
-            let surv_visu = survol_fond.is_some_and(|[px, py]| z_corps.contient(px, py));
-            self.visu_mere.avancer_showcase(
-                self.dernier_dt,
-                &mut self.reglages.mode_visu,
-                &self.reglages.showcase,
-                &trame,
-                en_lecture_visu,
-            );
-            self.geo_visu = peindre_module_visu(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_corps,
-                self.reglages.mode_visu,
-                self.reglages.palette_visu,
-                &self.reglages.showcase,
-                &trame,
-                &mut self.visu_mere,
-                None,
-                false,
-                surv_visu,
-                d,
-            );
-            cy = z_pan.bas() + marge;
-        } else {
-            self.geo_visu = GeometrieVisu::default();
-        }
+            let x_droite = marge + w_gauche + marge;
+            let w_droite = (w - x_droite - marge).max(160.0);
+            for (pc, z_pan) in
+                repartir_pile(&p_droite, x_droite, y0, w_droite, (limite_bas - y0).max(90.0))
+            {
+                let r = self.peindre_panneau_contenu(
+                    toile,
+                    image,
+                    rep,
+                    pc,
+                    z_pan,
+                    &etat,
+                    &trame,
+                    en_lecture_visu,
+                    survol_fond,
+                    d,
+                );
+                entetes.panneaux.push(r);
+            }
 
-        let reste_fx = (limite_bas - cy).max(0.0);
-        if fx_ancre && reste_fx > 96.0 {
-            let z_pan = Zone::new(marge, cy, w_gauche, reste_fx);
-            cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
-            let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
-            let titre_fx = match self.reglages.racks_fx.zoom {
-                Some(rz) => format!(
-                    "[ RACK FX · FOCUS {} ]",
-                    rz.titre_rack(self.reglages.eq.mode_bandes.nb_bandes())
-                ),
-                None => "[ RACK FX ]".to_string(),
-            };
-            let (zd, zm) = entete_panneau(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_ent,
-                "03",
-                &titre_fx,
-                false,
-                survol_fond,
-                d,
+            let z_sep = Zone::new(
+                marge + w_gauche - 2.0,
+                y0,
+                marge + 4.0,
+                (limite_bas - y0).max(40.0),
             );
-            entetes.fx_det = zd;
-            entetes.fx_mas = zm;
-            let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(60.0));
-            let gr_db = if self.demo && self.reglages.effets.compresseur.actif {
-                -(3.5 + 3.2 * (self.temps_demo * 4.2).sin().abs())
-            } else {
-                etat.reduction_gain_db
-            };
-            let eq_courant = self.reglages.eq.clone();
-            let nom_preset = self.nom_preset_eq_courant(&eq_courant);
-            self.geo_fx = peindre_panneau_fx(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_corps,
-                &self.reglages.racks_fx,
-                self.selecteur_fx_ouvert,
-                &eq_courant,
-                &nom_preset,
-                self.menu_ctx.est_presets_eq(),
-                Some(&trame),
-                &self.reglages.effets,
-                gr_db,
-                survol_fond,
-                d,
-            );
-        } else {
-            self.geo_fx = GeometriePanneauFx::default();
-        }
-
-        // Colonne droite : Playlist pleine hauteur
-        self.geo_playlist = GeometriePlaylist::default();
-        if colonne_droite && w_droite > 160.0 {
-            let z_pan = Zone::new(x_droite, y0, w_droite, (limite_bas - y0).max(90.0));
-            cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
-            let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
-            let titre_pl = self.titre_entete_playlist();
-            let (zd, zm) = entete_panneau(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_ent,
-                "04",
-                &titre_pl,
-                false,
-                survol_fond,
-                d,
-            );
-            entetes.pl_det = zd;
-            entetes.pl_mas = zm;
-            let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(40.0));
-            self.geo_playlist = peindre_playlist(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_corps,
-                &self.playlist,
-                &mut self.playlist_ui,
-                survol_fond,
-                d,
-            );
+            entetes.separateur_colonnes = z_sep;
+            let sep_actif = self.glisser == Some(GlisserActif::SeparateurColonnes)
+                || survol_fond.is_some_and(|[px, py]| z_sep.contient(px, py));
+            if sep_actif {
+                let x_ligne = marge + w_gauche + marge * 0.5;
+                ligne(
+                    image,
+                    rep,
+                    x_ligne,
+                    y0 + 8.0,
+                    x_ligne,
+                    limite_bas - 8.0,
+                    self.theme.accent,
+                    2.0,
+                );
+            }
         }
 
         // Longues bandes ergonomiques micro-perforées fines sur les rebords latéraux (fondu aux bouts)
@@ -3804,21 +4320,26 @@ impl Application for BinampApp {
         rect(image, rep, z_pied, self.theme.surface);
         ligne(image, rep, 0.0, z_pied.y, w, z_pied.y, self.theme.bord, 1.0);
         poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
+        let aide_support = if self.theme.style == StyleTheme::Papier {
+            "BOBINES GLISSER/RETENIR"
+        } else {
+            "DISQUE GLISSER/RETENIR"
+        };
         let msg_gauche = if self.disque.saisi {
-            format!("DISQUE MANUEL : {:+.2}×", self.disque.vitesse_courante)
+            format!("LECTURE MANUELLE : {:+.2}×", self.disque.vitesse_courante)
         } else if let Some((ref m, t)) = self.message_statut {
             if t.elapsed().as_secs_f32() < 4.0 {
                 m.clone()
             } else {
                 format!(
-                    "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  DISQUE GLISSER/RETENIR",
+                    "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {aide_support}",
                     if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
                     etat.underflows
                 )
             }
         } else {
             format!(
-                "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  DISQUE GLISSER/RETENIR",
+                "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {aide_support}",
                 if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
                 etat.underflows
             )
@@ -3980,6 +4501,7 @@ impl Application for BinampApp {
                 &mut self.menu_ctx,
                 self.reglages.glow_disque,
                 self.reglages.style_disque,
+                self.reglages.style_cassette,
                 self.a_pochette_courante,
                 self.reglages.mode_forme_onde,
                 self.reglages.minutage_restant,
@@ -4009,7 +4531,153 @@ impl Application for BinampApp {
             GeometriePopoverVitesse::default()
         };
 
+        // Aperçu d'ancrage / détachement lors d'un glisser-déposer d'en-tête ou d'onglet de panneau
         self.geo_entetes = entetes;
+        if let Some(GlisserActif::PanneauDock { id, actif: true, .. }) = self.glisser {
+            if let Some([sx, sy]) = self.survol {
+                let cible = self.calculer_cible_dock(id, sx, sy);
+                let [ar, ag, ab, _] = self.theme.accent.0;
+                let voile = Couleur([ar, ag, ab, 40]);
+                match cible {
+                    CibleDock::Detacher => {
+                        cadre(
+                            image,
+                            rep,
+                            z_ecran.retrait(6.0),
+                            Couleur([0, 0, 0, 0]),
+                            self.theme.accent,
+                            2.5,
+                        );
+                        let bw = 340.0_f32.min((w - 32.0).max(200.0));
+                        let bh = 36.0;
+                        let zb = Zone::new(
+                            (sx - bw * 0.5).clamp(16.0, (w - bw - 16.0).max(16.0)),
+                            (sy - bh - 12.0).clamp(42.0, (h - bh - 28.0).max(42.0)),
+                            bw,
+                            bh,
+                        );
+                        ombre_portee_theme(image, rep, &self.theme, zb);
+                        cadre_theme(
+                            image,
+                            rep,
+                            &self.theme,
+                            zb,
+                            self.theme.surface,
+                            self.theme.accent,
+                            1.5,
+                            self.theme.rayon_bouton,
+                        );
+                        texte_centre(
+                            toile,
+                            image,
+                            rep,
+                            &format!("↗ DÉTACHER {} EN FENÊTRE SÉPARÉE", id.nom().to_ascii_uppercase()),
+                            &self.theme.police_mono,
+                            9.5,
+                            700.0,
+                            zb,
+                            self.theme.texte,
+                            d,
+                        );
+                    }
+                    CibleDock::Ancrer { apercu, libelle, .. } => {
+                        rect_theme(image, rep, &self.theme, apercu, voile, self.theme.rayon_panneau);
+                        cadre_theme(
+                            image,
+                            rep,
+                            &self.theme,
+                            apercu,
+                            Couleur([0, 0, 0, 0]),
+                            self.theme.accent,
+                            2.0,
+                            self.theme.rayon_panneau,
+                        );
+                        let bw = (apercu.l - 24.0).clamp(160.0, 320.0);
+                        let bh = 30.0;
+                        let zb = Zone::new(
+                            apercu.x + (apercu.l - bw) * 0.5,
+                            apercu.y + (apercu.h - bh) * 0.5,
+                            bw,
+                            bh,
+                        );
+                        cadre_theme(
+                            image,
+                            rep,
+                            &self.theme,
+                            zb,
+                            self.theme.surface,
+                            self.theme.accent,
+                            1.2,
+                            self.theme.rayon_bouton,
+                        );
+                        texte_centre(
+                            toile,
+                            image,
+                            rep,
+                            libelle,
+                            &self.theme.police_mono,
+                            9.0,
+                            700.0,
+                            zb,
+                            self.theme.texte,
+                            d,
+                        );
+                    }
+                    CibleDock::AncrerRelatif {
+                        cible: c_pan,
+                        au_dessus,
+                        apercu,
+                    } => {
+                        rect_theme(image, rep, &self.theme, apercu, voile, self.theme.rayon_panneau);
+                        cadre_theme(
+                            image,
+                            rep,
+                            &self.theme,
+                            apercu,
+                            Couleur([0, 0, 0, 0]),
+                            self.theme.accent,
+                            2.0,
+                            self.theme.rayon_panneau,
+                        );
+                        let lib = format!(
+                            "{} {}",
+                            if au_dessus { "↑ AU-DESSUS DE" } else { "↓ SOUS" },
+                            c_pan.nom().to_ascii_uppercase()
+                        );
+                        let bw = (apercu.l - 24.0).clamp(150.0, 280.0);
+                        let bh = 28.0;
+                        let zb = Zone::new(
+                            apercu.x + (apercu.l - bw) * 0.5,
+                            apercu.y + (apercu.h - bh) * 0.5,
+                            bw,
+                            bh,
+                        );
+                        cadre_theme(
+                            image,
+                            rep,
+                            &self.theme,
+                            zb,
+                            self.theme.surface,
+                            self.theme.accent,
+                            1.2,
+                            self.theme.rayon_bouton,
+                        );
+                        texte_centre(
+                            toile,
+                            image,
+                            rep,
+                            &lib,
+                            &self.theme.police_mono,
+                            9.0,
+                            700.0,
+                            zb,
+                            self.theme.texte,
+                            d,
+                        );
+                    }
+                }
+            }
+        }
 
         // Cadence stricte via `prochaine_image()` + `reprendre()` (sauf si fenêtre fille Visu détachée)
         let _ = self.accum_dt_visu;
@@ -4056,12 +4724,23 @@ impl Application for BinampApp {
                     let (_, _, _, duree) = self.infos_piste_courante(&etat);
                     match gl {
                         GlisserActif::Disque => {
-                            let geo_d = if self.reglages.mode_leger {
-                                self.geo_leger.disque
+                            let centre = if self.reglages.mode_leger {
+                                self.geo_leger.disque.centre
                             } else {
-                                self.geo_transport.disque
+                                self.geo_transport.centre_bobine(self.disque.bobine_saisie)
                             };
-                            let v = self.disque.deplacer(geo_d.centre, *x, *y, self.dernier_dt);
+                            let prog = if duree > 0.01 {
+                                (etat.position_sec / duree) as f32
+                            } else {
+                                0.0
+                            };
+                            let v = self.disque.deplacer_avec_progression(
+                                centre,
+                                *x,
+                                *y,
+                                self.dernier_dt,
+                                prog,
+                            );
                             self.moteur.regler_vitesse_manuelle(Some(v));
                         }
                         GlisserActif::FormeOnde => {
@@ -4131,6 +4810,14 @@ impl Application for BinampApp {
                                 self.rafraichir_theme();
                             }
                         }
+                        GlisserActif::GrainPapier => {
+                            let zgp = self.geo_params.barre_grain_papier;
+                            if zgp.l > 1.0 {
+                                let part = ((*x - zgp.x) / zgp.l).clamp(0.0, 1.0);
+                                self.reglages.grain_papier = part;
+                                self.rafraichir_theme();
+                            }
+                        }
                         GlisserActif::Eq(c) => {
                             let n = glisser_egaliseur(&self.geo_fx.eq, &self.reglages.eq, c, *y);
                             self.reglages.nom_preset_eq = None;
@@ -4160,6 +4847,26 @@ impl Application for BinampApp {
                                 decalage_init[1] + (*y - ancre_souris[1]),
                             ];
                         }
+                        GlisserActif::SeparateurColonnes => {
+                            let w_dispo = (self.taille_fenetre[0] - 24.0).max(200.0);
+                            self.reglages.panneaux.ratio_colonnes =
+                                ((*x - 12.0) / w_dispo).clamp(0.38, 0.78);
+                        }
+                        GlisserActif::PanneauDock {
+                            id,
+                            depart,
+                            depuis_onglet,
+                            actif,
+                        } => {
+                            if !actif && (*x - depart[0]).hypot(*y - depart[1]) > 6.0 {
+                                self.glisser = Some(GlisserActif::PanneauDock {
+                                    id,
+                                    depart,
+                                    depuis_onglet,
+                                    actif: true,
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -4184,27 +4891,68 @@ impl Application for BinampApp {
                     }
                     self.play_clic_long_declenche = false;
                 }
-                if self.glisser == Some(GlisserActif::Disque) {
-                    self.disque.relacher();
-                    self.moteur.regler_vitesse_manuelle(None);
-                } else if self.glisser.is_some() {
-                    self.planifier_sauvegarde(false);
+                match self.glisser.take() {
+                    Some(GlisserActif::Disque) => {
+                        self.disque.relacher();
+                        self.moteur.regler_vitesse_manuelle(None);
+                    }
+                    Some(GlisserActif::PanneauDock {
+                        id,
+                        depuis_onglet,
+                        actif,
+                        ..
+                    }) => {
+                        if actif {
+                            let [sx, sy] = self.survol.unwrap_or([0.0, 0.0]);
+                            let cible = self.calculer_cible_dock(id, sx, sy);
+                            self.appliquer_cible_dock(id, cible);
+                        } else if depuis_onglet {
+                            self.reglages.panneaux.basculer_visibilite(id.vers_id());
+                            self.planifier_sauvegarde(false);
+                        }
+                    }
+                    Some(_) => {
+                        self.planifier_sauvegarde(false);
+                    }
+                    None => {}
                 }
-                self.glisser = None;
             }
             Evenement::Contact { id, phase, x, y } => {
-                let geo_d = if self.reglages.mode_leger {
-                    self.geo_leger.disque
-                } else {
-                    self.geo_transport.disque
-                };
                 match phase {
-                    PhaseContact::Debut if geo_d.contient(*x, *y) => {
-                        self.disque.saisir(geo_d.centre, *x, *y, Some(*id));
-                        self.moteur.regler_vitesse_manuelle(Some(0.0));
+                    PhaseContact::Debut => {
+                        let cible = if self.reglages.mode_leger {
+                            self.geo_leger
+                                .disque
+                                .contient(*x, *y)
+                                .then_some((0_u8, self.geo_leger.disque))
+                        } else {
+                            self.geo_transport.disque_sous(*x, *y)
+                        };
+                        if let Some((bob, geo_d)) = cible {
+                            self.disque.saisir_bobine(bob, geo_d.centre, *x, *y, Some(*id));
+                            self.moteur.regler_vitesse_manuelle(Some(0.0));
+                        }
                     }
                     PhaseContact::Mouvement if self.disque.contact_tactile == Some(*id) => {
-                        let v = self.disque.deplacer(geo_d.centre, *x, *y, self.dernier_dt);
+                        let centre = if self.reglages.mode_leger {
+                            self.geo_leger.disque.centre
+                        } else {
+                            self.geo_transport.centre_bobine(self.disque.bobine_saisie)
+                        };
+                        let etat = self.moteur.etat();
+                        let (_, _, _, duree) = self.infos_piste_courante(&etat);
+                        let prog = if duree > 0.01 {
+                            (etat.position_sec / duree) as f32
+                        } else {
+                            0.0
+                        };
+                        let v = self.disque.deplacer_avec_progression(
+                            centre,
+                            *x,
+                            *y,
+                            self.dernier_dt,
+                            prog,
+                        );
                         self.moteur.regler_vitesse_manuelle(Some(v));
                     }
                     PhaseContact::Fin | PhaseContact::Annule
@@ -4266,6 +5014,41 @@ impl Application for BinampApp {
                     return;
                 }
                 if !self.visu_plein_ecran {
+                    for (zo, pc) in [
+                        (self.geo_haut.visu, PanneauContenu::Visu),
+                        (self.geo_haut.fx, PanneauContenu::Fx),
+                        (self.geo_haut.playlist, PanneauContenu::Playlist),
+                    ] {
+                        if zo.contient(x, y) {
+                            let est_detache = self.reglages.panneaux.etat(pc.vers_id())
+                                == EtatPanneau::Detache;
+                            self.menu_visu.fermer();
+                            self.menu_ctx = MenuContextuel::PanneauDock {
+                                ancre: [x, y],
+                                panneau: pc,
+                                est_detache,
+                            };
+                            return;
+                        }
+                    }
+                    for p in &self.geo_entetes.panneaux {
+                        if p.zone_entete.contient(x, y) {
+                            self.menu_visu.fermer();
+                            self.menu_ctx = MenuContextuel::PanneauDock {
+                                ancre: [x, y],
+                                panneau: p.id,
+                                est_detache: false,
+                            };
+                            return;
+                        }
+                    }
+                    if self.theme.style == StyleTheme::Papier
+                        && self.geo_transport.zone_cassette.contient(x, y)
+                    {
+                        self.menu_visu.fermer();
+                        self.menu_ctx = MenuContextuel::Cassette { ancre: [x, y] };
+                        return;
+                    }
                     if self.geo_transport.disque.contient(x, y)
                         || self.geo_leger.disque.contient(x, y)
                     {
@@ -4379,6 +5162,8 @@ impl Application for BinampApp {
                             self.glisser = Some(GlisserActif::Teinte);
                         } else if geo_par.barre_glow.contient(x, y) {
                             self.glisser = Some(GlisserActif::Glow);
+                        } else if geo_par.barre_grain_papier.contient(x, y) {
+                            self.glisser = Some(GlisserActif::GrainPapier);
                         }
                     }
                     return;
@@ -4557,18 +5342,30 @@ impl Application for BinampApp {
                     return;
                 }
                 if self.geo_haut.visu.contient(x, y) {
-                    self.reglages.panneaux.basculer_visibilite(PanneauId::Visu);
-                    self.planifier_sauvegarde(false);
+                    self.glisser = Some(GlisserActif::PanneauDock {
+                        id: PanneauContenu::Visu,
+                        depart: [x, y],
+                        depuis_onglet: true,
+                        actif: false,
+                    });
                     return;
                 }
                 if self.geo_haut.fx.contient(x, y) {
-                    self.reglages.panneaux.basculer_visibilite(PanneauId::Fx);
-                    self.planifier_sauvegarde(false);
+                    self.glisser = Some(GlisserActif::PanneauDock {
+                        id: PanneauContenu::Fx,
+                        depart: [x, y],
+                        depuis_onglet: true,
+                        actif: false,
+                    });
                     return;
                 }
                 if self.geo_haut.playlist.contient(x, y) {
-                    self.reglages.panneaux.basculer_visibilite(PanneauId::Playlist);
-                    self.planifier_sauvegarde(false);
+                    self.glisser = Some(GlisserActif::PanneauDock {
+                        id: PanneauContenu::Playlist,
+                        depart: [x, y],
+                        depuis_onglet: true,
+                        actif: false,
+                    });
                     return;
                 }
                 if self.geo_haut.params.contient(x, y) {
@@ -4588,21 +5385,35 @@ impl Application for BinampApp {
                     return;
                 }
 
-                // Boutons détacher / masquer des en-têtes
-                let entetes = [
-                    (self.geo_entetes.visu_det, self.geo_entetes.visu_mas, PanneauId::Visu),
-                    (self.geo_entetes.fx_det, self.geo_entetes.fx_mas, PanneauId::Fx),
-                    (self.geo_entetes.pl_det, self.geo_entetes.pl_mas, PanneauId::Playlist),
-                ];
-                for (zd, zm, pid) in entetes {
-                    if zd.contient(x, y) {
-                        self.reglages.panneaux.basculer_detachement(pid);
+                // Séparateur redimensionnable entre la colonne principale et la colonne droite
+                if self.geo_entetes.separateur_colonnes.l > 0.0
+                    && self.geo_entetes.separateur_colonnes.contient(x, y)
+                {
+                    self.glisser = Some(GlisserActif::SeparateurColonnes);
+                    return;
+                }
+
+                // En-têtes des panneaux ancrés : détacher, masquer, ou saisir pour réordonner / déplacer
+                for p in self.geo_entetes.panneaux.clone() {
+                    if p.zone_detacher.contient(x, y) {
+                        self.reglages.panneaux.basculer_detachement(p.id.vers_id());
                         self.planifier_sauvegarde(false);
                         return;
                     }
-                    if zm.contient(x, y) {
-                        self.reglages.panneaux.definir(pid, EtatPanneau::Masque);
+                    if p.zone_masquer.contient(x, y) {
+                        self.reglages
+                            .panneaux
+                            .definir(p.id.vers_id(), EtatPanneau::Masque);
                         self.planifier_sauvegarde(false);
+                        return;
+                    }
+                    if p.zone_entete.contient(x, y) {
+                        self.glisser = Some(GlisserActif::PanneauDock {
+                            id: p.id,
+                            depart: [x, y],
+                            depuis_onglet: false,
+                            actif: false,
+                        });
                         return;
                     }
                 }
@@ -4617,8 +5428,8 @@ impl Application for BinampApp {
                     self.planifier_sauvegarde(false);
                     return;
                 }
-                if self.geo_transport.disque.contient(x, y) {
-                    self.disque.saisir(self.geo_transport.disque.centre, x, y, None);
+                if let Some((bob, geo_d)) = self.geo_transport.disque_sous(x, y) {
+                    self.disque.saisir_bobine(bob, geo_d.centre, x, y, None);
                     self.moteur.regler_vitesse_manuelle(Some(0.0));
                     self.glisser = Some(GlisserActif::Disque);
                     return;
@@ -5094,6 +5905,19 @@ impl Application for BinampApp {
         let survol = self.survol_fille.get(id).copied();
 
         cadre_materiel(image, rep, &self.theme, Zone::new(0.0, 0.0, w, h), self.theme.surface);
+        if let Some(tex_p) = self.synchroniser_texture_papier(toile) {
+            let a = (76.0 * self.reglages.grain_papier.clamp(0.0, 1.0)).round() as u8;
+            peindre_fond_papier(
+                image,
+                rep,
+                Zone::new(1.0, 1.0, (w - 2.0).max(1.0), (h - 2.0).max(1.0)),
+                tex_p,
+                self.theme.mode,
+                self.reglages.grain_papier,
+                a,
+                false,
+            );
+        }
         poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
         let z_ent = Zone::new(0.0, 0.0, w, 28.0);
         let titre_pl_fille;
@@ -5134,9 +5958,18 @@ impl Application for BinampApp {
             etat.reduction_gain_db
         };
 
-        match pid {
+        let menu_ctx_pour_cette_fille = match self.menu_ctx_fille {
+            MenuContextuel::PanneauDock { panneau, .. } => {
+                PanneauContenu::depuis_id(pid) == Some(panneau)
+            }
+            MenuContextuel::PresetsEq { .. } => matches!(pid, PanneauId::Fx | PanneauId::RackEq),
+            _ => false,
+        };
+        let survol_contenu = if menu_ctx_pour_cette_fille { None } else { survol };
+
+        let animer = match pid {
             PanneauId::Visu => {
-                let surv_v = survol.is_some() && !self.menu_visu_fille.ouvert;
+                let surv_v = survol_contenu.is_some() && !self.menu_visu_fille.ouvert;
                 let trame = self.trame_courante();
                 self.visu_fille.avancer_showcase(
                     self.dernier_dt,
@@ -5186,7 +6019,6 @@ impl Application for BinampApp {
                 let trame = self.trame_courante();
                 let eq_courant = self.reglages.eq.clone();
                 let nom_preset = self.nom_preset_eq_courant(&eq_courant);
-                let surv_fx = if self.menu_ctx_fille.est_ouvert() { None } else { survol };
                 self.geo_fille_fx = peindre_panneau_fx(
                     toile,
                     image,
@@ -5201,31 +6033,9 @@ impl Application for BinampApp {
                     Some(&trame),
                     &self.reglages.effets,
                     gr_db,
-                    surv_fx,
+                    survol_contenu,
                     d,
                 );
-                self.geo_menu_ctx_fille = if self.menu_ctx_fille.est_ouvert() {
-                    peindre_menu_contextuel(
-                        toile,
-                        image,
-                        rep,
-                        &self.theme,
-                        Zone::new(0.0, 0.0, w, h),
-                        &mut self.menu_ctx_fille,
-                        self.reglages.glow_disque,
-                        self.reglages.style_disque,
-                        self.a_pochette_courante,
-                        self.reglages.mode_forme_onde,
-                        self.reglages.minutage_restant,
-                        self.reglages.minutage_millisecondes,
-                        &self.reglages.presets_eq,
-                        Some(&nom_preset),
-                        survol,
-                        d,
-                    )
-                } else {
-                    GeometrieMenuContextuel::default()
-                };
                 en_lecture
                     && (self.reglages.racks_fx.egaliseur == AffichageRackFx::Visible
                         || self.reglages.racks_fx.spatial == AffichageRackFx::Visible
@@ -5237,7 +6047,6 @@ impl Application for BinampApp {
                 let trame = self.trame_courante();
                 let eq_courant = self.reglages.eq.clone();
                 let nom_preset = self.nom_preset_eq_courant(&eq_courant);
-                let surv_eq = if self.menu_ctx_fille.est_ouvert() { None } else { survol };
                 self.geo_fille_rack_eq = peindre_rack_fx_seul(
                     toile,
                     image,
@@ -5251,31 +6060,9 @@ impl Application for BinampApp {
                     Some(&trame),
                     &self.reglages.effets,
                     gr_db,
-                    surv_eq,
+                    survol_contenu,
                     d,
                 );
-                self.geo_menu_ctx_fille = if self.menu_ctx_fille.est_ouvert() {
-                    peindre_menu_contextuel(
-                        toile,
-                        image,
-                        rep,
-                        &self.theme,
-                        Zone::new(0.0, 0.0, w, h),
-                        &mut self.menu_ctx_fille,
-                        self.reglages.glow_disque,
-                        self.reglages.style_disque,
-                        self.a_pochette_courante,
-                        self.reglages.mode_forme_onde,
-                        self.reglages.minutage_restant,
-                        self.reglages.minutage_millisecondes,
-                        &self.reglages.presets_eq,
-                        Some(&nom_preset),
-                        survol,
-                        d,
-                    )
-                } else {
-                    GeometrieMenuContextuel::default()
-                };
                 en_lecture
             }
             PanneauId::RackSpatial => {
@@ -5293,7 +6080,7 @@ impl Application for BinampApp {
                     Some(&trame),
                     &self.reglages.effets,
                     gr_db,
-                    survol,
+                    survol_contenu,
                     d,
                 );
                 en_lecture
@@ -5312,7 +6099,7 @@ impl Application for BinampApp {
                     None,
                     &self.reglages.effets,
                     gr_db,
-                    survol,
+                    survol_contenu,
                     d,
                 );
                 self.reglages.effets.compresseur.actif && en_lecture
@@ -5332,7 +6119,7 @@ impl Application for BinampApp {
                     Some(&trame),
                     &self.reglages.effets,
                     gr_db,
-                    survol,
+                    survol_contenu,
                     d,
                 );
                 en_lecture
@@ -5346,7 +6133,7 @@ impl Application for BinampApp {
                     corps,
                     &self.playlist,
                     &mut self.playlist_ui,
-                    survol,
+                    survol_contenu,
                     d,
                 );
                 false
@@ -5364,12 +6151,37 @@ impl Application for BinampApp {
                     &mut self.params_ui,
                     &etat_maj,
                     &etat_midi,
-                    survol,
+                    survol_contenu,
                     d,
                 );
                 false
             }
+        };
+
+        if menu_ctx_pour_cette_fille {
+            let nom_preset = self.nom_preset_eq_courant(&self.reglages.eq);
+            self.geo_menu_ctx_fille = peindre_menu_contextuel(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                Zone::new(0.0, 0.0, w, h),
+                &mut self.menu_ctx_fille,
+                self.reglages.glow_disque,
+                self.reglages.style_disque,
+                self.reglages.style_cassette,
+                self.a_pochette_courante,
+                self.reglages.mode_forme_onde,
+                self.reglages.minutage_restant,
+                self.reglages.minutage_millisecondes,
+                &self.reglages.presets_eq,
+                Some(&nom_preset),
+                survol,
+                d,
+            );
         }
+
+        animer
     }
 
     fn evenement_fille(&mut self, id: &str, e: &Evenement) {
@@ -5448,7 +6260,21 @@ impl Application for BinampApp {
                 self.glisser_fille_teinte = false;
             }
             Evenement::Appui { x, y, bouton: Bouton::Droit } => {
+                if let Some(&(z_ent, _, _)) = self.geo_fille_entete.get(id) {
+                    if z_ent.contient(*x, *y) {
+                        if let Some(pc) = PanneauContenu::depuis_id(pid) {
+                            self.menu_visu_fille.fermer();
+                            self.menu_ctx_fille = MenuContextuel::PanneauDock {
+                                ancre: [*x, *y],
+                                panneau: pc,
+                                est_detache: true,
+                            };
+                            return;
+                        }
+                    }
+                }
                 if pid == PanneauId::Visu {
+                    self.menu_ctx_fille.fermer();
                     self.menu_visu_fille.ouvrir(*x, *y);
                 } else if pid == PanneauId::Fx {
                     if let Some(rack_id) = clic_droit_panneau_fx(&self.geo_fille_fx, *x, *y) {
@@ -5464,9 +6290,16 @@ impl Application for BinampApp {
                     self.appliquer_action_menu_visu(act, true);
                     return;
                 }
-                if (pid == PanneauId::Fx || pid == PanneauId::RackEq)
-                    && self.menu_ctx_fille.est_ouvert()
-                {
+                let menu_ctx_pour_cette_fille = match self.menu_ctx_fille {
+                    MenuContextuel::PanneauDock { panneau, .. } => {
+                        PanneauContenu::depuis_id(pid) == Some(panneau)
+                    }
+                    MenuContextuel::PresetsEq { .. } => {
+                        matches!(pid, PanneauId::Fx | PanneauId::RackEq)
+                    }
+                    _ => false,
+                };
+                if menu_ctx_pour_cette_fille {
                     let geo_c = self.geo_menu_ctx_fille.clone();
                     let act = clic_menu_contextuel(&geo_c, &self.menu_ctx_fille, x, y);
                     self.appliquer_action_menu_contextuel(act, true);

@@ -469,6 +469,7 @@ dependencies = [
  "glam",
  "hote",
  "serde",
+ "serde_json",
  "toile",
 ]
 
