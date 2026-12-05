@@ -12,7 +12,7 @@ use crate::disque::{EtatDisque, GeometrieDisque};
 use crate::theme::{melanger, ModeTheme, ThemeBinamp};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
-use toile::{Couleur, Disque, Image, Melange, Toile};
+use toile::{Cadre, Couleur, Disque, Image, Melange, Texture, Toile, Vignette};
 
 /// Finition matérielle de la cassette audio dans le thème Papier.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +297,7 @@ pub fn peindre_cassette(
     titre: &str,
     artiste: &str,
     badge_codec: &str,
+    texture_jaquette: Option<Texture>,
     survol: Option<[f32; 2]>,
     densite: f32,
 ) -> GeometrieCassette {
@@ -428,7 +429,8 @@ pub fn peindre_cassette(
         1.1,
     );
 
-    // 3. Étiquette papier adhésive opaque (avec bandeau d'accent Timplanning + titre)
+    // 3. Étiquette papier adhésive (texturée avec la pochette de l'album si disponible,
+    // sinon papier crème vintage ligné) + bandeau d'accent + titre lisible
     let m_et = (cw * 0.068).max(7.0);
     let h_et = if pal.fumee_depolie {
         (ch * 0.27).max(22.0)
@@ -437,20 +439,82 @@ pub fn peindre_cassette(
     };
     let z_et = Zone::new(boite.x + m_et, boite.y + ch * 0.072, cw - 2.0 * m_et, h_et);
     let r_et = (r_coin * 0.65).max(3.5);
-    cadre_arrondi(
-        img,
-        rep,
-        z_et,
-        pal.etiquette_fond,
-        pal.coque_bord.alpha(0.55),
-        0.9,
-        r_et,
-    );
+    let a_jaquette = texture_jaquette.is_some();
+
+    if let Some(tex_jaq) = texture_jaquette {
+        // Recadrage proportionnel centré (sans écraser ni étirer l'image carrée de la pochette)
+        let h_uv = (z_et.h / z_et.l.max(1.0)).clamp(0.18, 1.0);
+        let v0 = (1.0 - h_uv) * 0.5;
+        let v1 = v0 + h_uv;
+        let autour_et = if pal.fumee_depolie {
+            Couleur([66, 60, 54, 255])
+        } else {
+            pal.coque
+        };
+        img.decouper(Some([
+            z_et.x * densite,
+            z_et.y * densite,
+            z_et.l * densite,
+            z_et.h * densite,
+        ]));
+        img.vignette(
+            tex_jaq,
+            Vignette {
+                rect: [z_et.x, z_et.y, z_et.l, z_et.h],
+                uv: [0.0, v0, 1.0, v1],
+                teinte: Couleur([248, 244, 236, 255]),
+                repere: rep,
+                lecture: 0,
+            },
+        );
+        // Léger glaçage papier mat imprimé pour intégrer la pochette à la matière de la cassette
+        rect(img, rep, z_et, Couleur([246, 240, 226, 26]));
+        // Bandeau papier discret sous l'en-tête pour garantir un contraste net du titre sur toute pochette
+        let h_bandeau_tmp = (ch * 0.115).clamp(9.0, 14.0);
+        let z_bande_titre = Zone::new(z_et.x, z_et.y + h_bandeau_tmp + 0.5, z_et.l, 12.5);
+        rect(
+            img,
+            rep,
+            z_bande_titre,
+            Couleur([
+                pal.etiquette_fond.0[0],
+                pal.etiquette_fond.0[1],
+                pal.etiquette_fond.0[2],
+                214,
+            ]),
+        );
+        img.boite(Cadre::coins([z_et.x, z_et.y, z_et.l, z_et.h], r_et, autour_et, rep));
+        img.decouper(None);
+        cadre_arrondi(
+            img,
+            rep,
+            z_et,
+            Couleur::TRANSPARENT,
+            pal.coque_bord.alpha(0.68),
+            0.95,
+            r_et,
+        );
+    } else {
+        cadre_arrondi(
+            img,
+            rep,
+            z_et,
+            pal.etiquette_fond,
+            pal.coque_bord.alpha(0.55),
+            0.9,
+            r_et,
+        );
+    }
 
     // Bande supérieure colorée (couleur d'accent)
     let h_bandeau = (ch * 0.115).clamp(9.0, 14.0);
     let z_bandeau = Zone::new(z_et.x + 1.0, z_et.y + 1.0, z_et.l - 2.0, h_bandeau);
-    rect_arrondi(img, rep, z_bandeau, theme.accent, (r_et - 0.5).max(1.5));
+    let col_bandeau = if a_jaquette {
+        theme.accent.alpha(0.90)
+    } else {
+        theme.accent
+    };
+    rect_arrondi(img, rep, z_bandeau, col_bandeau, (r_et - 0.5).max(1.5));
     rect(
         img,
         rep,
@@ -460,7 +524,7 @@ pub fn peindre_cassette(
             z_bandeau.l,
             z_bandeau.h * 0.5,
         ),
-        theme.accent,
+        col_bandeau,
     );
 
     let c_txt_bandeau = theme.bouton_texte_survol;

@@ -12,12 +12,15 @@ use std::path::{Path, PathBuf};
 /// Dimension fixe (en pixels) des pochettes mises en cache et rendues sur le disque.
 pub const TAILLE_POCHETTE: u32 = 256;
 
-/// Pochette prête à être envoyée sur le GPU en texture RGBA8 circulaire (avec trou central).
+/// Pochette prête à être envoyée sur le GPU :
+/// - `rgba` : version circulaire avec trou central (pour le plateau CD du thème Classique) ;
+/// - `rgba_carre` : version carrée pleine 256×256 (pour la jaquette de la cassette du thème Papier).
 #[derive(Clone, Debug)]
 pub struct PochetteDisque {
     pub largeur: u32,
     pub hauteur: u32,
     pub rgba: Vec<u8>,
+    pub rgba_carre: Vec<u8>,
     pub chemin_cache: PathBuf,
 }
 
@@ -52,7 +55,8 @@ pub fn charger_pochette_disque(chemin_audio: &Path) -> Option<PochetteDisque> {
         let octets_source = fichier_tague
             .as_ref()
             .and_then(extraire_image_embarquee)
-            .or_else(|| chercher_image_dossier(chemin_audio))?;
+            .or_else(|| chercher_image_dossier(chemin_audio))
+            .or_else(|| extraire_image_ffmpeg(chemin_audio))?;
 
         let img = image::load_from_memory(&octets_source).ok()?;
         let carree = preparer_carre_256(&img)?;
@@ -67,16 +71,18 @@ pub fn charger_pochette_disque(chemin_audio: &Path) -> Option<PochetteDisque> {
         rgba = Some(carree.to_rgba8().into_raw());
     }
 
-    let mut pixels = rgba?;
-    if pixels.len() != (TAILLE_POCHETTE * TAILLE_POCHETTE * 4) as usize {
+    let rgba_carre = rgba?;
+    if rgba_carre.len() != (TAILLE_POCHETTE * TAILLE_POCHETTE * 4) as usize {
         return None;
     }
+    let mut pixels = rgba_carre.clone();
     appliquer_masque_cd(&mut pixels, TAILLE_POCHETTE, TAILLE_POCHETTE);
 
     Some(PochetteDisque {
         largeur: TAILLE_POCHETTE,
         hauteur: TAILLE_POCHETTE,
         rgba: pixels,
+        rgba_carre,
         chemin_cache: chemin_cache.unwrap_or_default(),
     })
 }
@@ -161,12 +167,14 @@ pub fn generer_pochette_demo() -> PochetteDisque {
         }
     }
 
+    let rgba_carre = rgba.clone();
     appliquer_masque_cd(&mut rgba, l, h);
 
     PochetteDisque {
         largeur: l,
         hauteur: h,
         rgba,
+        rgba_carre,
         chemin_cache: PathBuf::new(),
     }
 }
@@ -271,15 +279,35 @@ fn choisir_image_tag(tag: &lofty::tag::Tag) -> Option<Vec<u8>> {
     images.first().map(|p| p.data().to_vec())
 }
 
-/// Recherche un fichier image de pochette standard dans le dossier parent du fichier audio.
+/// Recherche un fichier image de pochette dans le dossier parent du fichier audio/vidéo :
+/// 1. même nom de base que la piste (`ma_piste.jpg`, `video.webp`…) ;
+/// 2. noms standards (`cover`, `folder`, `front`, `album`, `artwork`, `disc`, `jacket`, `poster`, `thumb`, `pochette`) ;
+/// 3. repli : première image non triviale du dossier (utile pour les dossiers d'album avec pochette nommée librement).
 fn chercher_image_dossier(chemin_audio: &Path) -> Option<Vec<u8>> {
-    const NOMS_PRIORITAIRES: [&str; 6] = ["cover", "folder", "front", "album", "artwork", "disc"];
+    const NOMS_PRIORITAIRES: [&str; 11] = [
+        "cover",
+        "folder",
+        "front",
+        "album",
+        "artwork",
+        "disc",
+        "jacket",
+        "poster",
+        "thumbnail",
+        "thumb",
+        "pochette",
+    ];
     const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
     let parent = chemin_audio.parent()?;
+    let stem_piste = chemin_audio
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
     let entrees = fs::read_dir(parent).ok()?;
 
     let mut meilleur: Option<(usize, PathBuf)> = None;
+    let mut autres_images: Vec<PathBuf> = Vec::new();
 
     for entree in entrees.flatten() {
         let chemin = entree.path();
@@ -297,22 +325,133 @@ fn chercher_image_dossier(chemin_audio: &Path) -> Option<Vec<u8>> {
             Some(s) => s.to_ascii_lowercase(),
             None => continue,
         };
+        // Rang 0 : image homonyme de la piste/vidéo
+        if stem_piste.as_deref() == Some(stem.as_str()) {
+            return fs::read(chemin).ok();
+        }
         if let Some(rang) = NOMS_PRIORITAIRES.iter().position(|&nom| nom == stem) {
+            let rang_p = rang + 1;
             let remplacer = match meilleur {
                 None => true,
-                Some((meilleur_rang, _)) => rang < meilleur_rang,
+                Some((meilleur_rang, _)) => rang_p < meilleur_rang,
             };
             if remplacer {
-                meilleur = Some((rang, chemin));
-                if rang == 0 {
-                    break;
-                }
+                meilleur = Some((rang_p, chemin));
             }
+        } else if chemin.metadata().map(|m| m.len() >= 1024).unwrap_or(false) {
+            autres_images.push(chemin);
         }
     }
 
-    let (_, chemin_image) = meilleur?;
-    fs::read(chemin_image).ok()
+    if let Some((_, chemin_image)) = meilleur {
+        return fs::read(chemin_image).ok();
+    }
+    if !autres_images.is_empty() {
+        autres_images.sort();
+        return fs::read(&autres_images[0]).ok();
+    }
+    None
+}
+
+/// Extrait via `ffmpeg` (s'il est installé) une image embarquée ou une miniature représentative
+/// d'un conteneur vidéo / média (MP4, MKV, WebM, MOV, AVI, M4A, Opus…).
+fn extraire_image_ffmpeg(chemin_audio: &Path) -> Option<Vec<u8>> {
+    const EXTS_MEDIA: &[&str] = &[
+        "mp4", "m4v", "mkv", "webm", "mov", "avi", "ogv", "wmv", "flv", "mpg", "mpeg", "ts",
+        "m2ts", "mts", "3gp", "m4a", "opus", "ogg",
+    ];
+    let ext = chemin_audio
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())?;
+    if !EXTS_MEDIA.contains(&ext.as_str()) {
+        return None;
+    }
+    let ffmpeg = trouver_ffmpeg_local()?;
+
+    // 1. D'abord chercher une pochette attachée (ex. miniature embarquée MP4/MKV/M4A) ou une image à ~1 s
+    for essais in [
+        &["-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "00:00:01", "-i"][..],
+        &["-nostdin", "-hide_banner", "-loglevel", "error", "-i"][..],
+    ] {
+        let mut cmd = std::process::Command::new(&ffmpeg);
+        cmd.args(essais)
+            .arg(chemin_audio)
+            .args([
+                "-an",
+                "-sn",
+                "-dn",
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "png",
+                "pipe:1",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        if let Ok(out) = cmd.output() {
+            if out.status.success() && out.stdout.len() > 64 {
+                return Some(out.stdout);
+            }
+        }
+    }
+    None
+}
+
+fn trouver_ffmpeg_local() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let bin = "ffmpeg.exe";
+    #[cfg(not(windows))]
+    let bin = "ffmpeg";
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let cand = dir.join(bin);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = dir.join(bin);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let winget = PathBuf::from(&local)
+                .join("Microsoft")
+                .join("WinGet")
+                .join("Links")
+                .join(bin);
+            if winget.is_file() {
+                return Some(winget);
+            }
+        }
+        for d in [
+            r"C:\ffmpeg\bin",
+            r"C:\Program Files\ffmpeg\bin",
+            r"C:\ProgramData\chocolatey\bin",
+        ] {
+            let cand = Path::new(d).join(bin);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
 }
 
 /// Recadre au centre en carré puis redimensionne en 256×256 avec `FilterType::Triangle`.
@@ -376,5 +515,39 @@ fn appliquer_masque_cd(rgba: &mut [u8], largeur: u32, hauteur: u32) {
                 rgba[idx + 3] = a.round().clamp(0.0, 255.0) as u8;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pochette_demo_fournit_disque_et_jaquette_carree() {
+        let p = generer_pochette_demo();
+        assert_eq!(p.largeur, TAILLE_POCHETTE);
+        assert_eq!(p.hauteur, TAILLE_POCHETTE);
+        assert_eq!(p.rgba.len(), (TAILLE_POCHETTE * TAILLE_POCHETTE * 4) as usize);
+        assert_eq!(p.rgba_carre.len(), p.rgba.len());
+        // Coin supérieur gauche : transparent sur le disque CD, opaque sur la jaquette carrée
+        assert_eq!(p.rgba[3], 0);
+        assert_eq!(p.rgba_carre[3], 255);
+    }
+
+    #[test]
+    fn recherche_image_dossier_trouve_homonyme_puis_cover() {
+        let dir = std::env::temp_dir().join(format!("binamp-test-poch-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let piste = dir.join("mon_clip.mp4");
+        let _ = fs::write(&piste, b"fake");
+        let cover = dir.join("cover.png");
+        let _ = fs::write(&cover, b"COVER_BYTES");
+        assert_eq!(chercher_image_dossier(&piste).as_deref(), Some(&b"COVER_BYTES"[..]));
+
+        let homonyme = dir.join("mon_clip.jpg");
+        let _ = fs::write(&homonyme, b"HOMO_BYTES");
+        assert_eq!(chercher_image_dossier(&piste).as_deref(), Some(&b"HOMO_BYTES"[..]));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

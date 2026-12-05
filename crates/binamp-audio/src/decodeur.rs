@@ -148,10 +148,11 @@ pub fn trouver_ffprobe() -> Option<PathBuf> {
     trouver_outil_video("ffprobe")
 }
 
-/// Décodeur audio de repli via `ffmpeg` (lit la piste son de tous les conteneurs : MKV, AVI, WebM, MOV, WMV, TS…).
+/// Décodeur audio de repli via `ffmpeg` (lit la piste son de tous les conteneurs : MP4, MKV, AVI, WebM, MOV, WMV, TS…).
 struct FfmpegAudio {
     ffmpeg: PathBuf,
     chemin: PathBuf,
+    frequence_hz: u32,
     enfant: Option<Child>,
     stdout: Option<ChildStdout>,
     tampon_octets: Vec<u8>,
@@ -162,9 +163,20 @@ struct FfmpegAudio {
 
 impl FfmpegAudio {
     fn ouvrir(chemin: &Path) -> Result<(Self, InfosFlux), ErreurDecodeur> {
+        Self::ouvrir_a(chemin, 48_000, 0.0)
+    }
+
+    fn ouvrir_a(
+        chemin: &Path,
+        frequence_hz: u32,
+        depart_sec: f64,
+    ) -> Result<(Self, InfosFlux), ErreurDecodeur> {
         let ffmpeg = trouver_ffmpeg()
             .ok_or_else(|| ErreurDecodeur::Codec("ffmpeg introuvable pour ce conteneur".into()))?;
-        let duree_sec = sonder_duree_ffprobe(chemin).unwrap_or(0.0);
+        let fs = frequence_hz.clamp(8_000, 192_000);
+        let duree_sec = sonder_duree_ffprobe(chemin)
+            .or_else(|| sonder_duree_ffmpeg(&ffmpeg, chemin))
+            .unwrap_or(0.0);
         let ext = chemin
             .extension()
             .and_then(|e| e.to_str())
@@ -173,6 +185,7 @@ impl FfmpegAudio {
         let mut s = Self {
             ffmpeg,
             chemin: chemin.to_path_buf(),
+            frequence_hz: fs,
             enfant: None,
             stdout: None,
             tampon_octets: vec![0u8; 4096 * 2 * 4],
@@ -180,27 +193,25 @@ impl FfmpegAudio {
             nb_reliquat: 0,
             premier_bloc: None,
         };
-        s.lancer_a(0.0)?;
+        s.aller_a(depart_sec)?;
         // Vérifier que le conteneur possède réellement une piste audio décodable
-        let mut amorce = Vec::new();
-        match s.lire_paquet(&mut amorce)? {
-            Some(_) if !amorce.is_empty() => {
-                s.premier_bloc = Some(amorce);
-            }
-            _ => {
-                s.arreter();
-                return Err(ErreurDecodeur::AucunePiste);
-            }
+        if s.premier_bloc.as_ref().is_none_or(|b| b.is_empty()) {
+            s.arreter();
+            return Err(ErreurDecodeur::AucunePiste);
         }
         let infos = InfosFlux {
             codec: format!("{ext} · FFMPEG"),
-            frequence_hz: 48_000,
+            frequence_hz: fs,
             canaux: 2,
             bits_par_echantillon: Some(32),
             debit_kbps: None,
             duree_sec,
         };
         Ok((s, infos))
+    }
+
+    fn frequence_hz(&self) -> u32 {
+        self.frequence_hz
     }
 
     fn arreter(&mut self) {
@@ -213,22 +224,36 @@ impl FfmpegAudio {
         }
     }
 
-    fn lancer_a(&mut self, secondes: f64) -> Result<(), ErreurDecodeur> {
+    fn lancer_a(&mut self, secondes: f64, seek_apres_entree: bool) -> Result<(), ErreurDecodeur> {
         self.arreter();
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
-        if secondes > 0.05 {
+        let a_seek = secondes > 0.05;
+        if a_seek && !seek_apres_entree {
             cmd.args(["-ss", &format!("{secondes:.3}")]);
         }
-        cmd.arg("-i")
-            .arg(&self.chemin)
-            .args([
-                "-map", "0:a:0", "-vn", "-sn", "-dn", "-f", "f32le", "-ac", "2", "-ar", "48000",
-                "pipe:1",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+        cmd.arg("-i").arg(&self.chemin);
+        if a_seek && seek_apres_entree {
+            cmd.args(["-ss", &format!("{secondes:.3}")]);
+        }
+        let fs_str = self.frequence_hz.to_string();
+        cmd.args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-f",
+            "f32le",
+            "-ac",
+            "2",
+            "-ar",
+            &fs_str,
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -243,6 +268,33 @@ impl FfmpegAudio {
             .ok_or_else(|| ErreurDecodeur::Ouverture("stdout ffmpeg indisponible".into()))?;
         self.enfant = Some(child);
         self.stdout = Some(out);
+        Ok(())
+    }
+
+    /// Positionne `ffmpeg` à `secondes` et amorce immédiatement le premier bloc audio.
+    /// Si le seek rapide avant `-i` échoue ou renvoie un flux vide (MP4 fragmenté Twitter/X,
+    /// edit-list ou timestamps décalés), bascule automatiquement sur le seek exact après `-i`.
+    fn aller_a(&mut self, secondes: f64) -> Result<(), ErreurDecodeur> {
+        let cible = secondes.max(0.0);
+        self.lancer_a(cible, false)?;
+        let mut amorce = Vec::new();
+        if let Ok(Some(_)) = self.lire_paquet(&mut amorce) {
+            if !amorce.is_empty() {
+                self.premier_bloc = Some(amorce);
+                return Ok(());
+            }
+        }
+        if cible > 0.05 {
+            // Repli exact : décodage depuis l'entrée puis coupe à la position voulue
+            self.lancer_a(cible, true)?;
+            amorce.clear();
+            if let Ok(Some(_)) = self.lire_paquet(&mut amorce) {
+                if !amorce.is_empty() {
+                    self.premier_bloc = Some(amorce);
+                    return Ok(());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -347,6 +399,32 @@ fn sonder_duree_ffprobe(chemin: &Path) -> Option<f64> {
     s.trim().parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0)
 }
 
+/// Repli léger si `ffprobe` est absent : extrait `Duration: HH:MM:SS.xx` depuis `ffmpeg -i`.
+fn sonder_duree_ffmpeg(ffmpeg: &Path, chemin: &Path) -> Option<f64> {
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-nostdin", "-hide_banner", "-i"])
+        .arg(chemin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let idx = stderr.find("Duration:")?;
+    let suite = stderr[idx + 9..].trim_start();
+    let brut = suite.split(',').next()?.trim();
+    let mut parts = brut.split(':');
+    let h: f64 = parts.next()?.parse().ok()?;
+    let m: f64 = parts.next()?.parse().ok()?;
+    let s: f64 = parts.next()?.parse().ok()?;
+    let total = h * 3600.0 + m * 60.0 + s;
+    (total.is_finite() && total > 0.0).then_some(total)
+}
+
 /// Vrai si l'extension correspond à un conteneur vidéo (dont Binamp lit la piste audio).
 pub fn est_conteneur_video(chemin: &Path) -> bool {
     const EXTS: &[&str] = &[
@@ -376,6 +454,8 @@ pub struct DecodeurAudio {
     backend: BackendDecodeur,
     infos: InfosFlux,
     position_sec: f64,
+    chemin: Option<PathBuf>,
+    amorce_symphonia: Option<Vec<f32>>,
 }
 
 /// Source fichier tamponnée (64 Kio) pour éviter les micro-blocages d'I/O disque.
@@ -408,6 +488,43 @@ impl MediaSource for SourceFichier {
 
 impl DecodeurAudio {
     pub fn ouvrir(chemin: &Path) -> Result<Self, ErreurDecodeur> {
+        let est_video = est_conteneur_video(chemin);
+
+        // Pour les conteneurs vidéo (MP4 Twitter/X, MOV, MKV, WebM, M4V…), privilégier les décodeurs
+        // vidéo natifs (Media Foundation sous Windows, ffmpeg ailleurs) dont le seek sur pistes
+        // entrelacées / MP4 fragmentés / edit-lists est nettement plus fiable que Symphonia.
+        if est_video {
+            #[cfg(windows)]
+            match crate::decodeur_mf::MfAudio::ouvrir(chemin) {
+                Ok((mf, infos)) => {
+                    return Ok(Self {
+                        backend: BackendDecodeur::MediaFoundation(mf),
+                        infos,
+                        position_sec: 0.0,
+                        chemin: Some(chemin.to_path_buf()),
+                        amorce_symphonia: None,
+                    });
+                }
+                Err(ErreurDecodeur::AucunePiste) => return Err(ErreurDecodeur::AucunePiste),
+                Err(_) => {}
+            }
+            if trouver_ffmpeg().is_some() {
+                match FfmpegAudio::ouvrir(chemin) {
+                    Ok((ff, infos)) => {
+                        return Ok(Self {
+                            backend: BackendDecodeur::Ffmpeg(ff),
+                            infos,
+                            position_sec: 0.0,
+                            chemin: Some(chemin.to_path_buf()),
+                            amorce_symphonia: None,
+                        });
+                    }
+                    Err(ErreurDecodeur::AucunePiste) => return Err(ErreurDecodeur::AucunePiste),
+                    Err(_) => {}
+                }
+            }
+        }
+
         let fichier = File::open(chemin).map_err(|e| ErreurDecodeur::Ouverture(e.to_string()))?;
         let taille_octets = fichier.metadata().map(|m| m.len()).unwrap_or(0);
         let source = SourceFichier {
@@ -423,7 +540,10 @@ impl DecodeurAudio {
         }
 
         match Self::ouvrir_depuis_flux(mss, &indice, taille_octets, ext) {
-            Ok(dec) => Ok(dec),
+            Ok(mut dec) => {
+                dec.chemin = Some(chemin.to_path_buf());
+                Ok(dec)
+            }
             Err(err_symphonia) => {
                 // Sous Windows : repli natif Media Foundation (zéro dépendance externe) avant ffmpeg
                 #[cfg(windows)]
@@ -433,6 +553,8 @@ impl DecodeurAudio {
                             backend: BackendDecodeur::MediaFoundation(mf),
                             infos,
                             position_sec: 0.0,
+                            chemin: Some(chemin.to_path_buf()),
+                            amorce_symphonia: None,
                         });
                     }
                     Err(e) => Some(e),
@@ -443,6 +565,8 @@ impl DecodeurAudio {
                         backend: BackendDecodeur::Ffmpeg(ff),
                         infos,
                         position_sec: 0.0,
+                        chemin: Some(chemin.to_path_buf()),
+                        amorce_symphonia: None,
                     }),
                     Err(ErreurDecodeur::AucunePiste) => Err(ErreurDecodeur::AucunePiste),
                     Err(err_ff) => {
@@ -451,7 +575,7 @@ impl DecodeurAudio {
                             if matches!(e_mf, ErreurDecodeur::AucunePiste) {
                                 return Err(ErreurDecodeur::AucunePiste);
                             }
-                            if est_conteneur_video(chemin) {
+                            if est_video {
                                 return Err(ErreurDecodeur::Codec(
                                     "codec audio non pris en charge par Windows (installez ffmpeg pour AC-3, DTS ou Opus)"
                                         .into(),
@@ -459,7 +583,7 @@ impl DecodeurAudio {
                             }
                             return Err(e_mf);
                         }
-                        if est_conteneur_video(chemin) && trouver_ffmpeg().is_none() {
+                        if est_video && trouver_ffmpeg().is_none() {
                             return Err(err_ff);
                         }
                         Err(err_symphonia)
@@ -583,6 +707,8 @@ impl DecodeurAudio {
                 duree_sec,
             },
             position_sec: 0.0,
+            chemin: None,
+            amorce_symphonia: None,
         })
     }
 
@@ -596,18 +722,24 @@ impl DecodeurAudio {
 
     /// Déplace la tête de lecture à la position demandée (en secondes).
     pub fn aller_a(&mut self, secondes: f64) -> Result<f64, ErreurDecodeur> {
-        let cible = secondes.clamp(0.0, self.infos.duree_sec.max(secondes.max(0.0)));
+        self.amorce_symphonia = None;
+        let cible = if self.infos.duree_sec > 0.25 {
+            secondes.clamp(0.0, (self.infos.duree_sec - 0.15).max(0.0))
+        } else {
+            secondes.max(0.0)
+        };
+        let mut echec_symphonia: Option<ErreurDecodeur> = None;
         match &mut self.backend {
             #[cfg(windows)]
             BackendDecodeur::MediaFoundation(mf) => {
                 mf.aller_a(cible)?;
                 self.position_sec = cible;
-                Ok(cible)
+                return Ok(cible);
             }
             BackendDecodeur::Ffmpeg(ff) => {
-                ff.lancer_a(cible)?;
+                ff.aller_a(cible)?;
                 self.position_sec = cible;
-                Ok(cible)
+                return Ok(cible);
             }
             BackendDecodeur::Symphonia {
                 format,
@@ -618,34 +750,85 @@ impl DecodeurAudio {
             } => {
                 let sec = cible.trunc() as u64;
                 let frac = cible - sec as f64;
-                let res = format.seek(
-                    SeekMode::Accurate,
-                    SeekTo::Time {
-                        time: Time::new(sec, frac),
-                        track_id: Some(*id_piste),
-                    },
-                );
+                let res = format
+                    .seek(
+                        SeekMode::Accurate,
+                        SeekTo::Time {
+                            time: Time::new(sec, frac),
+                            track_id: Some(*id_piste),
+                        },
+                    )
+                    .or_else(|_| {
+                        format.seek(
+                            SeekMode::Coarse,
+                            SeekTo::Time {
+                                time: Time::new(sec, frac),
+                                track_id: Some(*id_piste),
+                            },
+                        )
+                    });
                 match res {
                     Ok(ts) => {
                         decodeur.reset();
                         if let Some(tb) = *base_temps {
                             let t = tb.calc_time(ts.actual_ts);
-                            self.position_sec = t.seconds as f64 + t.frac;
+                            let pos = t.seconds as f64 + t.frac;
+                            self.position_sec = if pos.is_finite() && pos >= 0.0 {
+                                pos
+                            } else {
+                                cible
+                            };
                         } else {
                             self.position_sec = cible;
                         }
-                        Ok(self.position_sec)
                     }
-                    Err(e) => Err(ErreurDecodeur::Decodage(e.to_string())),
+                    Err(e) => {
+                        echec_symphonia = Some(ErreurDecodeur::Decodage(e.to_string()));
+                    }
                 }
             }
         }
+
+        // Vérifier que Symphonia produit bien un paquet valide après le seek (certains MP4/fMP4
+        // retournent Ok sur seek puis échouent ou renvoient EOF immédiatement au paquet suivant).
+        if echec_symphonia.is_none() {
+            let mut amorce = Vec::new();
+            match self.lire_paquet_stereo(&mut amorce) {
+                Ok(Some(n)) if n > 0 => {
+                    self.amorce_symphonia = Some(amorce);
+                    return Ok(self.position_sec);
+                }
+                Ok(_) if self.infos.duree_sec > 0.5 && cible < self.infos.duree_sec - 0.5 => {
+                    echec_symphonia = Some(ErreurDecodeur::Decodage(
+                        "fin de flux prématurée après seek Symphonia".into(),
+                    ));
+                }
+                Ok(_) => return Ok(self.position_sec),
+                Err(e) => echec_symphonia = Some(e),
+            }
+        }
+
+        // Repli transparent vers ffmpeg à la même fréquence d'échantillonnage (zéro coupure du flux audio)
+        if let Some(ref chemin) = self.chemin {
+            let fs = self.infos.frequence_hz.max(8_000);
+            if let Ok((ff, _)) = FfmpegAudio::ouvrir_a(chemin, fs, cible) {
+                self.backend = BackendDecodeur::Ffmpeg(ff);
+                self.position_sec = cible;
+                return Ok(cible);
+            }
+        }
+
+        Err(echec_symphonia.unwrap_or_else(|| ErreurDecodeur::Decodage("échec du repositionnement".into())))
     }
 
     /// Lit le prochain paquet et écrit les échantillons stéréo entrelacés dans `sortie`.
     /// Retourne `Ok(None)` à la fin de la piste.
     pub fn lire_paquet_stereo(&mut self, sortie: &mut Vec<f32>) -> Result<Option<usize>, ErreurDecodeur> {
         sortie.clear();
+        if let Some(amorce) = self.amorce_symphonia.take() {
+            *sortie = amorce;
+            return Ok(Some(sortie.len()));
+        }
         match &mut self.backend {
             #[cfg(windows)]
             BackendDecodeur::MediaFoundation(mf) => {
@@ -665,7 +848,7 @@ impl DecodeurAudio {
             BackendDecodeur::Ffmpeg(ff) => {
                 let res = ff.lire_paquet(sortie)?;
                 if let Some(n) = res {
-                    self.position_sec += (n / 2) as f64 / 48_000.0;
+                    self.position_sec += (n / 2) as f64 / ff.frequence_hz().max(1) as f64;
                 }
                 Ok(res)
             }
@@ -951,6 +1134,80 @@ mod tests {
                 matches!(res, Err(ErreurDecodeur::AucunePiste)),
                 "Une vidéo sans piste audio doit renvoyer AucunePiste"
             );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seek_video_mp4_standard_et_fragmente_twitter() {
+        let Some(ffmpeg) = trouver_ffmpeg() else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("binamp-test-seek-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        let mp4_std = dir.join("clip_std.mp4");
+        let mp4_frag = dir.join("clip_twitter_frag.mp4");
+
+        let st_std = Command::new(&ffmpeg)
+            .args([
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=128x128:d=6:r=24",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+                "-c:v", "mpeg4", "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart",
+            ])
+            .arg(&mp4_std)
+            .status();
+
+        let st_frag = Command::new(&ffmpeg)
+            .args([
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=128x128:d=6:r=24",
+                "-f", "lavfi", "-i", "sine=frequency=523.25:duration=6",
+                "-c:v", "mpeg4", "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+            ])
+            .arg(&mp4_frag)
+            .status();
+
+        for (label, chemin, ok) in [
+            ("MP4 standard", &mp4_std, st_std.is_ok_and(|s| s.success())),
+            ("MP4 fragmenté", &mp4_frag, st_frag.is_ok_and(|s| s.success())),
+        ] {
+            if !ok {
+                continue;
+            }
+            let mut dec = DecodeurAudio::ouvrir(chemin)
+                .unwrap_or_else(|e| panic!("Ouverture {label} échouée : {e}"));
+            assert!(
+                dec.infos().duree_sec > 4.5,
+                "Durée {label} invalide : {}",
+                dec.infos().duree_sec
+            );
+
+            let mut buf = Vec::new();
+            for cible in [2.5, 4.8, 0.6, 5.95, 1.2, 0.0] {
+                let pos = dec
+                    .aller_a(cible)
+                    .unwrap_or_else(|e| panic!("Seek {label} à {cible}s échoué : {e}"));
+                assert!(pos >= 0.0 && pos <= dec.infos().duree_sec + 0.1);
+                let mut echantillons = 0usize;
+                for _ in 0..4 {
+                    match dec
+                        .lire_paquet_stereo(&mut buf)
+                        .unwrap_or_else(|e| panic!("Lecture après seek {label} à {cible}s : {e}"))
+                    {
+                        Some(n) => echantillons += n,
+                        None => break,
+                    }
+                }
+                assert!(
+                    echantillons > 2000,
+                    "{label} à {cible}s : flux audio trop court après seek ({echantillons} éch.)"
+                );
+            }
         }
 
         let _ = std::fs::remove_dir_all(&dir);

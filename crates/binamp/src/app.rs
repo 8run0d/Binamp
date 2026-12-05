@@ -248,6 +248,7 @@ pub struct BinampApp {
     presse_papiers: Option<Box<dyn PressePapiers>>,
     // Cache GPU unique pour la pochette d'album circulaire du disque
     texture_pochette: Option<Texture>,
+    texture_pochette_carree: Option<Texture>,
     a_pochette_courante: bool,
     pochette_chemin: Option<PathBuf>,
     // Cache GPU des 3 textures papier (pâte + relief vélin + relief toilé, thème Papier)
@@ -596,6 +597,7 @@ impl BinampApp {
             message_statut: None,
             presse_papiers: None,
             texture_pochette: None,
+            texture_pochette_carree: None,
             a_pochette_courante: false,
             pochette_chemin: None,
             textures_papier: None,
@@ -1840,6 +1842,20 @@ impl BinampApp {
                     }
                 };
                 toile.ecrire_texture(tex, [0, 0, poch.largeur, poch.hauteur], &poch.rgba);
+                let tex_c = match self.texture_pochette_carree {
+                    Some(t) => t,
+                    None => {
+                        let t = toile.creer_texture(
+                            poch.largeur,
+                            poch.hauteur,
+                            FormatTexture::Couleur,
+                            false,
+                        );
+                        self.texture_pochette_carree = Some(t);
+                        t
+                    }
+                };
+                toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
                 self.a_pochette_courante = true;
             }
             return;
@@ -1870,6 +1886,20 @@ impl BinampApp {
                 }
             };
             toile.ecrire_texture(tex, [0, 0, poch.largeur, poch.hauteur], &poch.rgba);
+            let tex_c = match self.texture_pochette_carree {
+                Some(t) => t,
+                None => {
+                    let t = toile.creer_texture(
+                        poch.largeur,
+                        poch.hauteur,
+                        FormatTexture::Couleur,
+                        false,
+                    );
+                    self.texture_pochette_carree = Some(t);
+                    t
+                }
+            };
+            toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
             self.a_pochette_courante = true;
         }
     }
@@ -1901,6 +1931,11 @@ impl BinampApp {
             glow_rotation: self.reglages.glow_disque,
             texture_pochette: if self.a_pochette_courante {
                 self.texture_pochette
+            } else {
+                None
+            },
+            texture_jaquette: if self.a_pochette_courante {
+                self.texture_pochette_carree
             } else {
                 None
             },

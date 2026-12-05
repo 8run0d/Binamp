@@ -54,7 +54,10 @@ impl StyleDisque {
 pub struct OptionsDisque {
     pub style: StyleDisque,
     pub glow_rotation: bool,
+    /// Texture circulaire avec trou central (plateau CD du thème Classique).
     pub texture_pochette: Option<Texture>,
+    /// Texture carrée pleine 256×256 (jaquette imprimée de la cassette du thème Papier).
+    pub texture_jaquette: Option<Texture>,
 }
 
 impl Default for OptionsDisque {
@@ -63,6 +66,7 @@ impl Default for OptionsDisque {
             style: StyleDisque::AlbumAuto,
             glow_rotation: true,
             texture_pochette: None,
+            texture_jaquette: None,
         }
     }
 }

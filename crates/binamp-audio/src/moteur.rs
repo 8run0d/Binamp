@@ -1354,9 +1354,22 @@ fn boucle_decodeur(
             underflows_flux.store(f.underflows(), Ordering::Relaxed);
         }
 
-        // Traiter toutes les commandes en attente
+        // Traiter toutes les commandes en attente (en fusionnant les AllerA / ReculerVers consécutifs
+        // lors d'un glisser rapide sur la barre de transport pour éviter une tempête de seeks).
         let mut quitter = false;
+        let mut file_cmds: Vec<CommandeDecode> = Vec::new();
         while let Ok(cmd) = rx.try_recv() {
+            match (&cmd, file_cmds.last_mut()) {
+                (CommandeDecode::AllerA(s), Some(CommandeDecode::AllerA(prev))) => {
+                    *prev = *s;
+                }
+                (CommandeDecode::ReculerVers(s), Some(CommandeDecode::ReculerVers(prev))) => {
+                    *prev = *s;
+                }
+                _ => file_cmds.push(cmd),
+            }
+        }
+        for cmd in file_cmds {
             match cmd {
                 CommandeDecode::Quitter => {
                     quitter = true;
@@ -1513,23 +1526,62 @@ fn boucle_decodeur(
                     }
                 }
                 CommandeDecode::AllerA(sec) => {
-                    if let Some(ref mut dec) = decodeur {
-                        if let Some(ref f) = flux {
-                            f.vider();
+                    let resultat_seek = if let Some(ref mut dec) = decodeur {
+                        match dec.aller_a(sec) {
+                            Ok(pos) => Some(pos),
+                            Err(_) => {
+                                // Repli : réouvrir proprement le fichier à la position demandée
+                                if let Some(ref p) = chemin_courant {
+                                    if let Ok(mut neuf) = DecodeurAudio::ouvrir(p) {
+                                        if let Ok(pos) = neuf.aller_a(sec) {
+                                            let fs = neuf.infos().frequence_hz.max(8_000);
+                                            *dec = neuf;
+                                            assurer_flux(fs, &mut flux, &mut fs_courante);
+                                            Some(pos)
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                }
+                            }
                         }
+                    } else if let Some(ref p) = chemin_courant {
+                        if let Ok(mut neuf) = DecodeurAudio::ouvrir(p) {
+                            if let Ok(pos) = neuf.aller_a(sec) {
+                                let fs = neuf.infos().frequence_hz.max(8_000);
+                                decodeur = Some(neuf);
+                                assurer_flux(fs, &mut flux, &mut fs_courante);
+                                Some(pos)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    if let (Some(pos), Some(ref mut dec)) = (resultat_seek, decodeur.as_mut()) {
                         anneau.debut_bascule();
                         reste_paquet.clear();
                         offset_reste = 0;
-                        if let Ok(pos) = dec.aller_a(sec) {
-                            let trame = (pos * fs_courante as f64).round().max(0.0) as u64;
-                            anneau.raz_a(trame);
-                            pre_remplir(dec, &anneau, &mut paquet_stereo, fs_courante as u64 / 2);
-                            let _ = tx_rt.send(CommandeRt::SauterA {
-                                trame_depart: trame,
-                            });
-                            if let Ok(mut e) = etat_partage.lock() {
-                                e.position_sec = pos;
-                            }
+                        let trame = (pos * fs_courante as f64).round().max(0.0) as u64;
+                        anneau.raz_a(trame);
+                        pre_remplir(dec, &anneau, &mut paquet_stereo, fs_courante as u64 / 2);
+                        if let Some(ref f) = flux {
+                            f.vider();
+                        }
+                        let _ = tx_rt.send(CommandeRt::SauterA {
+                            trame_depart: trame,
+                        });
+                        if let Ok(mut e) = etat_partage.lock() {
+                            e.position_sec = pos;
+                            e.erreur = None;
                         }
                         anneau.fin_bascule();
                         notifier_ui();

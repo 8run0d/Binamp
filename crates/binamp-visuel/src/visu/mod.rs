@@ -29,11 +29,11 @@ pub use jauges::{
 pub use palette::{CouleursVisu, PaletteVisu};
 pub use spectro::SpectrogrammeGpu;
 
-use crate::dessin::{cadre_theme, rect, texte, texte_droite, Zone};
+use crate::dessin::{cadre, cadre_arrondi, rect_arrondi, texte, texte_droite, Zone};
 use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use binamp_audio::TrameAnalyse;
 use serde::{Deserialize, Serialize};
-use toile::{Couleur, Image, Toile};
+use toile::{Cadre, Couleur, Image, Toile};
 
 /// Catégorie thématique pour la liste scrollable du menu contextuel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -546,12 +546,20 @@ pub fn peindre_module_visu(
     };
     geo.zone_ecran = z_ecran;
 
-    peindre_visualiseur(
+    let rayon_coins = if plein_ecran {
+        0.0
+    } else {
+        theme.rayon_boite(z_ecran.l, z_ecran.h, 16.0)
+    };
+
+    peindre_visualiseur_interne(
         toile,
         img,
         rep,
         theme,
         z_ecran,
+        rayon_coins,
+        !plein_ecran,
         mode,
         palette,
         trame,
@@ -563,7 +571,13 @@ pub fn peindre_module_visu(
     let alpha_voile = etat.opacite_voile_transition();
     if alpha_voile > 0.005 {
         let c = palette.couleurs(theme);
-        rect(img, rep, z_ecran, c.fond.alpha(alpha_voile.clamp(0.0, 1.0)));
+        rect_arrondi(
+            img,
+            rep,
+            z_ecran,
+            c.fond.alpha(alpha_voile.clamp(0.0, 1.0)),
+            rayon_coins,
+        );
     }
 
     // HUD discret optionnel (surimpression légère façon ESV)
@@ -580,7 +594,7 @@ pub fn peindre_module_visu(
             ModeRotationVisu::Fixe => "FIXE".into(),
         };
 
-        let y_hud = z_ecran.bas() - 18.0;
+        let y_hud = z_ecran.bas() - if rayon_coins > 0.5 { 20.0 } else { 18.0 };
         let est_clair = theme.mode == ModeTheme::Clair;
         let col_hud = if est_clair {
             theme
@@ -631,6 +645,7 @@ pub fn peindre_module_visu(
             } else {
                 mode_lbl
             };
+            let retrait_d = if rayon_coins > 0.5 { 16.0 } else { 10.0 };
             texte_droite(
                 toile,
                 img,
@@ -640,7 +655,7 @@ pub fn peindre_module_visu(
                 8.5,
                 500.0,
                 Zone::new(z_ecran.x, y_hud, z_ecran.l, 14.0),
-                10.0,
+                retrait_d,
                 col_hud,
                 densite,
             );
@@ -664,14 +679,50 @@ pub fn peindre_visualiseur(
     etat: &mut EtatVisualiseur,
     densite: f32,
 ) {
+    let rayon = theme.rayon_boite(z.l, z.h, 16.0);
+    peindre_visualiseur_interne(
+        toile, img, rep, theme, z, rayon, true, mode, palette, trame, etat, densite,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_visualiseur_interne(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    rayon_coins: f32,
+    avec_bordure: bool,
+    mode: ModeVisualiseur,
+    palette: PaletteVisu,
+    trame: &TrameAnalyse,
+    etat: &mut EtatVisualiseur,
+    densite: f32,
+) {
     if z.l < 24.0 || z.h < 24.0 {
         return;
     }
 
     let c = palette.couleurs(theme);
-    cadre_theme(img, rep, theme, z, c.fond, theme.bord, 1.0, 16.0);
+    let r = rayon_coins.min(z.l * 0.5).min(z.h * 0.5).max(0.0);
+    if r > 0.5 {
+        rect_arrondi(img, rep, z, c.fond, r);
+    } else if avec_bordure {
+        cadre(img, rep, z, c.fond, theme.bord, 1.0);
+    } else {
+        rect_arrondi(img, rep, z, c.fond, 0.0);
+    }
 
-    let inner = z.retrait(1.0);
+    // Découpage strict sur la zone : aucun trait, particule ou fond carré ne déborde
+    img.decouper(Some([
+        z.x * densite,
+        z.y * densite,
+        z.l * densite,
+        z.h * densite,
+    ]));
+
+    let inner = if avec_bordure { z.retrait(1.0) } else { z };
     match mode {
         ModeVisualiseur::Constellation => {
             constellation::peindre(
@@ -815,6 +866,20 @@ pub fn peindre_visualiseur(
         }
         ModeVisualiseur::Oscilloscope => {
             oscillo::peindre(toile, img, rep, theme, &c, inner, trame, densite);
+        }
+    }
+
+    // Arrondir proprement les 4 coins (anti-aliasé GPU) pour tous les moteurs (y compris spectrogramme GPU)
+    if r > 0.5 {
+        img.boite(Cadre::coins([z.x, z.y, z.l, z.h], r, theme.surface, rep));
+    }
+    img.decouper(None);
+
+    if avec_bordure {
+        if r > 0.5 {
+            cadre_arrondi(img, rep, z, Couleur::TRANSPARENT, theme.bord, 1.15, r);
+        } else {
+            cadre(img, rep, z, Couleur::TRANSPARENT, theme.bord, 1.0);
         }
     }
 }

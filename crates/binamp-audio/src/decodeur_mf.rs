@@ -7,7 +7,7 @@
 use crate::decodeur::{downmixer_trame_vers_stereo, ErreurDecodeur, InfosFlux};
 use std::mem::ManuallyDrop;
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::core::{GUID, PCWSTR};
 use windows::Win32::Media::MediaFoundation::{
     IMFSourceReader, MFAudioFormat_Float, MFCreateMediaType, MFCreateSourceReaderFromURL,
@@ -28,6 +28,7 @@ const FLUX_AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const FLUX_SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 
 pub struct MfAudio {
+    chemin: PathBuf,
     lecteur: IMFSourceReader,
     canaux: u16,
     frequence_hz: u32,
@@ -125,6 +126,7 @@ impl MfAudio {
 
             Ok((
                 Self {
+                    chemin: chemin.to_path_buf(),
                     lecteur,
                     canaux,
                     frequence_hz,
@@ -139,24 +141,37 @@ impl MfAudio {
     }
 
     pub fn aller_a(&mut self, secondes: f64) -> Result<(), ErreurDecodeur> {
-        unsafe {
-            let hns = (secondes.max(0.0) * 10_000_000.0) as i64;
-            let pv = PROPVARIANT {
-                Anonymous: PROPVARIANT_0 {
-                    Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
-                        vt: VT_I8,
-                        wReserved1: 0,
-                        wReserved2: 0,
-                        wReserved3: 0,
-                        Anonymous: PROPVARIANT_0_0_0 { hVal: hns },
-                    }),
-                },
-            };
-            let guid_nul = GUID::zeroed();
-            self.lecteur
-                .SetCurrentPosition(&guid_nul, &pv)
-                .map_err(|e| ErreurDecodeur::Decodage(format!("Seek MF audio : {e}")))
+        let tenter = |lecteur: &IMFSourceReader, sec: f64| -> Result<(), ErreurDecodeur> {
+            unsafe {
+                // Purger l'état interne du décodeur audio avant repositionnement (essentiel après EOF ou sur MP4 fragmenté)
+                let _ = lecteur.Flush(FLUX_AUDIO);
+                let hns = (sec.max(0.0) * 10_000_000.0) as i64;
+                let pv = PROPVARIANT {
+                    Anonymous: PROPVARIANT_0 {
+                        Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                            vt: VT_I8,
+                            wReserved1: 0,
+                            wReserved2: 0,
+                            wReserved3: 0,
+                            Anonymous: PROPVARIANT_0_0_0 { hVal: hns },
+                        }),
+                    },
+                };
+                let guid_nul = GUID::zeroed();
+                lecteur
+                    .SetCurrentPosition(&guid_nul, &pv)
+                    .map_err(|e| ErreurDecodeur::Decodage(format!("Seek MF audio : {e}")))
+            }
+        };
+
+        if tenter(&self.lecteur, secondes).is_ok() {
+            return Ok(());
         }
+
+        // Repli : réouvrir le lecteur Media Foundation si le reader courant s'est bloqué sur un fragment ou un EOF
+        let (nouveau, _) = Self::ouvrir(&self.chemin)?;
+        *self = nouveau;
+        tenter(&self.lecteur, secondes)
     }
 
     pub fn lire_paquet(&mut self, sortie: &mut Vec<f32>) -> Result<Option<(usize, Option<f64>)>, ErreurDecodeur> {

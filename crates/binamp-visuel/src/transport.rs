@@ -153,6 +153,7 @@ pub fn peindre_transport(
                 d.titre,
                 d.artiste,
                 badge,
+                d.options_disque.texture_jaquette,
                 survol,
                 densite,
             );
