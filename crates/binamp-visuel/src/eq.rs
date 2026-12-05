@@ -1338,8 +1338,11 @@ fn peindre_egaliseur_brik(
     }
 
     // 3. Corps BRIK : [ LED Power à gauche ] [ Fentes noires + Faders cubiques 3D ] [ Gros knob alu PRÉ à droite ]
-    let y_corps = ri.y + h_outils + 7.0;
-    let h_corps = (ri.bas() - y_corps).max(46.0);
+    // Hauteur des fentes plafonnée et centrée verticalement pour garder des proportions naturelles en fenêtre haute
+    let y_corps_brut = ri.y + h_outils + 7.0;
+    let h_corps_brut = (ri.bas() - y_corps_brut).max(46.0);
+    let h_corps = h_corps_brut.min(185.0);
+    let y_corps = y_corps_brut + (h_corps_brut - h_corps) * 0.5;
     let h_lbl_bas = if h_corps >= 76.0 { 22.0 } else { 14.0 };
     let h_fente = (h_corps - h_lbl_bas - 4.0).max(30.0);
 

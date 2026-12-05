@@ -94,9 +94,10 @@ Binamp embarque trois esthétiques radicalement distinctes — et conserve les *
 
 Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapte automatiquement à la taille de la fenêtre** (aucun espace mort, jamais de playlist perdue en mode portrait) et se réorganise à la main :
 
-- **Glisser-déposer** : saisissez l'en-tête d'un panneau (ou son onglet `VISU` / `FX` / `PLAYLIST` en haut) pour le placer au-dessus/en dessous d'un autre, le basculer dans la colonne de droite ou le sortir au bord de la fenêtre pour le détacher.
+- **Glisser-déposer** : saisissez l'en-tête d'un panneau (ou son onglet `VISU` / `FX` / `PLAYLIST` dans la barre `Alt` / `AltGr`) pour le placer au-dessus/en dessous d'un autre, le basculer dans la colonne de droite ou le sortir au bord de la fenêtre pour le détacher.
+- **Sans décorations par défaut (`Alt` / `AltGr`)** : la fenêtre principale et chaque sous-fenêtre détachée masquent leurs barres de titre par défaut pour laisser toute la place au lecteur ; appuyez sur `Alt` ou `AltGr` (configurable dans `Paramètres → Système`) pour les faire apparaître en surimpression, déplacer la fenêtre ou **épingler** une fenêtre détachée au premier plan selon votre choix.
 - **Clic droit sur un en-tête** (fenêtre principale ou détachée) : choisissez l'emplacement exact (*Monter*, *Descendre*, *Sous les contrôles haut/bas*, *À droite*, *Détacher*, *Masquer*).
-- **Séparateur redimensionnable** entre la colonne principale et la colonne droite, et **fenêtres détachées redimensionnables** pour les configurations multi-écrans.
+- **Séparateur redimensionnable** entre la colonne principale et la colonne droite, et **fenêtres détachées redimensionnables** (y compris en mode portrait) pour les configurations multi-écrans.
 
 <table>
   <tr>

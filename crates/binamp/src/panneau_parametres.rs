@@ -8,7 +8,7 @@
 use crate::assignations::{ActionRaccourci, CibleApprentissage, CibleContinueMidi};
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::midi::EtatMidi;
-use crate::reglages::{tsl_vers_rvb, ReglagesBinamp};
+use crate::reglages::{tsl_vers_rvb, ReglagesBinamp, ToucheDecorations};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, lueur_rect, peindre_corps_bouton_hifi, rect,
     rect_theme, texte, texte_centre, tronquer, BudgetGraphique, FichierDeco, FichierTheme,
@@ -84,6 +84,7 @@ pub struct GeometrieParametres {
     pub bouton_raz_controles: Zone,
     // Onglet Système
     pub boutons_playlist_demarrage: [(Zone, bool); 2],
+    pub boutons_touche_deco: [(Zone, ToucheDecorations); 3],
     pub boutons_reseau: [(Zone, bool); 2],
     pub bouton_maj_auto: Zone,
     pub bouton_ignorer_maj: Zone,
@@ -1753,10 +1754,45 @@ fn peindre_onglet_systeme(
     );
     geo.boutons_playlist_demarrage = [(zb_vide, false), (zb_cons, true)];
     geo.bouton_raz_panneaux = zb_raz;
-    cy += 38.0;
+    cy += 36.0;
+
+    // 1 bis. Décorations de fenêtre (masquées par défaut, révélées par Alt / AltGr)
+    texte(
+        toile,
+        img,
+        rep,
+        "DÉCORATIONS DE FENÊTRE (MASQUÉES PAR DÉFAUT · TOUCHE POUR LES MONTRER)",
+        &theme.police_mono,
+        8.6,
+        700.0,
+        inner.x,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 15.0;
+    let w_td = ((inner.l - 12.0) / 3.0).floor().max(76.0);
+    for (idx, td) in ToucheDecorations::TOUS.into_iter().enumerate() {
+        let zt = Zone::new(inner.x + idx as f32 * (w_td + 6.0), cy, w_td, 24.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            zt,
+            td.etiquette(),
+            reglages.touche_decorations == td,
+            sur(zt),
+            true,
+            8.2,
+            densite,
+        );
+        geo.boutons_touche_deco[idx] = (zt, td);
+    }
+    cy += 34.0;
 
     ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
-    cy += 14.0;
+    cy += 12.0;
 
     // 2. Réseau & Mises à jour
     texte(

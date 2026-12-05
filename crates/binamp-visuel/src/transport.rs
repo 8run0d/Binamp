@@ -1595,7 +1595,7 @@ fn peindre_transport_marantz(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // Proportions exactes du Marantz CD 70 : ailes guillochées latérales (~14.5% chacune) + façade centrale flottante (~71%)
-    let w_aile = (fac.l * 0.148).clamp(76.0, 178.0);
+    let w_aile = (fac.l * 0.148).clamp(56.0, 178.0);
     let z_aile_g = Zone::new(fac.x, fac.y, w_aile, fac.h);
     let z_aile_d = Zone::new(fac.droite() - w_aile, fac.y, w_aile, fac.h);
     let z_centre = Zone::new(fac.x + w_aile, fac.y, (fac.l - 2.0 * w_aile).max(120.0), fac.h);
@@ -1799,13 +1799,14 @@ fn peindre_transport_marantz(
     }
 
     // 5. Découpage interne de la façade centrale : [ Boutons gauche | Écran OLED | Boutons droite + Pan ]
-    let marge_lat = (z_centre.l * 0.030).clamp(10.0, 26.0);
+    let marge_lat = (z_centre.l * 0.028).clamp(6.0, 26.0);
     let w_dispo = (z_centre.l - 2.0 * marge_lat).max(100.0);
-    // Largeurs équilibrées : ~24 % gauche (3 boutons), ~46 % écran OLED, ~30 % droite (4 boutons + Pan)
-    let w_gauche = (w_dispo * 0.225).clamp(72.0, 210.0);
-    let w_droite = (w_dispo * 0.275).clamp(96.0, 250.0);
-    let gap_ecran = (w_dispo * 0.022).clamp(8.0, 18.0);
-    let w_ecran = (w_dispo - w_gauche - w_droite - 2.0 * gap_ecran).max(140.0);
+    let gap_ecran = (w_dispo * 0.022).clamp(5.0, 18.0);
+    let w_utile = (w_dispo - 2.0 * gap_ecran).max(80.0);
+    // Largeurs strictement bornées pour ne jamais déborder sur les ailes même en fenêtre étroite
+    let w_gauche = (w_utile * 0.24).clamp(48.0, 210.0).min(w_utile * 0.26);
+    let w_droite = (w_utile * 0.29).clamp(62.0, 250.0).min(w_utile * 0.31);
+    let w_ecran = (w_utile - w_gauche - w_droite).max(64.0);
 
     let x_g = z_centre.x + marge_lat;
     let x_ecran = x_g + w_gauche + gap_ecran;
@@ -1813,8 +1814,10 @@ fn peindre_transport_marantz(
 
     // 5a. Petits boutons ronds à gauche de l'écran (ex. Aléatoire, Répéter, Infos)
     let y_rangee_btn = z_centre.y + fac.h * 0.44;
-    let diam_petit = (fac.h * 0.19).clamp(18.0, 26.0);
     let n_g = disp.commandes_gauche.len().max(1);
+    let n_d_count = disp.commandes_droite.len().max(1);
+    let pas_min = (w_gauche / n_g as f32).min(w_droite / n_d_count as f32);
+    let diam_petit = (fac.h * 0.19).min(pas_min * 0.84).clamp(13.0, 26.0);
     let pas_g = (w_gauche / n_g as f32).min(46.0);
     let x0_g = x_g + (w_gauche - pas_g * n_g as f32) * 0.5 + pas_g * 0.5;
     for (i, &cmd) in disp.commandes_gauche.iter().enumerate() {

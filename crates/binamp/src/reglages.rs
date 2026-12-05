@@ -35,7 +35,7 @@ pub enum EtatPanneau {
     Masque,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PanneauId {
     Visu,
     Fx,
@@ -504,6 +504,27 @@ impl PreferencesTheme {
     }
 }
 
+/// Touche de modification faisant apparaître les décorations de fenêtre (masquées par défaut).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToucheDecorations {
+    Alt,
+    AltGr,
+    #[default]
+    LesDeux,
+}
+
+impl ToucheDecorations {
+    pub const TOUS: [Self; 3] = [Self::Alt, Self::AltGr, Self::LesDeux];
+
+    pub fn etiquette(self) -> &'static str {
+        match self {
+            Self::Alt => "ALT",
+            Self::AltGr => "ALTGR",
+            Self::LesDeux => "ALT / ALTGR",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReglagesBinamp {
     #[serde(default)]
@@ -581,6 +602,12 @@ pub struct ReglagesBinamp {
     pub derniere_verif_maj_sec: u64,
     #[serde(default)]
     pub assignations: TableAssignations,
+    /// Touche faisant apparaître les décorations des fenêtres (masquées par défaut).
+    #[serde(default)]
+    pub touche_decorations: ToucheDecorations,
+    /// Fenêtres détachées explicitement épinglées au premier plan par l'utilisateur (aucune par défaut).
+    #[serde(default)]
+    pub fenetres_epinglees: Vec<PanneauId>,
 }
 
 impl Default for ReglagesBinamp {
@@ -624,11 +651,26 @@ impl Default for ReglagesBinamp {
             ignorer_toutes_maj: false,
             derniere_verif_maj_sec: 0,
             assignations: TableAssignations::default(),
+            touche_decorations: ToucheDecorations::LesDeux,
+            fenetres_epinglees: Vec::new(),
         }
     }
 }
 
 impl ReglagesBinamp {
+    pub fn est_fenetre_epinglee(&self, id: PanneauId) -> bool {
+        self.fenetres_epinglees.contains(&id)
+    }
+
+    pub fn basculer_epingle_fenetre(&mut self, id: PanneauId) -> bool {
+        if let Some(pos) = self.fenetres_epinglees.iter().position(|&p| p == id) {
+            self.fenetres_epinglees.remove(pos);
+            false
+        } else {
+            self.fenetres_epinglees.push(id);
+            true
+        }
+    }
     pub fn theme(&self) -> ThemeBinamp {
         if let Some(ref perso) = self.theme_perso {
             return perso.construire_theme(

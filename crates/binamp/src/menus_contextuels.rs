@@ -21,6 +21,7 @@ pub enum MenuContextuel {
     Disque {
         ancre: [f32; 2],
     },
+    #[allow(dead_code)]
     Cassette {
         ancre: [f32; 2],
     },

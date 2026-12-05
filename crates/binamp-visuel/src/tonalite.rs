@@ -467,13 +467,26 @@ fn peindre_tonalite_rack500(
 
     let ri = Zone::new(z.x + 17.0, z.y + 6.0, (z.l - 34.0).max(96.0), (z.h - 12.0).max(46.0));
     let gap = 6.0;
-    let h_chroma = (ri.h * 0.34).clamp(28.0, 42.0);
-    let h_haut = (ri.h - h_chroma - gap).max(34.0);
-    let w_g = ((ri.l - gap) * 0.50).floor();
-    let w_d = (ri.l - gap - w_g).max(48.0);
-    let z_ton = Zone::new(ri.x, ri.y, w_g, h_haut);
-    let z_note = Zone::new(ri.x + w_g + gap, ri.y, w_d, h_haut);
-    let z_chroma = Zone::new(ri.x, ri.y + h_haut + gap, ri.l, h_chroma);
+    let portrait = ri.l < 290.0 && ri.h >= 150.0;
+    let h_eff = ri.h.min(if portrait { 230.0 } else { 160.0 });
+    let y0 = ri.y + (ri.h - h_eff) * 0.5;
+    let h_chroma = (h_eff * 0.30).clamp(28.0, 42.0);
+    let h_haut = (h_eff - h_chroma - gap).max(34.0);
+    let (z_ton, z_note) = if portrait {
+        let h_bloc = ((h_haut - gap) * 0.5).floor().max(34.0);
+        (
+            Zone::new(ri.x, y0, ri.l, h_bloc),
+            Zone::new(ri.x, y0 + h_bloc + gap, ri.l, (h_haut - gap - h_bloc).max(34.0)),
+        )
+    } else {
+        let w_g = ((ri.l - gap) * 0.50).floor();
+        let w_d = (ri.l - gap - w_g).max(48.0);
+        (
+            Zone::new(ri.x, y0, w_g, h_haut),
+            Zone::new(ri.x + w_g + gap, y0, w_d, h_haut),
+        )
+    };
+    let z_chroma = Zone::new(ri.x, y0 + h_haut + gap, ri.l, h_chroma);
 
     // 1. Fenêtre OLED Tonalité globale + bouton-poussoir rond blanc lumineux RAZ (façon Sound Skulptor)
     cadre_arrondi(

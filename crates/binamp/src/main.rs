@@ -4,6 +4,7 @@
 
 mod app;
 mod assignations;
+mod decorations;
 mod ipc;
 mod maj;
 mod menu_visu;

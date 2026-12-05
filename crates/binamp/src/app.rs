@@ -5,6 +5,7 @@ use crate::assignations::{
     canonique_nommee, canonique_texte, ActionRaccourci, BoutonSourisAssign, CibleApprentissage,
     CibleContinueMidi, Declencheur, SourceContinueMidi,
 };
+use crate::decorations::{CleMod, RegleDecorations};
 use crate::ipc::{self, MessageIpc};
 use crate::maj::{
     horodatage_unix_sec, ouvrir_url_navigateur, telecharger_et_lancer_maj_windows,
@@ -64,8 +65,8 @@ use binamp_visuel::{
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
     demander_fenetre, fenetre_agrandie, Application, Bord, Bouton, Curseur, DemandeFenetre,
-    Evenement, FilleDeclaree, Modificateurs, Nommee, PhaseContact, PressePapiers, Reveil, Taille,
-    ZoneFenetre,
+    Evenement, FilleDeclaree, Modificateurs, Modificatrice, Nommee, PhaseContact, PressePapiers,
+    Reveil, Taille, ZoneFenetre,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -320,7 +321,10 @@ pub struct BinampApp {
     geo_fille_rack_tonalite: GeometrieRackSeul,
     geo_fille_playlist: GeometriePlaylist,
     geo_fille_params: GeometrieParametres,
-    geo_fille_entete: HashMap<String, (Zone, Zone, Zone)>, // (barre_titre, ancrer, fermer)
+    /// Zones d'en-tête en surimpression des fenêtres filles : (barre_titre, epingle, ancrer, fermer).
+    geo_fille_entete: HashMap<String, (Zone, Zone, Zone, Zone)>,
+    decorations: RegleDecorations,
+    mods_courants: Modificateurs,
 
     // Canaux de fond (IPC, MPRIS, sélecteur fichiers, sauvegarde différée)
     sauvegarde: SauvegardeDifferee,
@@ -580,6 +584,8 @@ impl BinampApp {
         let (tx_mpris, rx_mpris) = mpsc::channel();
         let (tx_fichiers, rx_fichiers) = mpsc::channel();
 
+        let touche_deco_init = reglages.touche_decorations;
+
         Self {
             moteur,
             playlist,
@@ -695,6 +701,8 @@ impl BinampApp {
             geo_fille_playlist: GeometriePlaylist::default(),
             geo_fille_params: GeometrieParametres::default(),
             geo_fille_entete: HashMap::new(),
+            decorations: RegleDecorations::new(touche_deco_init),
+            mods_courants: Modificateurs::default(),
             sauvegarde,
             dernier_analyse_active: true,
             rx_ipc,
@@ -3996,6 +4004,15 @@ impl BinampApp {
                 return true;
             }
         }
+        for (zt, td) in geo.boutons_touche_deco {
+            if zt.contient(x, y) {
+                self.reglages.touche_decorations = td;
+                self.decorations.definir_touche(td);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(&format!("DÉCORATIONS : {}", td.etiquette()));
+                return true;
+            }
+        }
         for (zb, autorise) in geo.boutons_reseau {
             if zb.contient(x, y) && !self.etat_maj_courant().est_occupe() {
                 self.reglages.reseau_autorise = autorise;
@@ -4162,6 +4179,31 @@ impl BinampApp {
 }
 
 impl Application for BinampApp {
+    fn modificateurs(&mut self, m: Modificateurs) {
+        self.mods_courants = m;
+    }
+
+    fn modificatrice(&mut self, touche: Modificatrice, appuyee: bool) {
+        let t = self.inst_demarrage.elapsed().as_secs_f64();
+        let cle = CleMod::depuis_hote(touche);
+        if appuyee {
+            let seule = !self.mods_courants.ctrl
+                && !self.mods_courants.maj
+                && !self.mods_courants.logo
+                && (cle == CleMod::Alt || !self.mods_courants.alt);
+            self.decorations.appui(cle, t, seule);
+        } else {
+            self.decorations.relache(cle, t);
+        }
+    }
+
+    fn focus(&mut self, oui: bool) {
+        if !oui {
+            self.mods_courants = Modificateurs::default();
+            self.decorations.cacher();
+        }
+    }
+
     fn fond(&self) -> Couleur {
         self.theme.fond
     }
@@ -4499,23 +4541,15 @@ impl Application for BinampApp {
         }
 
         self.geo_leger = GeometrieLegere::default();
-        self.peindre_barre_superieure(toile, image, rep, w, d);
-        if let Some(jeu) = jeu_papier {
-            peindre_relief_papier(
-                image,
-                rep,
-                Zone::new(0.0, 0.0, w, 34.0),
-                0.0,
-                jeu,
-                NiveauPapier::Section,
-                self.reglages.grain_papier,
-                d,
-            );
+        let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
+        let deco_visibles = self.decorations.visible(t_deco);
+        if !deco_visibles {
+            self.geo_haut = Default::default();
         }
 
         let marge = 12.0;
         let h_pied = 22.0;
-        let y0 = 34.0 + marge;
+        let y0 = marge;
         let h_dispo = (h - y0 - marge - h_pied).max(120.0);
         let w_dispo = (w - 2.0 * marge).max(240.0);
 
@@ -4793,16 +4827,18 @@ impl Application for BinampApp {
                 m.clone()
             } else {
                 format!(
-                    "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {aide_support}",
+                    "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {} BARRE  ·  {aide_support}",
                     if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
-                    etat.underflows
+                    etat.underflows,
+                    self.reglages.touche_decorations.etiquette()
                 )
             }
         } else {
             format!(
-                "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {aide_support}",
+                "SORTIE : {}  ·  {} XRUN  ·  ESPACE LECTURE  ·  {} BARRE  ·  {aide_support}",
                 if backend.is_empty() { "PIPEWIRE RT" } else { &backend },
-                etat.underflows
+                etat.underflows,
+                self.reglages.touche_decorations.etiquette()
             )
         };
         texte(
@@ -5169,16 +5205,44 @@ impl Application for BinampApp {
             );
         }
 
+        // Barre de décorations en surimpression au maintien / bascule Alt ou AltGr (comme Fichiers)
+        if deco_visibles {
+            rect(
+                image,
+                rep,
+                Zone::new(0.0, 34.0, w, 6.0),
+                Couleur([0, 0, 0, 95]),
+            );
+            self.peindre_barre_superieure(toile, image, rep, w, d);
+            if let Some(jeu) = jeu_papier {
+                peindre_relief_papier(
+                    image,
+                    rep,
+                    Zone::new(0.0, 0.0, w, 34.0),
+                    0.0,
+                    jeu,
+                    NiveauPapier::Section,
+                    self.reglages.grain_papier,
+                    d,
+                );
+            }
+        }
+
         // Cadence stricte via `prochaine_image()` + `reprendre()` (sauf si fenêtre fille Visu détachée)
         let _ = self.accum_dt_visu;
         self.visible
-            && (en_lecture_visu || self.visu_ambiance_active())
-            && self.reglages.panneaux.visu == EtatPanneau::Detache
+            && ((en_lecture_visu || self.visu_ambiance_active())
+                && self.reglages.panneaux.visu == EtatPanneau::Detache
+                || self.decorations.en_attente(t_deco))
     }
 
     fn prochaine_image(&self) -> Option<f32> {
         if !self.visible {
             return None;
+        }
+        let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
+        if self.decorations.en_attente(t_deco) {
+            return Some(1.0 / 30.0);
         }
         if self.anim_faders_eq.is_some() {
             return Some(1.0 / 60.0);
@@ -5548,14 +5612,14 @@ impl Application for BinampApp {
                             return;
                         }
                     }
-                    if self.theme.style == StyleTheme::Papier
-                        && self.geo_transport.zone_cassette.contient(x, y)
-                    {
-                        self.menu_visu.fermer();
-                        self.menu_ctx = MenuContextuel::Cassette { ancre: [x, y] };
-                        return;
-                    }
-                    if self.geo_transport.disque.contient(x, y)
+                    // Clic droit sur n'importe quelle décoration de platine (Disque, Cassette ou Lecteur vertical),
+                    // quel que soit le thème actif (Classique, Papier, Hi-Fi)
+                    if self.geo_transport.zone_cassette.contient(x, y)
+                        || self.geo_transport.disque.contient(x, y)
+                        || self
+                            .geo_transport
+                            .disque_secondaire
+                            .is_some_and(|d| d.contient(x, y))
                         || self.geo_leger.disque.contient(x, y)
                     {
                         self.menu_visu.fermer();
@@ -5590,6 +5654,87 @@ impl Application for BinampApp {
             Evenement::Appui { x, y, bouton: Bouton::Gauche } => {
                 let (x, y) = (*x, *y);
                 self.glisser = None;
+                let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
+                let deco_visibles = self.decorations.visible(t_deco);
+
+                // Barre de décorations en surimpression (Alt / AltGr) : prioritaire sur toute la scène tant qu'elle est visible
+                if deco_visibles {
+                    if self.geo_haut.barre.contient(x, y) {
+                        if self.geo_haut.fermer.contient(x, y) {
+                            self.quitter = true;
+                            return;
+                        }
+                        if self.geo_haut.reduire.contient(x, y) {
+                            self.decorations.cacher();
+                            demander_fenetre(DemandeFenetre::Reduire);
+                            return;
+                        }
+                        if self.geo_haut.agrandir.contient(x, y) {
+                            self.decorations.cacher();
+                            demander_fenetre(DemandeFenetre::Agrandir(!fenetre_agrandie()));
+                            return;
+                        }
+                        if self.geo_haut.aide.contient(x, y) {
+                            self.decorations.cacher();
+                            self.modale_aide = !self.modale_aide;
+                            return;
+                        }
+                        if self.geo_haut.leger.contient(x, y) {
+                            self.decorations.cacher();
+                            self.reglages.mode_leger = true;
+                            self.planifier_sauvegarde(false);
+                            return;
+                        }
+                        if self.geo_haut.params.contient(x, y) {
+                            self.decorations.cacher();
+                            self.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
+                            self.planifier_sauvegarde(false);
+                            return;
+                        }
+                        if self.geo_haut.visu.contient(x, y) {
+                            self.glisser = Some(GlisserActif::PanneauDock {
+                                id: PanneauContenu::Visu,
+                                depart: [x, y],
+                                depuis_onglet: true,
+                                actif: false,
+                            });
+                            return;
+                        }
+                        if self.geo_haut.fx.contient(x, y) {
+                            self.glisser = Some(GlisserActif::PanneauDock {
+                                id: PanneauContenu::Fx,
+                                depart: [x, y],
+                                depuis_onglet: true,
+                                actif: false,
+                            });
+                            return;
+                        }
+                        if self.geo_haut.playlist.contient(x, y) {
+                            self.glisser = Some(GlisserActif::PanneauDock {
+                                id: PanneauContenu::Playlist,
+                                depart: [x, y],
+                                depuis_onglet: true,
+                                actif: false,
+                            });
+                            return;
+                        }
+                        let maintenant = Instant::now();
+                        if self
+                            .dernier_clic_barre
+                            .is_some_and(|t| maintenant.duration_since(t).as_millis() < 360)
+                        {
+                            self.dernier_clic_barre = None;
+                            self.decorations.cacher();
+                            demander_fenetre(DemandeFenetre::Agrandir(!fenetre_agrandie()));
+                        } else {
+                            self.dernier_clic_barre = Some(maintenant);
+                            demander_fenetre(DemandeFenetre::Deplacer);
+                        }
+                        return;
+                    } else {
+                        self.decorations.clic_dehors();
+                    }
+                }
 
                 // Redimensionnement par les bords de la fenêtre sans décorations OS (hors boutons de fenêtre)
                 if !self.geo_haut.fermer.contient(x, y)
@@ -6141,6 +6286,12 @@ impl Application for BinampApp {
                 }
             }
             Evenement::Touche { nommee, texte, mods } => {
+                // Échap referme les décorations de fenêtre si elles sont affichées
+                let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
+                if *nommee == Some(Nommee::Echap) && self.decorations.echap(t_deco) {
+                    return;
+                }
+                self.decorations.autre_touche(mods.alt);
                 // Apprentissage clavier actif : Échap annule, toute autre touche s'assigne
                 if let Some(cible) = self.params_ui.apprentissage {
                     if *nommee == Some(Nommee::Echap) {
@@ -6400,7 +6551,7 @@ impl Application for BinampApp {
                     titre: pid.titre_fenetre().into(),
                     taille: pid.taille_defaut(),
                     position: None,
-                    premier_plan: true,
+                    premier_plan: self.reglages.est_fenetre_epinglee(pid),
                 });
             }
         }
@@ -6412,7 +6563,7 @@ impl Application for BinampApp {
                     titre: pid.titre_fenetre().into(),
                     taille: pid.taille_defaut(),
                     position: None,
-                    premier_plan: true,
+                    premier_plan: self.reglages.est_fenetre_epinglee(pid),
                 });
             }
         }
@@ -6438,37 +6589,14 @@ impl Application for BinampApp {
             peindre_fond_alu(image, rep, Zone::new(0.0, 0.0, w, h), jeu_m, self.theme.mode, d);
         }
         poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
-        let z_ent = Zone::new(0.0, 0.0, w, 28.0);
-        let titre_pl_fille;
-        let (code, titre) = match pid {
-            PanneauId::Visu => ("02", "[ VISUALISATION ]"),
-            PanneauId::Fx => ("03", "[ RACK FX ]"),
-            PanneauId::Playlist => {
-                titre_pl_fille = self.titre_entete_playlist();
-                ("04", titre_pl_fille.as_str())
-            }
-            PanneauId::Parametres => ("05", "[ PARAMÈTRES & THÈME ]"),
-            PanneauId::RackEq => ("FX", "[ ÉGALISEUR ]"),
-            PanneauId::RackSpatial => ("FX", "[ IMAGERIE STÉRÉO ]"),
-            PanneauId::RackComp => ("FX", "[ COMPRESSEUR ]"),
-            PanneauId::RackTonalite => ("FX", "[ TONALITÉ ]"),
-        };
-        let (z_ancrer, z_fermer) = entete_panneau(
-            toile,
-            image,
-            rep,
-            &self.theme,
-            z_ent,
-            code,
-            titre,
-            true,
-            survol,
-            d,
-        );
-        self.geo_fille_entete
-            .insert(id.to_string(), (z_ent, z_ancrer, z_fermer));
+        let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
+        let deco_visibles = self.decorations.visible(t_deco);
+        if !deco_visibles {
+            self.geo_fille_entete.remove(id);
+        }
 
-        let corps = Zone::new(0.0, z_ent.bas(), w, (h - z_ent.bas()).max(20.0));
+        // Sans décoration par défaut : le module occupe 100 % de la fenêtre détachée
+        let corps = Zone::new(0.0, 0.0, w, h.max(20.0));
         let etat = self.moteur.etat();
         let en_lecture = etat.etat == EtatLecture::EnLecture || self.demo;
         let gr_db = if self.demo && self.reglages.effets.compresseur.actif {
@@ -6749,7 +6877,64 @@ impl Application for BinampApp {
             );
         }
 
-        animer
+        // Barre de décorations en surimpression sur les sous-fenêtres détachées (Alt / AltGr)
+        if deco_visibles {
+            let z_ent = Zone::new(0.0, 0.0, w, 28.0);
+            rect(image, rep, Zone::new(0.0, 28.0, w, 5.0), Couleur([0, 0, 0, 95]));
+            let titre_pl_fille;
+            let (code, titre) = match pid {
+                PanneauId::Visu => ("02", "[ VISUALISATION ]"),
+                PanneauId::Fx => ("03", "[ RACK FX ]"),
+                PanneauId::Playlist => {
+                    titre_pl_fille = self.titre_entete_playlist();
+                    ("04", titre_pl_fille.as_str())
+                }
+                PanneauId::Parametres => ("05", "[ PARAMÈTRES & THÈME ]"),
+                PanneauId::RackEq => ("FX", "[ ÉGALISEUR ]"),
+                PanneauId::RackSpatial => ("FX", "[ IMAGERIE STÉRÉO ]"),
+                PanneauId::RackComp => ("FX", "[ COMPRESSEUR ]"),
+                PanneauId::RackTonalite => ("FX", "[ TONALITÉ ]"),
+            };
+            let (z_ancrer, z_fermer) = entete_panneau(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                code,
+                titre,
+                true,
+                survol,
+                d,
+            );
+            // Bouton ÉPINGLER au premier plan (choix explicite par fenêtre) juste à gauche de RATTACHER
+            let epingle = self.reglages.est_fenetre_epinglee(pid);
+            let w_pin = 64.0;
+            let z_epingle = Zone::new(
+                (z_ancrer.x - w_pin - 6.0).max(80.0),
+                z_ent.y + 4.0,
+                w_pin,
+                20.0,
+            );
+            let surv_pin = survol.is_some_and(|[px, py]| z_epingle.contient(px, py));
+            bouton_texte(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_epingle,
+                if epingle { "ÉPINGLÉ" } else { "ÉPINGLER" },
+                epingle,
+                surv_pin,
+                true,
+                7.6,
+                d,
+            );
+            self.geo_fille_entete
+                .insert(id.to_string(), (z_ent, z_epingle, z_ancrer, z_fermer));
+        }
+
+        animer || self.decorations.en_attente(t_deco)
     }
 
     fn evenement_fille(&mut self, id: &str, e: &Evenement) {
@@ -6828,7 +7013,7 @@ impl Application for BinampApp {
                 self.glisser_fille_teinte = false;
             }
             Evenement::Appui { x, y, bouton: Bouton::Droit } => {
-                if let Some(&(z_ent, _, _)) = self.geo_fille_entete.get(id) {
+                if let Some(&(z_ent, _, _, _)) = self.geo_fille_entete.get(id) {
                     if z_ent.contient(*x, *y) {
                         if let Some(pc) = PanneauContenu::depuis_id(pid) {
                             self.menu_visu_fille.fermer();
@@ -6873,8 +7058,14 @@ impl Application for BinampApp {
                     self.appliquer_action_menu_contextuel(act, true);
                     return;
                 }
-                if let Some(&(_, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
+                if let Some(&(z_ent, z_epingle, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
+                    if z_epingle.contient(x, y) {
+                        self.reglages.basculer_epingle_fenetre(pid);
+                        self.planifier_sauvegarde(false);
+                        return;
+                    }
                     if z_ancrer.contient(x, y) {
+                        self.decorations.cacher();
                         if let Some(rack) = pid.vers_rack() {
                             self.reglages.racks_fx.definir_affichage(rack, AffichageRackFx::Visible);
                             if self.reglages.panneaux.fx == EtatPanneau::Masque {
@@ -6887,6 +7078,7 @@ impl Application for BinampApp {
                         return;
                     }
                     if z_fermer.contient(x, y) {
+                        self.decorations.cacher();
                         if let Some(rack) = pid.vers_rack() {
                             self.reglages.racks_fx.definir_affichage(rack, AffichageRackFx::Masque);
                         } else {
@@ -6895,6 +7087,11 @@ impl Application for BinampApp {
                         self.planifier_sauvegarde(false);
                         return;
                     }
+                    if !z_ent.contient(x, y) {
+                        self.decorations.clic_dehors();
+                    }
+                } else {
+                    self.decorations.clic_dehors();
                 }
                 match pid {
                     PanneauId::Visu => {
@@ -7072,9 +7269,15 @@ impl Application for BinampApp {
                 }
                 _ => {}
             },
-            Evenement::Touche { nommee, texte, mods }
-                if pid == PanneauId::Fx || pid == PanneauId::RackEq =>
-            {
+            Evenement::Touche { nommee, texte, mods } => {
+                let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
+                if *nommee == Some(Nommee::Echap) && self.decorations.echap(t_deco) {
+                    return;
+                }
+                self.decorations.autre_touche(mods.alt);
+                if !(pid == PanneauId::Fx || pid == PanneauId::RackEq) {
+                    return;
+                }
                 if *nommee == Some(Nommee::Echap) && self.menu_ctx_fille.est_ouvert() {
                     self.menu_ctx_fille.fermer();
                     return;
@@ -7109,16 +7312,19 @@ impl Application for BinampApp {
         let sur_bouton_entete = self
             .geo_fille_entete
             .get(id)
-            .is_some_and(|&(_, z_ancrer, z_fermer)| {
-                z_ancrer.contient(q[0], q[1]) || z_fermer.contient(q[0], q[1])
+            .is_some_and(|&(_, z_epingle, z_ancrer, z_fermer)| {
+                z_epingle.contient(q[0], q[1])
+                    || z_ancrer.contient(q[0], q[1])
+                    || z_fermer.contient(q[0], q[1])
             });
         if !sur_bouton_entete {
             if let Some(bord) = self.bord_redimensionnement_fille(id, q[0], q[1]) {
                 return ZoneFenetre::Bord(bord);
             }
         }
-        if let Some(&(z_ent, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
+        if let Some(&(z_ent, z_epingle, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
             if z_ent.contient(q[0], q[1])
+                && !z_epingle.contient(q[0], q[1])
                 && !z_ancrer.contient(q[0], q[1])
                 && !z_fermer.contient(q[0], q[1])
             {
@@ -7132,8 +7338,8 @@ impl Application for BinampApp {
         let Some(&[x, y]) = self.survol_fille.get(id) else {
             return Curseur::Defaut;
         };
-        if let Some(&(_, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
-            if z_ancrer.contient(x, y) || z_fermer.contient(x, y) {
+        if let Some(&(_, z_epingle, z_ancrer, z_fermer)) = self.geo_fille_entete.get(id) {
+            if z_epingle.contient(x, y) || z_ancrer.contient(x, y) || z_fermer.contient(x, y) {
                 return Curseur::Main;
             }
         }

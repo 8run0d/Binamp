@@ -76,12 +76,14 @@ fn peindre_potentiometre(
     let clair = theme.mode == ModeTheme::Clair;
     let h_lbl = 11.0;
     let h_val = 11.0;
-    let y_lbl = z.y;
-    let y_val = z.bas() - h_val;
-    let zone_cercle_h = (y_val - (y_lbl + h_lbl)).max(16.0);
+    let zone_cercle_h = (z.h - h_lbl - h_val).max(16.0);
     let rayon = ((z.l * 0.44).min(zone_cercle_h * 0.46)).clamp(10.0, 26.0);
+    let r_arc = rayon + 3.2;
     let cx = z.x + z.l * 0.5;
-    let cy = y_lbl + h_lbl + zone_cercle_h * 0.5;
+    let cy = z.y + z.h * 0.5;
+    // Étiquette et valeur ancrées directement au pourtour de l'arc (même en fenêtre haute / portrait)
+    let y_lbl = (cy - r_arc - h_lbl - 2.0).max(z.y);
+    let y_val = (cy + r_arc + 2.0).min(z.bas() - h_val);
 
     // Étiquette supérieure
     texte_centre(
@@ -107,7 +109,6 @@ fn peindre_potentiometre(
     let a_min = 135.0_f32.to_radians();
     let a_span = 270.0_f32.to_radians();
     let n_norm = norm.clamp(0.0, 1.0);
-    let r_arc = rayon + 3.2;
 
     let c_piste = if clair {
         Couleur([115, 118, 126, 150])
@@ -1258,20 +1259,22 @@ fn peindre_knob_pbr(
     }
     let h_lbl = 10.0;
     let h_val = 10.0;
-    let y_lbl = z.y;
-    let y_val = z.bas() - h_val;
-    let h_zone_k = (y_val - (y_lbl + h_lbl)).max(16.0);
+    let h_zone_k = (z.h - h_lbl - h_val).max(16.0);
     let serre = h_zone_k < 36.0;
     let diam = (z.l * 0.86)
         .min(h_zone_k * if serre { 0.76 } else { 0.88 })
         .clamp(20.0, 68.0);
+    let r_pts = diam * 0.46 + if serre { 1.6 } else { 2.6 };
     let cx = z.x + z.l * 0.5;
-    let cy = y_lbl + h_lbl + h_zone_k * 0.5;
+    let cy = z.y + z.h * 0.5;
+    // Libellé et valeur toujours collés directement autour du knob (indépendant de la hauteur de fenêtre)
+    let marge_txt = if serre { 1.5 } else { 3.0 };
+    let y_lbl = (cy - r_pts - h_lbl - marge_txt).max(z.y);
+    let y_val = (cy + r_pts + marge_txt).min(z.bas() - h_val);
 
     // Couronne de points blancs sérigraphiés (style 1176LN / Sound Skulptor), sans toucher les libellés
     let a_min = 135.0_f32.to_radians();
     let a_span = 270.0_f32.to_radians();
-    let r_pts = diam * 0.46 + if serre { 1.6 } else { 2.6 };
     if nb_points >= 3 && diam >= 22.0 {
         for i in 0..nb_points {
             let t = i as f32 / (nb_points - 1) as f32;
@@ -1459,29 +1462,76 @@ fn peindre_compresseur_1176(
         geo.comp_presets[i] = (zp, preset);
     }
 
-    // 3. Corps 1176LN : [ SEUIL | GAIN | ATT/REL | KNEE/MIX | RATIO | VU-MÈTRE AMBRE ]
-    let y_corps = ri.y + h_pre + 5.0;
-    let h_corps = (ri.bas() - y_corps).max(46.0);
-    let tres_compact = ri.l < 380.0;
+    // 3. Corps 1176LN : adaptatif Portrait (3 étages centrés) ou Paysage (façade 19" centrée)
+    let y_corps_brut = ri.y + h_pre + 5.0;
+    let h_corps_brut = (ri.bas() - y_corps_brut).max(46.0);
+    let mode_portrait = ri.h > ri.l * 0.90 || ri.l < 330.0;
 
-    // Largeurs proportionnées fidèles à la silhouette 1176LN
-    let w_vu = (ri.l * if tres_compact { 0.28 } else { 0.26 }).clamp(82.0, 188.0);
-    let w_ratio = (ri.l * 0.085).clamp(28.0, 44.0);
-    let w_rest = (ri.l - w_vu - w_ratio - 14.0).max(120.0);
-    // 2 gros knobs (52 % du restant) + 2 colonnes de petits knobs (48 % du restant)
-    let w_gros = (w_rest * 0.27).clamp(44.0, 96.0);
-    let w_col_petit = ((w_rest - 2.0 * w_gros - 10.0) * 0.5).clamp(32.0, 74.0);
+    let (z_seuil, z_gain, petits_zones, z_ratio, z_vu) = if mode_portrait && h_corps_brut >= 180.0 {
+        // Disposition verticale lisible en mode portrait : VU-mètre haut → SEUIL/GAIN → 4 petits + RATIO
+        let h_tot = h_corps_brut.min(340.0);
+        let y0 = y_corps_brut + (h_corps_brut - h_tot) * 0.5;
+        let w_vu_p = ri.l.min(220.0);
+        let h_vu_p = (h_tot * 0.28).min(w_vu_p * 0.62).clamp(50.0, 96.0);
+        let z_vu = Zone::new(ri.x + (ri.l - w_vu_p) * 0.5, y0, w_vu_p, h_vu_p);
 
-    let x_seuil = ri.x;
-    let x_gain = x_seuil + w_gros + 3.0;
-    let x_col1 = x_gain + w_gros + 5.0;
-    let x_col2 = x_col1 + w_col_petit + 3.0;
-    let x_ratio = (x_col2 + w_col_petit + 5.0).min(ri.droite() - w_vu - w_ratio - 6.0);
-    let x_vu = ri.droite() - w_vu;
+        let y1 = z_vu.bas() + 18.0;
+        let h_gros_p = ((h_tot - h_vu_p - 26.0) * 0.42).clamp(64.0, 100.0);
+        let w_demi = ((ri.l - 8.0) * 0.5).floor();
+        let z_seuil = Zone::new(ri.x, y1, w_demi, h_gros_p);
+        let z_gain = Zone::new(ri.x + w_demi + 8.0, y1, w_demi, h_gros_p);
+
+        let y2 = z_seuil.bas() + 8.0;
+        let h_bas = (y0 + h_tot - y2).clamp(72.0, 128.0);
+        let w_rat = (ri.l * 0.22).clamp(36.0, 56.0);
+        let w_p_tot = (ri.l - w_rat - 8.0).max(80.0);
+        let w_col = ((w_p_tot - 4.0) * 0.5).floor();
+        let h_demi_p = ((h_bas - 4.0) * 0.5).max(34.0);
+        let p_zones = [
+            Zone::new(ri.x, y2, w_col, h_demi_p),
+            Zone::new(ri.x, y2 + h_demi_p + 4.0, w_col, h_demi_p),
+            Zone::new(ri.x + w_col + 4.0, y2, w_col, h_demi_p),
+            Zone::new(ri.x + w_col + 4.0, y2 + h_demi_p + 4.0, w_col, h_demi_p),
+        ];
+        let z_ratio = Zone::new(ri.droite() - w_rat, y2, w_rat, h_bas.min(112.0));
+        (z_seuil, z_gain, p_zones, z_ratio, z_vu)
+    } else {
+        // Disposition rack 19" horizontale (hauteur plafonnée et centrée pour éviter l'étirement)
+        let h_corps = h_corps_brut.min(176.0);
+        let y_corps = y_corps_brut + (h_corps_brut - h_corps) * 0.5;
+        let tres_compact = ri.l < 380.0;
+
+        let w_vu = (ri.l * if tres_compact { 0.28 } else { 0.26 }).clamp(82.0, 188.0);
+        let w_ratio = (ri.l * 0.085).clamp(28.0, 44.0);
+        let w_rest = (ri.l - w_vu - w_ratio - 14.0).max(120.0);
+        let w_gros = (w_rest * 0.27).clamp(44.0, 96.0);
+        let w_col_petit = ((w_rest - 2.0 * w_gros - 10.0) * 0.5).clamp(32.0, 74.0);
+
+        let x_seuil = ri.x;
+        let x_gain = x_seuil + w_gros + 3.0;
+        let x_col1 = x_gain + w_gros + 5.0;
+        let x_col2 = x_col1 + w_col_petit + 3.0;
+        let x_ratio = (x_col2 + w_col_petit + 5.0).min(ri.droite() - w_vu - w_ratio - 6.0);
+        let x_vu = ri.droite() - w_vu;
+
+        let z_seuil = Zone::new(x_seuil, y_corps, w_gros, h_corps);
+        let z_gain = Zone::new(x_gain, y_corps, w_gros, h_corps);
+        let h_demi = ((h_corps - 2.0) * 0.5).max(34.0);
+        let p_zones = [
+            Zone::new(x_col1, y_corps, w_col_petit, h_demi),
+            Zone::new(x_col1, y_corps + h_demi + 2.0, w_col_petit, h_demi),
+            Zone::new(x_col2, y_corps, w_col_petit, h_demi),
+            Zone::new(x_col2, y_corps + h_demi + 2.0, w_col_petit, h_demi),
+        ];
+        let h_rat = h_corps.min(120.0);
+        let z_ratio = Zone::new(x_ratio, y_corps + (h_corps - h_rat) * 0.5, w_ratio, h_rat);
+        let h_vu = (h_corps * 0.78).min(w_vu * 0.66).clamp(48.0, 112.0);
+        let y_vu = y_corps + (h_corps - h_vu) * 0.44;
+        let z_vu = Zone::new(x_vu, y_vu, w_vu, h_vu);
+        (z_seuil, z_gain, p_zones, z_ratio, z_vu)
+    };
 
     // 3a. Deux gros knobs 1176LN (SEUIL = INPUT, GAIN = OUTPUT)
-    let z_seuil = Zone::new(x_seuil, y_corps, w_gros, h_corps);
-    let z_gain = Zone::new(x_gain, y_corps, w_gros, h_corps);
     peindre_knob_pbr(
         toile,
         img,
@@ -1518,29 +1568,28 @@ fn peindre_compresseur_1176(
     );
     geo.curseurs.push((z_gain, CurseurEffetActif::CompGain));
 
-    // 3b. Deux colonnes de petits knobs 1176 empilés (ATTAQUE/RELÂCH. puis KNEE/MIX)
-    let h_demi = ((h_corps - 2.0) * 0.5).max(34.0);
+    // 3b. Quatre petits knobs 1176 (ATTAQUE / RELÂCH. / KNEE / MIX)
     let petits: &[(Zone, &str, String, CurseurEffetActif)] = &[
         (
-            Zone::new(x_col1, y_corps, w_col_petit, h_demi),
+            petits_zones[0],
             "ATTAQ.",
             format!("{:.0}ms", c.attaque_ms),
             CurseurEffetActif::CompAttaque,
         ),
         (
-            Zone::new(x_col1, y_corps + h_demi + 2.0, w_col_petit, h_demi),
+            petits_zones[1],
             "RELÂCH.",
             format!("{:.0}ms", c.relachement_ms),
             CurseurEffetActif::CompRelachement,
         ),
         (
-            Zone::new(x_col2, y_corps, w_col_petit, h_demi),
+            petits_zones[2],
             "KNEE",
             format!("{:.0}dB", c.knee_db),
             CurseurEffetActif::CompKnee,
         ),
         (
-            Zone::new(x_col2, y_corps + h_demi + 2.0, w_col_petit, h_demi),
+            petits_zones[3],
             "MIX",
             format!("{:.0}%", c.mix * 100.0),
             CurseurEffetActif::CompMix,
@@ -1567,7 +1616,6 @@ fn peindre_compresseur_1176(
     }
 
     // 3c. Colonne verticale de 4 boutons-poussoirs bakélite RATIO (20 / 12 / 8 / 4) fidèle au 1176
-    let z_ratio = Zone::new(x_ratio, y_corps, w_ratio, h_corps);
     texte_centre(
         toile,
         img,
@@ -1652,9 +1700,6 @@ fn peindre_compresseur_1176(
     geo.curseurs.push((z_ratio, CurseurEffetActif::CompRatio));
 
     // 3d. VRAI VU-MÈTRE ANALOGIQUE RÉTROÉCLAIRÉ AMBRE 1176LN + aiguille mécanique temps réel
-    let h_vu = (h_corps * 0.78).min(w_vu * 0.66).clamp(48.0, 112.0);
-    let y_vu = y_corps + (h_corps - h_vu) * 0.44;
-    let z_vu = Zone::new(x_vu, y_vu, w_vu, h_vu);
     peindre_sprite(img, rep, sprites.vu_1176, z_vu, 1.0);
 
     // Aiguille mécanique noire + ombre portée sur le cadran crème rétroéclairé
@@ -1750,9 +1795,25 @@ fn peindre_spatial_rack500(
     let ri = Zone::new(z.x + 17.0, z.y + 6.0, (z.l - 34.0).max(96.0), (z.h - 12.0).max(46.0));
     let s = &effets.spatial;
 
-    // 2. À gauche : boîtier noir moulé 3D encastrant le goniomètre Lissajous & corrélateur
-    let w_gonio = (ri.l * 0.34).clamp(64.0, 146.0);
-    let z_gonio_boite = Zone::new(ri.x, ri.y, w_gonio, ri.h);
+    // 2. Disposition adaptative Portrait (goniomètre haut + 3 knobs bas) ou Paysage (centré)
+    let portrait = ri.h > ri.l * 0.92 || ri.l < 290.0;
+    let (z_gonio_boite, z_knobs_zone) = if portrait && ri.h >= 150.0 {
+        let h_tot = ri.h.min(300.0);
+        let y0 = ri.y + (ri.h - h_tot) * 0.5;
+        let h_g = (h_tot * 0.46).min(ri.l * 0.68).clamp(72.0, 150.0);
+        let w_g = ri.l.min(h_g * 1.45);
+        let zg = Zone::new(ri.x + (ri.l - w_g) * 0.5, y0, w_g, h_g);
+        let zk = Zone::new(ri.x, zg.bas() + 10.0, ri.l, (y0 + h_tot - zg.bas() - 10.0).max(66.0));
+        (zg, zk)
+    } else {
+        let h_eff = ri.h.min(168.0);
+        let y0 = ri.y + (ri.h - h_eff) * 0.5;
+        let w_gonio = (ri.l * 0.34).clamp(64.0, 146.0);
+        let zg = Zone::new(ri.x, y0, w_gonio, h_eff);
+        let x_k = zg.droite() + 8.0;
+        let zk = Zone::new(x_k, y0, (ri.droite() - x_k).max(90.0), h_eff);
+        (zg, zk)
+    };
     cadre_arrondi(
         img,
         rep,
@@ -1778,10 +1839,8 @@ fn peindre_spatial_rack500(
         densite,
     );
 
-    // 3. À droite : 3 knobs série 500 (rouge studio LARGEUR + 2 noirs/alu MONO GRAVES & ESPACE)
-    let x_k = z_gonio_boite.droite() + 8.0;
-    let w_k = (ri.droite() - x_k).max(90.0);
-    let col = (w_k / 3.0).floor();
+    // 3. Trois knobs série 500 (rouge studio LARGEUR + 2 noirs/alu MONO GRAVES & ESPACE)
+    let col = (z_knobs_zone.l / 3.0).floor();
     let commandes: &[(usize, Texture, &str, String, CurseurEffetActif)] = &[
         (
             0,
@@ -1810,7 +1869,7 @@ fn peindre_spatial_rack500(
         ),
     ];
     for (idx, sprite, nom, val, cur) in commandes {
-        let zk = Zone::new(x_k + *idx as f32 * col, ri.y, col, ri.h);
+        let zk = Zone::new(z_knobs_zone.x + *idx as f32 * col, z_knobs_zone.y, col, z_knobs_zone.h);
         peindre_knob_pbr(
             toile,
             img,

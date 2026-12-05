@@ -4,7 +4,7 @@
 //! - boutons métalliques 3D en relief avec micro-LED encastrée ;
 //! - écrans verre noir OLED/Marantz et cadre téléviseur Ultra HD contemporain.
 
-use crate::dessin::{cadre_arrondi, ligne, rect, rect_arrondi, Zone};
+use crate::dessin::{cadre, cadre_arrondi, ligne, rect, rect_arrondi, Zone};
 use crate::hifi_pbr::{mettre_a_jour_sprites_hifi, JeuSpritesHifi};
 use crate::theme::{melanger, ModeTheme, ThemeBinamp};
 use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile, Vignette};
@@ -611,131 +611,221 @@ pub fn preparer_cadre_tele_uhd(
     z_dispo: Zone,
 ) -> Zone {
     let clair = theme.mode == ModeTheme::Clair;
-    let marge_bas_pied = if z_dispo.h >= 160.0 { 11.0 } else { 4.0 };
+    let marge_bas_pied = if z_dispo.h >= 120.0 { 16.0 } else { 8.0 };
+    let marge_lat = if z_dispo.l >= 220.0 { 10.0 } else { 5.0 };
     let z_tv = Zone::new(
-        z_dispo.x + 6.0,
-        z_dispo.y + 5.0,
-        (z_dispo.l - 12.0).max(40.0),
-        (z_dispo.h - 5.0 - marge_bas_pied).max(36.0),
+        z_dispo.x + marge_lat,
+        z_dispo.y + 6.0,
+        (z_dispo.l - 2.0 * marge_lat).max(48.0),
+        (z_dispo.h - 6.0 - marge_bas_pied).max(40.0),
     );
 
-    // 1. Ombre portée murale douce derrière la dalle TV UHD
+    // 1. Ombre portée murale réaliste en 3 plans derrière le téléviseur Ultra HD
     rect_arrondi(
         img,
         rep,
-        Zone::new(z_tv.x + 2.5, z_tv.y + 4.0, z_tv.l, z_tv.h),
-        Couleur([0, 0, 0, if clair { 58 } else { 135 }]),
-        5.5,
+        Zone::new(z_tv.x + 4.0, z_tv.y + 6.5, z_tv.l, z_tv.h),
+        Couleur([0, 0, 0, if clair { 46 } else { 115 }]),
+        7.5,
     );
     rect_arrondi(
         img,
         rep,
-        Zone::new(z_tv.x + 1.0, z_tv.y + 2.0, z_tv.l, z_tv.h),
-        Couleur([0, 0, 0, if clair { 74 } else { 165 }]),
-        4.5,
+        Zone::new(z_tv.x + 2.0, z_tv.y + 3.5, z_tv.l, z_tv.h),
+        Couleur([0, 0, 0, if clair { 74 } else { 155 }]),
+        6.0,
+    );
+    rect_arrondi(
+        img,
+        rep,
+        Zone::new(z_tv.x + 0.5, z_tv.y + 1.5, z_tv.l, z_tv.h),
+        Couleur([0, 0, 0, if clair { 96 } else { 190 }]),
+        5.0,
     );
 
-    // 2. Discret socle central en aluminium brossé si la hauteur le permet
-    if marge_bas_pied >= 10.0 {
-        let w_col = (z_tv.l * 0.08).clamp(22.0, 44.0);
-        let z_col = Zone::new(z_tv.x + (z_tv.l - w_col) * 0.5, z_tv.bas() - 1.0, w_col, 7.0);
-        rect(
+    // 2. Pied central contemporain en aluminium brossé (colonne + socle biseauté + ombre de contact)
+    if marge_bas_pied >= 14.0 {
+        let w_col = (z_tv.l * 0.11).clamp(32.0, 64.0);
+        let z_col = Zone::new(z_tv.x + (z_tv.l - w_col) * 0.5, z_tv.bas() - 1.0, w_col, 9.0);
+        cadre(
             img,
             rep,
             z_col,
-            if clair {
-                Couleur([92, 98, 108, 255])
-            } else {
-                Couleur([38, 42, 50, 255])
-            },
+            if clair { Couleur([64, 68, 76, 255]) } else { Couleur([34, 38, 46, 255]) },
+            Couleur([14, 16, 20, 220]),
+            0.9,
         );
-        let w_pied = (z_tv.l * 0.28).clamp(76.0, 170.0);
-        let z_pied = Zone::new(z_tv.x + (z_tv.l - w_pied) * 0.5, z_tv.bas() + 5.0, w_pied, 3.2);
+        // Reflet vertical central sur le col du pied
+        ligne(
+            img,
+            rep,
+            z_col.x + z_col.l * 0.35,
+            z_col.y + 1.0,
+            z_col.x + z_col.l * 0.35,
+            z_col.bas() - 1.0,
+            Couleur([255, 255, 255, if clair { 65 } else { 38 }]),
+            2.0,
+        );
+        let w_pied = (z_tv.l * 0.32).clamp(96.0, 210.0);
+        let z_pied = Zone::new(z_tv.x + (z_tv.l - w_pied) * 0.5, z_tv.bas() + 7.5, w_pied, 5.0);
+        // Ombre de contact sous le socle
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(z_pied.x - 4.0, z_pied.bas() - 1.0, z_pied.l + 8.0, 3.5),
+            Couleur([0, 0, 0, if clair { 85 } else { 160 }]),
+            2.0,
+        );
+        // Plateau du socle en aluminium brossé biseauté
         cadre_arrondi(
             img,
             rep,
             z_pied,
-            if clair {
-                Couleur([158, 165, 176, 255])
-            } else {
-                Couleur([62, 68, 78, 255])
-            },
-            Couleur([0, 0, 0, 110]),
-            0.7,
-            1.5,
+            if clair { Couleur([126, 132, 142, 255]) } else { Couleur([64, 70, 82, 255]) },
+            if clair { Couleur([68, 74, 84, 240]) } else { Couleur([116, 124, 138, 220]) },
+            0.9,
+            2.0,
         );
+        // Arête avant brillante du socle métallique
         ligne(
             img,
             rep,
             z_pied.x + 3.0,
-            z_pied.y + 0.7,
+            z_pied.y + 1.0,
             z_pied.droite() - 3.0,
-            z_pied.y + 0.7,
-            Couleur([255, 255, 255, if clair { 170 } else { 90 }]),
-            0.8,
+            z_pied.y + 1.0,
+            Couleur([255, 255, 255, if clair { 185 } else { 125 }]),
+            1.1,
         );
     }
 
-    // 3. Bezel TV UHD contemporain ultra-fin (filet alu sombre + cadre noir mat)
-    cadre_arrondi(
+    // 3. Châssis extérieur métallique usiné du téléviseur UHD (tranche alu + bezel noir laqué visible)
+    let c_tranche = if clair {
+        Couleur([92, 98, 108, 255])
+    } else {
+        Couleur([112, 120, 136, 255])
+    };
+    cadre_arrondi(img, rep, z_tv, Couleur([16, 18, 22, 255]), c_tranche, 2.0, 5.5);
+    // Filet de lumière métallique sur l'arête supérieure du châssis TV
+    ligne(
         img,
         rep,
-        z_tv,
-        Couleur([8, 10, 13, 255]),
-        if clair {
-            Couleur([66, 72, 82, 255])
-        } else {
-            Couleur([86, 94, 108, 255])
-        },
-        1.25,
-        4.0,
+        z_tv.x + 6.0,
+        z_tv.y + 1.1,
+        z_tv.droite() - 6.0,
+        z_tv.y + 1.1,
+        Couleur([255, 255, 255, if clair { 150 } else { 110 }]),
+        1.1,
     );
-    // Menton ultra-fin en bas du téléviseur (4 px) avec micro-LED de signal centrée
+    // Bezel intérieur noir laqué profond (6 px sur 3 côtés, menton 13 px en bas)
+    let ep_bord = 6.5;
+    let h_menton = if z_tv.h >= 96.0 { 13.0 } else { 9.0 };
+    let z_bezel_int = z_tv.retrait(2.0);
+    rect_arrondi(img, rep, z_bezel_int, Couleur([10, 11, 14, 255]), 3.5);
+
+    // Menton inférieur en aluminium anodisé brossé foncé (se détache nettement sous la dalle OLED)
+    let z_menton = Zone::new(
+        z_bezel_int.x + 1.0,
+        z_tv.bas() - h_menton - 1.0,
+        (z_bezel_int.l - 2.0).max(20.0),
+        h_menton - 0.5,
+    );
+    rect_arrondi(
+        img,
+        rep,
+        z_menton,
+        if clair { Couleur([30, 33, 39, 255]) } else { Couleur([26, 29, 36, 255]) },
+        2.0,
+    );
+    // Ligne chrome subtile entre la dalle verre noire et le menton inférieur
+    ligne(
+        img,
+        rep,
+        z_menton.x + 2.0,
+        z_menton.y,
+        z_menton.droite() - 2.0,
+        z_menton.y,
+        Couleur([148, 156, 172, 130]),
+        1.0,
+    );
+
+    // Dalle OLED utile
     let z_ecran = Zone::new(
-        z_tv.x + 3.5,
-        z_tv.y + 3.5,
-        (z_tv.l - 7.0).max(28.0),
-        (z_tv.h - 9.0).max(24.0),
+        z_tv.x + ep_bord,
+        z_tv.y + ep_bord,
+        (z_tv.l - 2.0 * ep_bord).max(28.0),
+        (z_tv.h - ep_bord - h_menton - 2.0).max(24.0),
+    );
+    // Fin sillon encastrant la dalle OLED dans le bezel noir
+    cadre(
+        img,
+        rep,
+        z_ecran.retrait(-1.0),
+        Couleur([4, 5, 7, 255]),
+        Couleur([44, 48, 58, 190]),
+        1.0,
     );
     z_ecran
 }
 
-/// Termine l'habillage du téléviseur UHD par-dessus la visualisation (reflet vitre ultra-subtil + micro-LED).
+/// Termine l'habillage du téléviseur UHD par-dessus la visualisation :
+/// reflet vitreux anti-reflet discret sur les coins, bloc capteur IR central et micro-LED.
 pub fn finaliser_cadre_tele_uhd(
     img: &mut Image,
     rep: u32,
     theme: &ThemeBinamp,
     z_ecran: Zone,
 ) {
-    // Très discret reflet vitre en diagonale dans l'angle supérieur gauche (façon dalle OLED anti-reflet)
+    // Discret reflet de dalle verre OLED en haut à gauche et en haut à droite
     ligne(
         img,
         rep,
-        z_ecran.x + 18.0,
+        z_ecran.x + 26.0,
         z_ecran.y + 1.5,
         z_ecran.x + 2.0,
-        z_ecran.y + 22.0,
-        Couleur([255, 255, 255, 16]),
+        z_ecran.y + 30.0,
+        Couleur([255, 255, 255, 18]),
+        4.5,
+    );
+    ligne(
+        img,
+        rep,
+        z_ecran.x + 42.0,
+        z_ecran.y + 1.5,
+        z_ecran.x + 2.0,
+        z_ecran.y + 52.0,
+        Couleur([255, 255, 255, 10]),
         3.0,
     );
     ligne(
         img,
         rep,
-        z_ecran.x + 30.0,
-        z_ecran.y + 1.5,
-        z_ecran.x + 2.0,
-        z_ecran.y + 38.0,
-        Couleur([255, 255, 255, 9]),
-        2.0,
+        z_ecran.x + 4.0,
+        z_ecran.y + 0.8,
+        z_ecran.droite() - 4.0,
+        z_ecran.y + 0.8,
+        Couleur([255, 255, 255, 26]),
+        1.0,
     );
-    // Micro-LED centrale sur le menton inférieur du téléviseur
+
+    // Bloc capteur IR en relief centré sous le menton inférieur + micro-LED lumineuse
     let cx = z_ecran.x + z_ecran.l * 0.5;
-    let cy = z_ecran.bas() + 2.8;
-    let c_led = melanger(theme.accent, Couleur([220, 236, 255, 255]), 0.55);
+    let cy = z_ecran.bas() + 7.5;
+    let z_capteur = Zone::new(cx - 22.0, z_ecran.bas() + 3.0, 44.0, 9.0);
+    cadre_arrondi(
+        img,
+        rep,
+        z_capteur,
+        Couleur([14, 16, 20, 255]),
+        Couleur([72, 78, 90, 180]),
+        0.8,
+        2.5,
+    );
+    let c_led = melanger(theme.accent, Couleur([232, 244, 255, 255]), 0.45);
     img.disque(
-        Disque::plein([cx, cy], 3.2, c_led.alpha(0.30), rep)
-            .degrade(c_led.alpha(0.32), Couleur::TRANSPARENT, [0.0, 0.0], 1.8),
+        Disque::plein([cx, cy], 4.2, c_led.alpha(0.32), rep)
+            .degrade(c_led.alpha(0.36), Couleur::TRANSPARENT, [0.0, 0.0], 2.0),
         Melange::Normal,
     );
-    img.disque(Disque::plein([cx, cy], 1.25, c_led, rep), Melange::Normal);
+    img.disque(Disque::plein([cx, cy], 1.5, c_led, rep), Melange::Normal);
 }
