@@ -19,6 +19,8 @@ Ses briques sont découpées pour servir directement dans **Binamp**, dans **Fic
 - Note de compilation : Binamp s'appuie sur le moteur graphique natif **BVue** (`toile`, `hote`), qui sera publié séparément ultérieurement.
 - Licence : **0BSD** (BSD Zero Clause License), voir [LICENSE](./LICENSE).
 
+> *« C'est libre et ouvert, vous ne me devez rien, je ne vous dois rien, vous pouvez toucher à ce que vous voulez et modifier ce que vous voulez. Bisous. »* — Bruno Del Piero
+
 ## Comment s'en servir
 
 - Ouvrir Binamp : `binamp` (ou `binamp chemin/vers/album/ piste.flac`)
