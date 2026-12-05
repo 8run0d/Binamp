@@ -32,9 +32,10 @@ use crate::panneau_parametres::{
 };
 use crate::panneau_playlist::{peindre_playlist, EtatPlaylistUi, GeometriePlaylist};
 use crate::reglages::{
-    dossier_themes, exporter_fichier_theme, importer_fichier_theme, lister_themes_utilisateur,
-    EtatPanneau, PanneauContenu, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee,
-    ZoneAncrage,
+    dossier_decos, dossier_themes, dossier_visus, exporter_fichier_deco, exporter_fichier_theme,
+    exporter_fichier_visu, importer_fichier_deco, importer_fichier_theme, importer_fichier_visu,
+    lister_decos_utilisateur, lister_themes_utilisateur, lister_visus_utilisateur, EtatPanneau,
+    PanneauContenu, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee, ZoneAncrage,
 };
 use binamp_audio::{
     exporter_piste, forme_onde_demonstration, nom_fichier_export, trame_demonstration,
@@ -45,17 +46,20 @@ use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_materiel, cadre_theme, clic_droit_panneau_fx, clic_panneau_fx,
     clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur,
-    glisser_potard_effet, grip_perfore, ligne, lueur_rect, mettre_a_jour_textures_papier,
-    molette_egaliseur, molette_rack_effets, ombre_portee_theme, onglet_minimal,
-    peindre_barre_legere, peindre_logo_binamp, peindre_lumiere_papier, peindre_module_visu,
-    peindre_panneau_fx, peindre_pate_papier, peindre_popover_vitesse, peindre_rack_fx_seul,
-    peindre_relief_papier, peindre_transport, poignet_redim_perfore, rect, rect_theme, texte,
-    texte_centre, valeur_norm_effet, vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx,
+    glisser_potard_effet, grip_perfore, ligne, lueur_rect, mettre_a_jour_textures_metal,
+    mettre_a_jour_textures_papier, molette_egaliseur, molette_rack_effets, ombre_portee_theme,
+    onglet_minimal, peindre_barre_legere, peindre_brossage_plaque_hifi,
+    peindre_finition_plaque_hifi, peindre_fond_alu,
+    peindre_logo_binamp, peindre_lumiere_papier, peindre_module_visu, peindre_panneau_fx,
+    peindre_pate_papier, peindre_popover_vitesse, peindre_rack_fx_seul, peindre_relief_papier,
+    peindre_transport, poignet_redim_perfore, rect, rect_theme, texte, texte_centre,
+    valeur_norm_effet, vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx,
     BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
     EtatVisualiseur, GeometrieLegere, GeometriePanneauFx, GeometriePopoverVitesse,
-    GeometrieRackSeul, GeometrieTransport, GeometrieVisu, JeuTexturesPapier, ModeFormeOnde,
-    ModeRotationVisu, ModeTheme, ModeVisualiseur, NiveauPapier, OptionsDisque, PaletteVisu,
-    RackFxId, StyleCassette, StyleTheme, ThemeBinamp, Zone, EXTENSION_THEME,
+    GeometrieRackSeul, GeometrieTransport, GeometrieVisu, JeuTexturesMetal, JeuTexturesPapier,
+    ModeFormeOnde, ModeRotationVisu, ModeTheme, ModeVisualiseur, NiveauPapier, OptionsDisque,
+    PaletteVisu, RackFxId, StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
+    EXTENSION_DECO, EXTENSION_THEME, EXTENSION_VISU,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -92,6 +96,7 @@ pub struct OptionsApp {
     pub forcer_clair: bool,
     pub forcer_sombre: bool,
     pub style_theme_initial: Option<StyleTheme>,
+    pub decoration_initiale: Option<TypeDecoration>,
     pub style_cassette_initial: Option<StyleCassette>,
     pub forcer_riche: bool,
     pub forcer_ms: bool,
@@ -119,6 +124,19 @@ enum ResultatDialogue {
     ExporterPlaylist(PathBuf),
     ImporterTheme(PathBuf),
     ExporterTheme(PathBuf),
+    ImporterDeco(PathBuf),
+    ExporterDeco(PathBuf),
+    ImporterVisu(PathBuf),
+    ExporterVisu(PathBuf),
+}
+
+/// Animation fluide simulant la motorisation physique des faders d'égaliseur lors d'un changement de preset.
+#[derive(Clone, Debug)]
+struct AnimationFadersEq {
+    depart: ReglageEq,
+    cible: ReglageEq,
+    ecoule: f32,
+    duree: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -254,6 +272,11 @@ pub struct BinampApp {
     // Cache GPU des 3 textures papier (pâte + relief vélin + relief toilé, thème Papier)
     textures_papier: Option<JeuTexturesPapier>,
     clef_texture_papier: Option<([u8; 4], ModeTheme, u8)>,
+    // Cache GPU des textures aluminium brossé anodisé (thème Hi-Fi)
+    textures_metal: Option<JeuTexturesMetal>,
+    clef_texture_metal: Option<([u8; 4], ModeTheme)>,
+    // Animation de motorisation physique des faders d'égaliseur au changement de preset
+    anim_faders_eq: Option<AnimationFadersEq>,
 
     // Géométries du dernier rendu
     geo_haut: ZonesBarreHaut,
@@ -331,6 +354,9 @@ impl BinampApp {
         }
         if let Some(sc) = opts.style_cassette_initial {
             reglages.style_cassette = sc;
+        }
+        if let Some(dc) = opts.decoration_initiale {
+            reglages.choisir_decoration(dc);
         }
         if opts.forcer_clair {
             reglages.mode_theme = ModeTheme::Clair;
@@ -602,6 +628,9 @@ impl BinampApp {
             pochette_chemin: None,
             textures_papier: None,
             clef_texture_papier: None,
+            textures_metal: None,
+            clef_texture_metal: None,
+            anim_faders_eq: None,
             geo_haut: ZonesBarreHaut::default(),
             geo_entetes: EntetesPanneaux::default(),
             geo_transport: GeometrieTransport::default(),
@@ -620,6 +649,16 @@ impl BinampApp {
                     Vec::new()
                 } else {
                     lister_themes_utilisateur()
+                },
+                decos_utilisateur: if opts.sans_services {
+                    Vec::new()
+                } else {
+                    lister_decos_utilisateur()
+                },
+                visus_utilisateur: if opts.sans_services {
+                    Vec::new()
+                } else {
+                    lister_visus_utilisateur()
                 },
                 ..Default::default()
             },
@@ -995,6 +1034,8 @@ impl BinampApp {
                     }
                     ActionEq::Modifie(mut n) => {
                         if let Some(c) = curs {
+                            // Manipulation manuelle d'un fader : cède immédiatement la main à l'utilisateur
+                            self.anim_faders_eq = None;
                             let maintenant = Instant::now();
                             let double_clic = self.dernier_clic_eq.is_some_and(|(anc, t)| {
                                 anc == c && maintenant.duration_since(t).as_millis() < 360
@@ -1016,12 +1057,25 @@ impl BinampApp {
                             } else {
                                 self.glisser = Some(GlisserActif::Eq(c));
                             }
+                            self.reglages.nom_preset_eq = None;
+                            self.reglages.eq = n.clone();
+                            self.moteur.regler_eq(n);
                         } else {
+                            // Clic bouton (RAZ, changement mode 5/10/20B, ON/OFF) : motorise les faders s'ils bougent
+                            let raz = n.gains_actifs().iter().all(|g| g.abs() < 0.01)
+                                && n.preampli_db.abs() < 0.01
+                                && n.mode_bandes == self.reglages.eq.mode_bandes
+                                && n.actif == self.reglages.eq.actif;
+                            self.reglages.nom_preset_eq = if raz { Some("Plat".into()) } else { None };
+                            if raz {
+                                self.lancer_motorisation_eq(n);
+                            } else {
+                                self.anim_faders_eq = None;
+                                self.reglages.eq = n.clone();
+                                self.moteur.regler_eq(n);
+                            }
                             self.planifier_sauvegarde(false);
                         }
-                        self.reglages.nom_preset_eq = None;
-                        self.reglages.eq = n.clone();
-                        self.moteur.regler_eq(n);
                     }
                 }
                 true
@@ -1197,6 +1251,146 @@ impl BinampApp {
                     }
                 }
             });
+    }
+
+    fn ouvrir_selecteur_importer_deco(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let _ = thread::Builder::new()
+            .name("binamp-import-deco".into())
+            .spawn(move || {
+                if let Some(chemin) = lancer_dialogue_importer_deco() {
+                    let _ = tx.send(ResultatDialogue::ImporterDeco(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn ouvrir_selecteur_exporter_deco(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let deco = self.reglages.fichier_deco_courant();
+        let slug: String = deco
+            .nom
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let nom_defaut = format!("{}.{EXTENSION_DECO}", slug.trim_matches('-'));
+        let _ = thread::Builder::new()
+            .name("binamp-export-deco".into())
+            .spawn(move || {
+                if let Some(chemin) = lancer_dialogue_exporter_deco(&nom_defaut) {
+                    let _ = tx.send(ResultatDialogue::ExporterDeco(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn ouvrir_selecteur_importer_visu(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let _ = thread::Builder::new()
+            .name("binamp-import-visu".into())
+            .spawn(move || {
+                if let Some(chemin) = lancer_dialogue_importer_visu() {
+                    let _ = tx.send(ResultatDialogue::ImporterVisu(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn ouvrir_selecteur_exporter_visu(&self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let visu = self.reglages.fichier_visu_courant();
+        let slug: String = visu
+            .nom
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let nom_defaut = format!("{}.{EXTENSION_VISU}", slug.trim_matches('-'));
+        let _ = thread::Builder::new()
+            .name("binamp-export-visu".into())
+            .spawn(move || {
+                if let Some(chemin) = lancer_dialogue_exporter_visu(&nom_defaut) {
+                    let _ = tx.send(ResultatDialogue::ExporterVisu(chemin));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    /// Lance l'animation de motorisation physique des faders d'égaliseur vers `cible`.
+    fn lancer_motorisation_eq(&mut self, cible: ReglageEq) {
+        let mut depart = self.reglages.eq.clone();
+        if depart.mode_bandes != cible.mode_bandes {
+            depart.changer_mode_bandes(cible.mode_bandes);
+        }
+        depart.actif = cible.actif;
+        let diff_pre = (depart.preampli_db - cible.preampli_db).abs();
+        let diff_bandes = depart
+            .gains_actifs()
+            .iter()
+            .zip(cible.gains_actifs().iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        if diff_pre < 0.05 && diff_bandes < 0.05 {
+            self.anim_faders_eq = None;
+            self.reglages.eq = cible.clone();
+            self.moteur.regler_eq(cible);
+            return;
+        }
+        self.anim_faders_eq = Some(AnimationFadersEq {
+            depart,
+            cible,
+            ecoule: 0.0,
+            duree: 0.42,
+        });
+    }
+
+    /// Fait glisser physiquement les faders d'égaliseur (courbe servomoteur amortie) pendant un changement de preset.
+    fn avancer_motorisation_eq(&mut self, dt: f32) {
+        let Some(ref mut anim) = self.anim_faders_eq else {
+            return;
+        };
+        anim.ecoule += dt.clamp(0.0, 0.05);
+        let u = (anim.ecoule / anim.duree).clamp(0.0, 1.0);
+        // Courbe servomoteur douce (accélération brève puis freinage amorti précis sur la cible)
+        let ease = 1.0 - (1.0 - u).powi(3);
+        let mut cur = anim.cible.clone();
+        cur.preampli_db = anim.depart.preampli_db + (anim.cible.preampli_db - anim.depart.preampli_db) * ease;
+        let g_dep = anim.depart.gains_actifs().to_vec();
+        let g_cib = anim.cible.gains_actifs().to_vec();
+        let g_cur = cur.gains_actifs_mut();
+        for i in 0..g_cur.len().min(g_dep.len()).min(g_cib.len()) {
+            g_cur[i] = g_dep[i] + (g_cib[i] - g_dep[i]) * ease;
+        }
+        let fini = u >= 1.0;
+        let final_eq = if fini { anim.cible.clone() } else { cur };
+        if fini {
+            self.anim_faders_eq = None;
+        }
+        self.reglages.eq = final_eq.clone();
+        self.moteur.regler_eq(final_eq);
     }
 
     fn regler_vitesse_lecture(&mut self, v: f32) {
@@ -1925,6 +2119,25 @@ impl BinampApp {
         Some(jeu)
     }
 
+    fn synchroniser_textures_metal(&mut self, toile: &mut Toile) -> Option<JeuTexturesMetal> {
+        if self.theme.style != StyleTheme::Hifi {
+            return None;
+        }
+        let clef = (self.theme.fond.0, self.theme.mode);
+        if self.clef_texture_metal == Some(clef) && self.textures_metal.is_some() {
+            return self.textures_metal;
+        }
+        let jeu = mettre_a_jour_textures_metal(
+            toile,
+            self.textures_metal,
+            self.theme.fond,
+            self.theme.mode,
+        );
+        self.textures_metal = Some(jeu);
+        self.clef_texture_metal = Some(clef);
+        Some(jeu)
+    }
+
     fn options_disque_courantes(&self) -> OptionsDisque {
         OptionsDisque {
             style: self.reglages.style_disque,
@@ -2003,6 +2216,11 @@ impl BinampApp {
                     "GLOW DISQUE : DÉSACTIVÉ"
                 });
             }
+            ActionMenuContextuel::ChoisirDecoration(td) => {
+                self.reglages.choisir_decoration(td);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("DÉCORATION : {}", td.etiquette()));
+            }
             ActionMenuContextuel::ChoisirStyleDisque(st) => {
                 self.reglages.style_disque = st;
                 self.reglages.memoriser_prefs_theme_courant();
@@ -2015,6 +2233,30 @@ impl BinampApp {
                 menu.fermer();
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(format!("CASSETTE : {}", st.etiquette()));
+            }
+            ActionMenuContextuel::ChoisirStyleLecteur(st) => {
+                self.reglages.style_lecteur_vertical = st;
+                self.reglages.memoriser_prefs_theme_courant();
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("LECTEUR VERTICAL : {}", st.etiquette()));
+            }
+            ActionMenuContextuel::AppliquerDecoPerso(idx) => {
+                if let Some((_, fd)) = self.params_ui.decos_utilisateur.get(idx).cloned() {
+                    let nom = fd.nom.clone();
+                    self.reglages.appliquer_fichier_deco(fd);
+                    menu.fermer();
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(format!("DÉCORATION : {nom}"));
+                }
+            }
+            ActionMenuContextuel::ImporterDeco => {
+                menu.fermer();
+                self.ouvrir_selecteur_importer_deco();
+            }
+            ActionMenuContextuel::ExporterDeco => {
+                menu.fermer();
+                self.ouvrir_selecteur_exporter_deco();
             }
             ActionMenuContextuel::ChoisirModeOnde(m) => {
                 self.reglages.mode_forme_onde = m;
@@ -2033,19 +2275,17 @@ impl BinampApp {
             ActionMenuContextuel::ChargerPresetEqIntegre(p) => {
                 let mut n = p.reglage_pour_mode(self.reglages.eq.mode_bandes);
                 n.preampli_db = self.reglages.eq.preampli_db;
-                self.reglages.eq = n.clone();
                 self.reglages.nom_preset_eq = Some(p.nom().to_string());
-                self.moteur.regler_eq(n);
                 menu.fermer();
+                self.lancer_motorisation_eq(n);
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(format!("PRÉRÉGLAGE EQ : {}", p.nom().to_ascii_uppercase()));
             }
             ActionMenuContextuel::ChargerPresetEqPerso(idx) => {
                 if let Some(p) = self.reglages.presets_eq.get(idx).cloned() {
-                    self.reglages.eq = p.reglage.clone();
                     self.reglages.nom_preset_eq = Some(p.nom.clone());
-                    self.moteur.regler_eq(p.reglage);
                     menu.fermer();
+                    self.lancer_motorisation_eq(p.reglage);
                     self.planifier_sauvegarde(false);
                     self.notifier_statut(format!("PRÉRÉGLAGE EQ : {}", p.nom.to_ascii_uppercase()));
                 }
@@ -2315,6 +2555,11 @@ impl BinampApp {
         d: f32,
     ) -> RectPanneauAncre {
         cadre_materiel(image, rep, &self.theme, z_pan, self.theme.surface);
+        if self.theme.style == StyleTheme::Hifi {
+            if let Some(jeu_m) = self.textures_metal {
+                peindre_brossage_plaque_hifi(image, rep, &self.theme, z_pan, jeu_m, d);
+            }
+        }
         let z_ent = Zone::new(z_pan.x, z_pan.y, z_pan.l, 26.0);
         let z_corps = Zone::new(z_pan.x, z_ent.bas(), z_pan.l, (z_pan.h - 26.0).max(20.0));
 
@@ -2353,6 +2598,7 @@ impl BinampApp {
                     z_corps,
                     self.reglages.mode_visu,
                     self.reglages.palette_visu,
+                    self.reglages.couleurs_visu_actives(),
                     &self.reglages.showcase,
                     trame,
                     &mut self.visu_mere,
@@ -2454,6 +2700,10 @@ impl BinampApp {
                     self.reglages.grain_papier,
                     d,
                 );
+            }
+        } else if self.theme.style == StyleTheme::Hifi {
+            if let Some(jeu_m) = self.textures_metal {
+                peindre_finition_plaque_hifi(image, rep, &self.theme, z_pan, jeu_m, true, d);
             }
         }
 
@@ -2711,6 +2961,56 @@ impl BinampApp {
                             self.notifier_statut(format!("THÈME EXPORTÉ : {nom}"));
                         }
                         Err(e) => self.notifier_statut(format!("EXPORT THÈME : {e}")),
+                    }
+                }
+                ResultatDialogue::ImporterDeco(chemin) => {
+                    match importer_fichier_deco(&chemin) {
+                        Ok((_, deco)) => {
+                            let nom = deco.nom.clone();
+                            self.reglages.appliquer_fichier_deco(deco);
+                            self.params_ui.decos_utilisateur = lister_decos_utilisateur();
+                            self.planifier_sauvegarde(false);
+                            self.notifier_statut(format!("DÉCORATION IMPORTÉE : {nom}"));
+                        }
+                        Err(e) => self.notifier_statut(format!("IMPORT DÉCO : {e}")),
+                    }
+                }
+                ResultatDialogue::ExporterDeco(chemin) => {
+                    let f = self.reglages.fichier_deco_courant();
+                    match exporter_fichier_deco(&f, &chemin) {
+                        Ok(cible) => {
+                            let nom = cible
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| format!("deco.{EXTENSION_DECO}"));
+                            self.notifier_statut(format!("DÉCORATION EXPORTÉE : {nom}"));
+                        }
+                        Err(e) => self.notifier_statut(format!("EXPORT DÉCO : {e}")),
+                    }
+                }
+                ResultatDialogue::ImporterVisu(chemin) => {
+                    match importer_fichier_visu(&chemin) {
+                        Ok((_, visu)) => {
+                            let nom = visu.nom.clone();
+                            self.reglages.appliquer_fichier_visu(visu);
+                            self.params_ui.visus_utilisateur = lister_visus_utilisateur();
+                            self.planifier_sauvegarde(false);
+                            self.notifier_statut(format!("VISUALISATION IMPORTÉE : {nom}"));
+                        }
+                        Err(e) => self.notifier_statut(format!("IMPORT VISU : {e}")),
+                    }
+                }
+                ResultatDialogue::ExporterVisu(chemin) => {
+                    let f = self.reglages.fichier_visu_courant();
+                    match exporter_fichier_visu(&f, &chemin) {
+                        Ok(cible) => {
+                            let nom = cible
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| format!("visu.{EXTENSION_VISU}"));
+                            self.notifier_statut(format!("VISUALISATION EXPORTÉE : {nom}"));
+                        }
+                        Err(e) => self.notifier_statut(format!("EXPORT VISU : {e}")),
                     }
                 }
                 ResultatDialogue::ExporterPiste(mut dest) => {
@@ -3425,6 +3725,7 @@ impl BinampApp {
                 });
             }
             ActionMenuVisu::ChangerPalette(p) => {
+                self.reglages.visu_perso = None;
                 self.reglages.palette_visu = p;
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(format!("PALETTE VISU : {}", p.etiquette()));
@@ -3440,6 +3741,30 @@ impl BinampApp {
                 }
                 self.basculer_plein_ecran_visu();
             }
+            ActionMenuVisu::AppliquerVisuPerso(idx) => {
+                if let Some((_, fv)) = self.params_ui.visus_utilisateur.get(idx).cloned() {
+                    let nom = fv.nom.clone();
+                    self.reglages.appliquer_fichier_visu(fv);
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(format!("VISUALISATION : {nom}"));
+                }
+            }
+            ActionMenuVisu::ImporterVisu => {
+                if est_fille {
+                    self.menu_visu_fille.fermer();
+                } else {
+                    self.menu_visu.fermer();
+                }
+                self.ouvrir_selecteur_importer_visu();
+            }
+            ActionMenuVisu::ExporterVisu => {
+                if est_fille {
+                    self.menu_visu_fille.fermer();
+                } else {
+                    self.menu_visu.fermer();
+                }
+                self.ouvrir_selecteur_exporter_visu();
+            }
         }
     }
 
@@ -3450,6 +3775,8 @@ impl BinampApp {
                 self.params_ui.apprentissage = None;
                 if ong == OngletParametres::Apparence && !self.sans_services {
                     self.params_ui.themes_utilisateur = lister_themes_utilisateur();
+                    self.params_ui.decos_utilisateur = lister_decos_utilisateur();
+                    self.params_ui.visus_utilisateur = lister_visus_utilisateur();
                 }
                 return true;
             }
@@ -3528,11 +3855,35 @@ impl BinampApp {
             self.rafraichir_theme();
             return true;
         }
+        for (zd, td) in geo.boutons_deco {
+            if zd.l > 0.0 && zd.contient(x, y) {
+                self.reglages.choisir_decoration(td);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("DÉCORATION : {}", td.etiquette()));
+                return true;
+            }
+        }
+        if geo.bouton_importer_deco.l > 0.0 && geo.bouton_importer_deco.contient(x, y) {
+            self.ouvrir_selecteur_importer_deco();
+            return true;
+        }
+        if geo.bouton_exporter_deco.l > 0.0 && geo.bouton_exporter_deco.contient(x, y) {
+            self.ouvrir_selecteur_exporter_deco();
+            return true;
+        }
         for (zc, st) in geo.boutons_style_cassette {
             if zc.l > 0.0 && zc.contient(x, y) {
                 self.reglages.style_cassette = st;
                 self.rafraichir_theme();
                 self.notifier_statut(format!("CASSETTE : {}", st.etiquette()));
+                return true;
+            }
+        }
+        for (zl, st) in geo.boutons_style_lecteur {
+            if zl.l > 0.0 && zl.contient(x, y) {
+                self.reglages.style_lecteur_vertical = st;
+                self.rafraichir_theme();
+                self.notifier_statut(format!("LECTEUR VERTICAL : {}", st.etiquette()));
                 return true;
             }
         }
@@ -3547,6 +3898,14 @@ impl BinampApp {
         if geo.bouton_glow_disque.l > 0.0 && geo.bouton_glow_disque.contient(x, y) {
             self.reglages.glow_disque = !self.reglages.glow_disque;
             self.rafraichir_theme();
+            return true;
+        }
+        if geo.bouton_importer_visu.l > 0.0 && geo.bouton_importer_visu.contient(x, y) {
+            self.ouvrir_selecteur_importer_visu();
+            return true;
+        }
+        if geo.bouton_exporter_visu.l > 0.0 && geo.bouton_exporter_visu.contient(x, y) {
+            self.ouvrir_selecteur_exporter_visu();
             return true;
         }
         // Onglet Contrôles & MIDI
@@ -3948,6 +4307,7 @@ impl Application for BinampApp {
         if self.demo {
             self.temps_demo += dt_eff;
         }
+        self.avancer_motorisation_eq(dt_eff);
 
         let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
         self.taille_fenetre = [w, h];
@@ -3957,6 +4317,10 @@ impl Application for BinampApp {
         let jeu_papier = self.synchroniser_textures_papier(toile);
         if let Some(jeu) = jeu_papier {
             peindre_pate_papier(image, rep, Zone::new(0.0, 0.0, w, h), jeu, d);
+        }
+        let jeu_metal = self.synchroniser_textures_metal(toile);
+        if let Some(jeu_m) = jeu_metal {
+            peindre_fond_alu(image, rep, Zone::new(0.0, 0.0, w, h), jeu_m, self.theme.mode, d);
         }
 
         self.synchroniser_pochette(toile);
@@ -3984,6 +4348,7 @@ impl Application for BinampApp {
         }
 
         let options_disque = self.options_disque_courantes();
+        let palette_deco = self.reglages.palette_deco_active().cloned();
         let donnees = DonneesTransport {
             titre: &titre,
             artiste: &artiste,
@@ -3999,7 +4364,10 @@ impl Application for BinampApp {
             repetition: self.playlist.repetition,
             backend: &backend,
             options_disque,
+            decoration: self.reglages.decoration_effective(),
             style_cassette: self.reglages.style_cassette,
+            style_lecteur_vertical: self.reglages.style_lecteur_vertical,
+            palette_deco: palette_deco.as_ref(),
             mode_forme_onde: self.reglages.mode_forme_onde,
             minutage_restant: self.reglages.minutage_restant,
             minutage_millisecondes: self.reglages.minutage_millisecondes,
@@ -4031,6 +4399,7 @@ impl Application for BinampApp {
                 z_ecran,
                 self.reglages.mode_visu,
                 self.reglages.palette_visu,
+                self.reglages.couleurs_visu_actives(),
                 &self.reglages.showcase,
                 &trame,
                 &mut self.visu_mere,
@@ -4058,6 +4427,8 @@ impl Application for BinampApp {
                     self.reglages.mode_visu,
                     self.reglages.palette_visu,
                     &self.reglages.showcase,
+                    &self.params_ui.visus_utilisateur,
+                    self.reglages.visu_perso.as_ref().map(|v| v.nom.as_str()),
                     true,
                     self.survol,
                     d,
@@ -4096,8 +4467,12 @@ impl Application for BinampApp {
                     z_ecran,
                     &mut self.menu_ctx,
                     self.reglages.glow_disque,
+                    self.reglages.decoration_effective(),
                     self.reglages.style_disque,
                     self.reglages.style_cassette,
+                    self.reglages.style_lecteur_vertical,
+                    &self.params_ui.decos_utilisateur,
+                    self.reglages.deco_perso.as_ref().map(|d| d.nom.as_str()),
                     self.a_pochette_courante,
                     self.reglages.mode_forme_onde,
                     self.reglages.minutage_restant,
@@ -4215,8 +4590,18 @@ impl Application for BinampApp {
                 .min((w_dispo - 180.0 - marge).max(220.0))
         };
 
-        // Bloc Transport + CD directement posé sur le fond de page
+        // Bloc Transport + CD directement posé sur le fond de page (plaque alu en Hi-Fi)
         let z_transport = Zone::new(marge, y0, w_gauche, h_transport);
+        if let Some(jeu_m) = jeu_metal {
+            let z_plaque_tr = Zone::new(
+                z_transport.x - 4.0,
+                z_transport.y - 4.0,
+                z_transport.l + 8.0,
+                z_transport.h + 6.0,
+            );
+            cadre_materiel(image, rep, &self.theme, z_plaque_tr, self.theme.surface);
+            peindre_brossage_plaque_hifi(image, rep, &self.theme, z_plaque_tr, jeu_m, d);
+        }
         self.geo_transport = peindre_transport(
             toile,
             image,
@@ -4252,6 +4637,16 @@ impl Application for BinampApp {
                 jeu,
                 NiveauPapier::Page,
                 self.reglages.grain_papier,
+                d,
+            );
+        } else if let Some(jeu_m) = jeu_metal {
+            peindre_finition_plaque_hifi(
+                image,
+                rep,
+                &self.theme,
+                Zone::new(z_transport.x - 4.0, z_transport.y - 4.0, z_transport.l + 8.0, z_transport.h + 6.0),
+                jeu_m,
+                false,
                 d,
             );
         }
@@ -4499,6 +4894,8 @@ impl Application for BinampApp {
                 self.reglages.mode_visu,
                 self.reglages.palette_visu,
                 &self.reglages.showcase,
+                &self.params_ui.visus_utilisateur,
+                self.reglages.visu_perso.as_ref().map(|v| v.nom.as_str()),
                 false,
                 self.survol,
                 d,
@@ -4562,8 +4959,12 @@ impl Application for BinampApp {
                 z_ecran,
                 &mut self.menu_ctx,
                 self.reglages.glow_disque,
+                self.reglages.decoration_effective(),
                 self.reglages.style_disque,
                 self.reglages.style_cassette,
+                self.reglages.style_lecteur_vertical,
+                &self.params_ui.decos_utilisateur,
+                self.reglages.deco_perso.as_ref().map(|d| d.nom.as_str()),
                 self.a_pochette_courante,
                 self.reglages.mode_forme_onde,
                 self.reglages.minutage_restant,
@@ -4762,6 +5163,9 @@ impl Application for BinampApp {
     fn prochaine_image(&self) -> Option<f32> {
         if !self.visible {
             return None;
+        }
+        if self.anim_faders_eq.is_some() {
+            return Some(1.0 / 60.0);
         }
         if self.export_en_cours()
             || self.etat_maj_courant().est_occupe()
@@ -5982,6 +6386,10 @@ impl Application for BinampApp {
         if let Some(jeu) = jeu_fille {
             peindre_pate_papier(image, rep, Zone::new(0.0, 0.0, w, h), jeu, d);
         }
+        let jeu_metal_fille = self.synchroniser_textures_metal(toile);
+        if let Some(jeu_m) = jeu_metal_fille {
+            peindre_fond_alu(image, rep, Zone::new(0.0, 0.0, w, h), jeu_m, self.theme.mode, d);
+        }
         poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
         let z_ent = Zone::new(0.0, 0.0, w, 28.0);
         let titre_pl_fille;
@@ -6050,6 +6458,7 @@ impl Application for BinampApp {
                     corps,
                     self.reglages.mode_visu,
                     self.reglages.palette_visu,
+                    self.reglages.couleurs_visu_actives(),
                     &self.reglages.showcase,
                     &trame,
                     &mut self.visu_fille,
@@ -6069,6 +6478,8 @@ impl Application for BinampApp {
                         self.reglages.mode_visu,
                         self.reglages.palette_visu,
                         &self.reglages.showcase,
+                        &self.params_ui.visus_utilisateur,
+                        self.reglages.visu_perso.as_ref().map(|v| v.nom.as_str()),
                         false,
                         survol,
                         d,
@@ -6232,8 +6643,12 @@ impl Application for BinampApp {
                 Zone::new(0.0, 0.0, w, h),
                 &mut self.menu_ctx_fille,
                 self.reglages.glow_disque,
+                self.reglages.decoration_effective(),
                 self.reglages.style_disque,
                 self.reglages.style_cassette,
+                self.reglages.style_lecteur_vertical,
+                &self.params_ui.decos_utilisateur,
+                self.reglages.deco_perso.as_ref().map(|d| d.nom.as_str()),
                 self.a_pochette_courante,
                 self.reglages.mode_forme_onde,
                 self.reglages.minutage_restant,
@@ -6262,6 +6677,16 @@ impl Application for BinampApp {
                 Zone::new(0.0, 0.0, w, h),
                 self.theme.mode,
                 self.reglages.grain_papier,
+            );
+        } else if let Some(jeu_m) = jeu_metal_fille {
+            peindre_finition_plaque_hifi(
+                image,
+                rep,
+                &self.theme,
+                Zone::new(0.0, 0.0, w, h),
+                jeu_m,
+                true,
+                d,
             );
         }
 
@@ -6872,6 +7297,96 @@ fn lancer_dialogue_exporter_theme(nom_defaut: &str) -> Option<PathBuf> {
         .nom_initial(nom_defaut)
         .filtres(vec![
             FiltreDialogue::nouveau("Thème Binamp", &["*.binamptheme"]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour importer une décoration échangeable `.binampdeco`.
+fn lancer_dialogue_importer_deco() -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dossier = dossier_decos()
+        .filter(|d| d.is_dir())
+        .or_else(dirs::download_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Ouvrir)
+        .titre("Importer une décoration Binamp (.binampdeco)")
+        .libelle_valider("Importer")
+        .dossier_initial(dossier)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Décoration Binamp", &["*.binampdeco"]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour exporter la décoration actuelle au format `.binampdeco`.
+fn lancer_dialogue_exporter_deco(nom_defaut: &str) -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dossier = dossier_decos()
+        .filter(|d| d.is_dir())
+        .or_else(dirs::desktop_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Enregistrer)
+        .titre("Exporter la décoration au format .binampdeco")
+        .libelle_valider("Exporter")
+        .dossier_initial(dossier)
+        .nom_initial(nom_defaut)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Décoration Binamp", &["*.binampdeco"]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour importer une visualisation échangeable `.binampvisu`.
+fn lancer_dialogue_importer_visu() -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dossier = dossier_visus()
+        .filter(|d| d.is_dir())
+        .or_else(dirs::download_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Ouvrir)
+        .titre("Importer une visualisation Binamp (.binampvisu)")
+        .libelle_valider("Importer")
+        .dossier_initial(dossier)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Visualisation Binamp", &["*.binampvisu"]),
+            FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
+        ]);
+
+    choisir(&demande).premier().cloned()
+}
+
+/// Ouvre le sélecteur pour exporter la visualisation actuelle au format `.binampvisu`.
+fn lancer_dialogue_exporter_visu(nom_defaut: &str) -> Option<PathBuf> {
+    use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
+
+    let dossier = dossier_visus()
+        .filter(|d| d.is_dir())
+        .or_else(dirs::desktop_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let demande = DemandeDialogue::nouvelle(ModeDialogue::Enregistrer)
+        .titre("Exporter la visualisation au format .binampvisu")
+        .libelle_valider("Exporter")
+        .dossier_initial(dossier)
+        .nom_initial(nom_defaut)
+        .filtres(vec![
+            FiltreDialogue::nouveau("Visualisation Binamp", &["*.binampvisu"]),
             FiltreDialogue::nouveau("Tous les fichiers", &["*"]),
         ]);
 

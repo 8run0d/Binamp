@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "nom": "OLED Hi-Fi Grille",
+  "auteur": "Binamp",
+  "description": "Grille perspective 3D champagne & bleu VU-mètre sur dalle noire OLED.",
+  "moteur": "GrillePerspective",
+  "palette": "Accent",
+  "couleurs_perso": {
+    "fond": "#06080C",
+    "primaire": "#E4B666",
+    "secondaire": "#4EB2FF",
+    "tertiaire": "#F4ECE0",
+    "grille": "#222936",
+    "crete": "#FFF3D6",
+    "mode_clair": false
+  },
+  "afficher_hud": true
+}

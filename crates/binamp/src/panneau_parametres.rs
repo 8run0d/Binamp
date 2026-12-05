@@ -10,9 +10,10 @@ use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::midi::EtatMidi;
 use crate::reglages::{tsl_vers_rvb, ReglagesBinamp};
 use binamp_visuel::{
-    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte, texte_centre,
-    tronquer, BudgetGraphique, FichierTheme, ModeTheme, StyleCassette, StyleDisque, StyleTheme,
-    ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, peindre_corps_bouton_hifi, rect,
+    rect_theme, texte, texte_centre, tronquer, BudgetGraphique, FichierDeco, FichierTheme,
+    FichierVisu, ModeTheme, StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme,
+    ThemeBinamp, TypeDecoration, Zone,
 };
 use std::path::PathBuf;
 use toile::{Couleur, Disque, Image, Melange, Toile};
@@ -40,13 +41,15 @@ pub struct EtatUiParametres {
     pub defilement_controles: f32,
     pub apprentissage: Option<CibleApprentissage>,
     pub themes_utilisateur: Vec<(PathBuf, FichierTheme)>,
+    pub decos_utilisateur: Vec<(PathBuf, FichierDeco)>,
+    pub visus_utilisateur: Vec<(PathBuf, FichierVisu)>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct GeometrieParametres {
     pub onglets: [(Zone, OngletParametres); 3],
     // Onglet Apparence
-    pub boutons_style: [(Zone, StyleTheme); 2],
+    pub boutons_style: [(Zone, StyleTheme); 3],
     pub boutons_themes_perso: Vec<(Zone, usize)>,
     pub bouton_importer_theme: Zone,
     pub bouton_exporter_theme: Zone,
@@ -58,10 +61,17 @@ pub struct GeometrieParametres {
     pub barre_glow: Zone,
     // Réglages spécifiques au thème Papier
     pub barre_grain_papier: Zone,
+    // Décoration indépendante (.binampdeco) + finitions
+    pub boutons_deco: [(Zone, TypeDecoration); 3],
+    pub bouton_importer_deco: Zone,
+    pub bouton_exporter_deco: Zone,
     pub boutons_style_cassette: [(Zone, StyleCassette); 3],
-    // Réglages spécifiques au thème Binamp Classique
+    pub boutons_style_lecteur: [(Zone, StyleLecteurVertical); 3],
     pub boutons_style_disque: Vec<(Zone, StyleDisque)>,
     pub bouton_glow_disque: Zone,
+    // Visualisations (.binampvisu)
+    pub bouton_importer_visu: Zone,
+    pub bouton_exporter_visu: Zone,
     // Onglet Contrôles & MIDI
     pub bouton_scanner_midi: Zone,
     pub boutons_sous_vue: [(Zone, SousVueControles); 2],
@@ -103,6 +113,7 @@ pub fn budget_depuis_x(barre: Zone, x: f32) -> BudgetGraphique {
 enum IconeParam {
     Classique,
     Papier,
+    Hifi,
     ClavierMidi,
     Systeme,
     Importer,
@@ -143,6 +154,26 @@ fn peindre_icone_param(
             ligne(img, rep, cx - 1.5, cy + 0.5, cx, cy - 2.3, encre, 1.25);
             ligne(img, rep, cx, cy - 2.3, cx + 1.5, cy + 2.1, encre, 1.25);
             ligne(img, rep, cx + 1.5, cy + 2.1, cx + 3.6, cy + 0.5, encre, 1.2);
+        }
+        IconeParam::Hifi => {
+            cadre(
+                img,
+                rep,
+                Zone::new(cx - 5.8, cy - 4.2, 11.6, 8.4),
+                Couleur::TRANSPARENT,
+                encre,
+                1.1,
+            );
+            img.disque(
+                Disque::plein([cx - 2.4, cy + 0.3], 2.0, Couleur::TRANSPARENT, rep)
+                    .lisere(encre, 1.0, 0.0, 0.0, 0.0),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([cx + 2.4, cy + 0.3], 2.0, Couleur::TRANSPARENT, rep)
+                    .lisere(encre, 1.0, 0.0, 0.0, 0.0),
+                Melange::Normal,
+            );
         }
         IconeParam::Papier => {
             let x0 = cx - 4.0;
@@ -340,51 +371,71 @@ fn bouton_icone_sobre(
     taille_txt: f32,
     densite: f32,
 ) {
-    let fond = if !active_inter {
-        theme.surface
-    } else if actif {
-        theme.accent_sombre_fond
-    } else if survol {
-        theme.bouton_survol
+    let (fond, encre, c_icone) = if theme.style == StyleTheme::Hifi {
+        peindre_corps_bouton_hifi(img, rep, theme, z, actif && active_inter, survol && active_inter, false);
+        let encre_h = if !active_inter {
+            theme.texte_discret
+        } else if actif {
+            theme.accent
+        } else {
+            theme.texte
+        };
+        let c_ic_h = if !active_inter {
+            theme.texte_discret
+        } else if actif || survol {
+            theme.accent
+        } else {
+            theme.texte_secondaire
+        };
+        (theme.bouton_fond, encre_h, c_ic_h)
     } else {
-        theme.surface_ecran
-    };
-    let bord = if !active_inter {
-        theme.bord.alpha(0.5)
-    } else if actif {
-        theme.accent
-    } else if survol {
-        theme.bord_fort
-    } else {
-        theme.bord
-    };
-    let encre = if !active_inter {
-        theme.texte_discret
-    } else if actif {
-        theme.texte
-    } else if survol {
-        theme.bouton_texte_survol
-    } else {
-        theme.texte_secondaire
-    };
-    let c_icone = if !active_inter {
-        theme.texte_discret
-    } else if actif {
-        theme.accent
-    } else {
-        encre
-    };
+        let fond = if !active_inter {
+            theme.surface
+        } else if actif {
+            theme.accent_sombre_fond
+        } else if survol {
+            theme.bouton_survol
+        } else {
+            theme.surface_ecran
+        };
+        let bord = if !active_inter {
+            theme.bord.alpha(0.5)
+        } else if actif {
+            theme.accent
+        } else if survol {
+            theme.bord_fort
+        } else {
+            theme.bord
+        };
+        let encre = if !active_inter {
+            theme.texte_discret
+        } else if actif {
+            theme.texte
+        } else if survol {
+            theme.bouton_texte_survol
+        } else {
+            theme.texte_secondaire
+        };
+        let c_icone = if !active_inter {
+            theme.texte_discret
+        } else if actif {
+            theme.accent
+        } else {
+            encre
+        };
 
-    cadre_theme(
-        img,
-        rep,
-        theme,
-        z,
-        fond,
-        bord,
-        if actif { 1.4 } else { 1.05 },
-        theme.rayon_bouton,
-    );
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z,
+            fond,
+            bord,
+            if actif { 1.4 } else { 1.05 },
+            theme.rayon_bouton,
+        );
+        (fond, encre, c_icone)
+    };
     if actif && active_inter && theme.style != StyleTheme::Papier {
         rect(
             img,
@@ -585,19 +636,22 @@ fn peindre_onglet_apparence(
     cy += 15.0;
 
     let styles = [
-        (StyleTheme::Classique, IconeParam::Classique, "BINAMP CLASSIQUE"),
+        (StyleTheme::Classique, IconeParam::Classique, "CLASSIQUE"),
         (StyleTheme::Papier, IconeParam::Papier, "PAPIER"),
+        (StyleTheme::Hifi, IconeParam::Hifi, "HI-FI"),
     ];
+    let gap_st = 6.0;
+    let w_st = ((inner.l - 2.0 * gap_st) / 3.0).floor();
     for (i, (st, ic, lbl)) in styles.into_iter().enumerate() {
-        let zb = Zone::new(
-            inner.x + i as f32 * (w_g + gap),
-            cy,
-            if i == 0 { w_g } else { w_d },
-            26.0,
-        );
+        let wi = if i == 2 {
+            (inner.l - 2.0 * gap_st - 2.0 * w_st).max(60.0)
+        } else {
+            w_st
+        };
+        let zb = Zone::new(inner.x + i as f32 * (w_st + gap_st), cy, wi, 26.0);
         let actif = reglages.theme_perso.is_none() && reglages.style_theme == st;
         bouton_icone_sobre(
-            toile, img, rep, theme, zb, ic, lbl, actif, sur(zb), true, 8.8, densite,
+            toile, img, rep, theme, zb, ic, lbl, actif, sur(zb), true, 8.4, densite,
         );
         geo.boutons_style[i] = (zb, st);
     }
@@ -828,105 +882,210 @@ fn peindre_onglet_apparence(
     }
     cy += 30.0;
 
-    // 3. Support rotatif propre au thème : Cassette audio (Papier) ou Disque CD/Vinyle (Classique)
-    if est_papier {
-        texte(
-            toile,
-            img,
-            rep,
-            "CASSETTE AUDIO (2 BOBINES INTERACTIVES)",
-            &theme.police_mono,
-            8.6,
-            700.0,
-            inner.x,
-            cy,
-            theme.accent,
-            densite,
-        );
-        cy += 14.0;
-        let gap_c = 6.0;
-        let w_c = ((inner.l - 2.0 * gap_c) / 3.0).floor();
-        for (i, st) in StyleCassette::TOUS.into_iter().enumerate() {
-            let wc = if i == 2 {
-                (inner.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
-            } else {
-                w_c
-            };
-            let zc = Zone::new(inner.x + i as f32 * (w_c + gap_c), cy, wc, 23.0);
-            bouton_texte(
-                toile,
-                img,
-                rep,
-                theme,
-                zc,
-                st.etiquette(),
-                reglages.style_cassette == st,
-                sur(zc),
-                false,
-                8.4,
-                densite,
-            );
-            geo.boutons_style_cassette[i] = (zc, st);
-        }
-    } else {
-        texte(
-            toile,
-            img,
-            rep,
-            "DISQUE ROTATIF",
-            &theme.police_mono,
-            8.6,
-            700.0,
-            inner.x,
-            cy,
-            theme.accent,
-            densite,
-        );
-        cy += 14.0;
-        let w_halo = 64.0;
-        let zone_styles_l = (inner.l - w_halo - 6.0).max(160.0);
-        let styles_d = [
-            (StyleDisque::AlbumAuto, "POCHETTE"),
-            (StyleDisque::Aluminium, "ALU"),
-            (StyleDisque::VinyleNoir, "VINYLE"),
-            (StyleDisque::TitaneFume, "TITANE"),
-            (StyleDisque::Minimal, "MINIMAL"),
-        ];
-        let gap_d = 4.0;
-        let w_d_btn = ((zone_styles_l - gap_d * (styles_d.len() as f32 - 1.0)) / styles_d.len() as f32).floor();
-        for (i, (st, lbl)) in styles_d.into_iter().enumerate() {
-            let zd = Zone::new(inner.x + i as f32 * (w_d_btn + gap_d), cy, w_d_btn, 23.0);
-            bouton_texte(
-                toile,
-                img,
-                rep,
-                theme,
-                zd,
-                lbl,
-                reglages.style_disque == st,
-                sur(zd),
-                false,
-                8.0,
-                densite,
-            );
-            geo.boutons_style_disque.push((zd, st));
-        }
-        geo.bouton_glow_disque = Zone::new(inner.droite() - w_halo, cy, w_halo, 23.0);
+    // 3. Décoration indépendante (.binampdeco) : Disque / Cassette / Lecteur vertical + finitions
+    let deco_act = reglages.decoration_effective();
+    texte(
+        toile,
+        img,
+        rep,
+        "DÉCORATION PLATINE (.BINAMPDECO)",
+        &theme.police_mono,
+        8.6,
+        700.0,
+        inner.x,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 14.0;
+    let gap_dc = 5.0;
+    let w_io_d = 46.0;
+    let l_tabs_dc = (inner.l - 2.0 * w_io_d - 2.0 * gap_dc).max(150.0);
+    let w_dc = ((l_tabs_dc - 2.0 * gap_dc) / 3.0).floor();
+    for (i, td) in TypeDecoration::TOUS.into_iter().enumerate() {
+        let lbl = match td {
+            TypeDecoration::Disque => "DISQUE",
+            TypeDecoration::Cassette => "CASSETTE",
+            TypeDecoration::LecteurVertical => "VERTICAL",
+        };
+        let zd = Zone::new(inner.x + i as f32 * (w_dc + gap_dc), cy, w_dc, 22.0);
         bouton_texte(
             toile,
             img,
             rep,
             theme,
-            geo.bouton_glow_disque,
-            if reglages.glow_disque { "HALO ON" } else { "HALO OFF" },
-            reglages.glow_disque,
-            sur(geo.bouton_glow_disque),
+            zd,
+            lbl,
+            deco_act == td,
+            sur(zd),
             true,
             8.0,
             densite,
         );
+        geo.boutons_deco[i] = (zd, td);
     }
-    cy += 30.0;
+    geo.bouton_importer_deco = Zone::new(inner.droite() - 2.0 * w_io_d - gap_dc, cy, w_io_d, 22.0);
+    geo.bouton_exporter_deco = Zone::new(inner.droite() - w_io_d, cy, w_io_d, 22.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_importer_deco,
+        "IMP.",
+        false,
+        sur(geo.bouton_importer_deco),
+        true,
+        7.8,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_exporter_deco,
+        "EXP.",
+        false,
+        sur(geo.bouton_exporter_deco),
+        true,
+        7.8,
+        densite,
+    );
+    cy += 26.0;
+
+    match deco_act {
+        TypeDecoration::Cassette => {
+            let gap_c = 6.0;
+            let w_c = ((inner.l - 2.0 * gap_c) / 3.0).floor();
+            for (i, st) in StyleCassette::TOUS.into_iter().enumerate() {
+                let wc = if i == 2 {
+                    (inner.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
+                } else {
+                    w_c
+                };
+                let zc = Zone::new(inner.x + i as f32 * (w_c + gap_c), cy, wc, 22.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zc,
+                    st.etiquette(),
+                    reglages.style_cassette == st,
+                    sur(zc),
+                    false,
+                    8.2,
+                    densite,
+                );
+                geo.boutons_style_cassette[i] = (zc, st);
+            }
+        }
+        TypeDecoration::LecteurVertical => {
+            let gap_c = 6.0;
+            let w_c = ((inner.l - 2.0 * gap_c) / 3.0).floor();
+            for (i, st) in StyleLecteurVertical::TOUS.into_iter().enumerate() {
+                let wc = if i == 2 {
+                    (inner.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
+                } else {
+                    w_c
+                };
+                let zc = Zone::new(inner.x + i as f32 * (w_c + gap_c), cy, wc, 22.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zc,
+                    st.etiquette(),
+                    reglages.style_lecteur_vertical == st,
+                    sur(zc),
+                    true,
+                    8.2,
+                    densite,
+                );
+                geo.boutons_style_lecteur[i] = (zc, st);
+            }
+        }
+        TypeDecoration::Disque => {
+            let w_halo = 64.0;
+            let zone_styles_l = (inner.l - w_halo - 6.0).max(160.0);
+            let styles_d = [
+                (StyleDisque::AlbumAuto, "POCHETTE"),
+                (StyleDisque::Aluminium, "ALU"),
+                (StyleDisque::VinyleNoir, "VINYLE"),
+                (StyleDisque::TitaneFume, "TITANE"),
+                (StyleDisque::Minimal, "MINIMAL"),
+            ];
+            let gap_d = 4.0;
+            let w_d_btn = ((zone_styles_l - gap_d * (styles_d.len() as f32 - 1.0)) / styles_d.len() as f32).floor();
+            for (i, (st, lbl)) in styles_d.into_iter().enumerate() {
+                let zd = Zone::new(inner.x + i as f32 * (w_d_btn + gap_d), cy, w_d_btn, 22.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zd,
+                    lbl,
+                    reglages.style_disque == st,
+                    sur(zd),
+                    false,
+                    7.8,
+                    densite,
+                );
+                geo.boutons_style_disque.push((zd, st));
+            }
+            geo.bouton_glow_disque = Zone::new(inner.droite() - w_halo, cy, w_halo, 22.0);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                geo.bouton_glow_disque,
+                if reglages.glow_disque { "HALO ON" } else { "HALO OFF" },
+                reglages.glow_disque,
+                sur(geo.bouton_glow_disque),
+                true,
+                7.8,
+                densite,
+            );
+        }
+    }
+    cy += 27.0;
+
+    // 3 bis. Import / Export Visualisations (.binampvisu)
+    geo.bouton_importer_visu = Zone::new(inner.x, cy, w_g, 21.0);
+    geo.bouton_exporter_visu = Zone::new(x_d, cy, w_d, 21.0);
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_importer_visu,
+        IconeParam::Importer,
+        "IMPORTER .BINAMPVISU",
+        false,
+        sur(geo.bouton_importer_visu),
+        true,
+        7.8,
+        densite,
+    );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_exporter_visu,
+        IconeParam::Exporter,
+        "EXPORTER .BINAMPVISU",
+        false,
+        sur(geo.bouton_exporter_visu),
+        true,
+        7.8,
+        densite,
+    );
+    cy += 26.0;
 
     // 3. Couleur d'accent (6 pastilles du thème actif + spectre continu)
     texte(

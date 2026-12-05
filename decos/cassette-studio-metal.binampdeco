@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "nom": "Cassette Studio Métal",
+  "auteur": "Binamp",
+  "description": "Cassette Type IV anthracite studio avec accent champagne doré.",
+  "socle": "Cassette",
+  "style_cassette": "ChromeStudio",
+  "couleurs": {
+    "coque": "#2B2F37",
+    "etiquette": "#F4ECDC",
+    "bande": "#3B2820",
+    "accent": "#D8A648"
+  }
+}

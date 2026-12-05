@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "nom": "Hi-Fi",
+  "auteur": "Binamp",
+  "description": "Aluminium brossé anodisé, visserie discrète, boutons usinés, lecteur CD vertical métallique, écran tactile Marantz, faders motorisés et téléviseur UHD.",
+  "style": "Hifi",
+  "mode_defaut": "Sombre",
+  "rayon_panneau": 4.5,
+  "rayon_bouton": 3.0,
+  "lueur": 0.30,
+  "sombre": {
+    "fond": "#181B21",
+    "surface": "#22262E",
+    "surface_haute": "#2E333D",
+    "surface_ecran": "#080A0E",
+    "bord": "#444A56",
+    "bord_fort": "#687080",
+    "texte": "#ECF0F6",
+    "texte_secondaire": "#A6ADBA",
+    "texte_discret": "#707886",
+    "bouton_fond": "#2E333D",
+    "grille": "#303540",
+    "ombre_encre": "#000000"
+  },
+  "clair": {
+    "fond": "#C6CCD4",
+    "surface": "#D4D9E0",
+    "surface_haute": "#E2E6EC",
+    "surface_ecran": "#0B0D11",
+    "bord": "#969DA8",
+    "bord_fort": "#6A717E",
+    "texte": "#181C23",
+    "texte_secondaire": "#464C56",
+    "texte_discret": "#6C727E",
+    "bouton_fond": "#DEE2E8",
+    "grille": "#AEB4BE",
+    "ombre_encre": "#141820"
+  },
+  "accents": [
+    { "nom": "Champagne Marantz", "sombre": "#E4B666", "clair": "#A87222" },
+    { "nom": "Ambre Tube", "sombre": "#F6922C", "clair": "#C05C0E" },
+    { "nom": "Bleu VU-Mètre", "sombre": "#4EB2FF", "clair": "#1C6CBC" },
+    { "nom": "Vert Studio", "sombre": "#4CE08E", "clair": "#1A8A4C" },
+    { "nom": "Rouge Crête", "sombre": "#F44E42", "clair": "#C22A22" },
+    { "nom": "Argent Pur", "sombre": "#E2E8F2", "clair": "#343A44" }
+  ]
+}

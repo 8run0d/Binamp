@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "nom": "Vinyle Or",
+  "auteur": "Binamp",
+  "description": "Plateau vinyle noir avec liseré champagne doré et halo actif.",
+  "socle": "Disque",
+  "style_disque": "VinyleNoir",
+  "glow_disque": true,
+  "couleurs": {
+    "accent": "#E4B666"
+  }
+}

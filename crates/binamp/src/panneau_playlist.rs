@@ -2,8 +2,8 @@
 
 use binamp_biblio::{formater_duree, Playlist};
 use binamp_visuel::{
-    bouton_texte, cadre_theme, ligne, rect, rect_theme, texte, texte_droite, tronquer, ModeTheme,
-    StyleTheme, ThemeBinamp, Zone,
+    bouton_texte, cadre_theme, ligne, peindre_ecran_verre_hifi, rect, rect_theme, texte,
+    texte_droite, tronquer, ModeTheme, StyleTheme, ThemeBinamp, Zone,
 };
 use toile::{Couleur, Image, Toile};
 
@@ -61,7 +61,35 @@ pub fn peindre_playlist(
     densite: f32,
 ) -> GeometriePlaylist {
     let mut geo = GeometriePlaylist::default();
-    let inner = z.retrait(10.0);
+    let est_hifi = theme.style == StyleTheme::Hifi;
+    let theme_marantz_stock;
+    let theme_ui: &ThemeBinamp = if est_hifi {
+        // Playlist façon écran tactile d'amplificateur Marantz : dalle verre noir profond encastrée dans la plaque alu
+        let z_verre = z.retrait(7.0);
+        if z_verre.l >= 120.0 && z_verre.h >= 80.0 {
+            peindre_ecran_verre_hifi(img, rep, theme, z_verre, 5.0);
+        }
+        let mut tm = if theme.mode == ModeTheme::Clair {
+            theme.avec_mode(ModeTheme::Sombre)
+        } else {
+            theme.clone()
+        };
+        tm.surface = Couleur([10, 12, 16, 255]);
+        tm.surface_haute = Couleur([18, 21, 28, 255]);
+        tm.surface_ecran = Couleur([8, 10, 14, 255]);
+        tm.bouton_fond = Couleur([20, 24, 32, 255]);
+        tm.bord = Couleur([46, 52, 64, 255]);
+        tm.bord_fort = Couleur([74, 82, 98, 255]);
+        tm.texte = Couleur([242, 238, 228, 255]);
+        tm.texte_secondaire = Couleur([174, 170, 160, 255]);
+        tm.texte_discret = Couleur([114, 114, 118, 255]);
+        theme_marantz_stock = tm;
+        &theme_marantz_stock
+    } else {
+        theme
+    };
+    let theme = theme_ui;
+    let inner = z.retrait(if est_hifi { 13.0 } else { 10.0 });
     if inner.l < 120.0 || inner.h < 80.0 {
         return geo;
     }
@@ -145,6 +173,12 @@ pub fn peindre_playlist(
             Couleur([210, 206, 198, 255]),
             Couleur([190, 186, 178, 255]),
             theme.texte,
+        ),
+        (StyleTheme::Hifi, _) => (
+            Couleur([9, 11, 15, 255]),
+            Couleur([14, 17, 23, 255]),
+            Couleur([30, 34, 44, 255]),
+            Couleur([250, 244, 230, 255]),
         ),
     };
 

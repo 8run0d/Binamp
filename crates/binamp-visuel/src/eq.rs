@@ -2,10 +2,11 @@
 //! fréquentielle temps réel.
 
 use crate::dessin::{
-    bouton_texte, cadre, ligne, lueur_rect, onglet_minimal, rect, texte_centre, texte_droite,
-    tronquer, Zone,
+    bouton_texte, cadre, cadre_arrondi, ligne, lueur_rect, onglet_minimal, rect, rect_arrondi,
+    texte_centre, texte_droite, tronquer, Zone,
 };
-use crate::theme::{BudgetGraphique, ModeTheme, ThemeBinamp};
+use crate::metal::peindre_ecran_verre_hifi;
+use crate::theme::{melanger, BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
 use binamp_audio::{courbe_reponse_eq, ModeBandesEq, ReglageEq, TrameAnalyse, NB_BANDES};
 use toile::{Couleur, Disque, Image, Melange, Toile};
 
@@ -509,7 +510,20 @@ fn peindre_courbe_eq(
     trame: Option<&TrameAnalyse>,
     densite: f32,
 ) {
-    cadre(img, rep, z, theme.surface_ecran, theme.bord, 1.0);
+    let theme_oled_stock;
+    let theme_courbe: &ThemeBinamp = if theme.style == StyleTheme::Hifi {
+        peindre_ecran_verre_hifi(img, rep, theme, z, 4.0);
+        if theme.mode == ModeTheme::Clair {
+            theme_oled_stock = theme.avec_mode(ModeTheme::Sombre);
+            &theme_oled_stock
+        } else {
+            theme
+        }
+    } else {
+        cadre(img, rep, z, theme.surface_ecran, theme.bord, 1.0);
+        theme
+    };
+    let theme = theme_courbe;
     let inner = z.retrait(3.0);
     if inner.l < 72.0 || inner.h < 18.0 {
         return;
@@ -800,65 +814,178 @@ fn peindre_fader(
     let cx = z.x + z.l * 0.5;
     let rail_w = if z.l < 18.0 { 3.0 } else { 4.0 };
     let rail = Zone::new(cx - rail_w * 0.5, z.y + 4.0, rail_w, (z.h - 8.0).max(16.0));
-    let fond_rail = if theme.mode == ModeTheme::Clair {
-        theme.bord
-    } else {
-        theme.surface_ecran
-    };
-    rect(img, rep, rail, fond_rail);
-
     let norm = ((db + 12.0) / 24.0).clamp(0.0, 1.0);
     let mid_y = rail.y + rail.h * 0.5;
     let curseur_y = rail.bas() - norm * rail.h;
 
-    let c_rempl = if !actif {
-        theme.texte_discret
-    } else if est_preampli {
-        theme.texte
-    } else {
-        theme.accent
-    };
-
-    // Remplissage depuis le 0 dB central vers la valeur courante
-    let (ry, rh) = if curseur_y < mid_y {
-        (curseur_y, mid_y - curseur_y)
-    } else {
-        (mid_y, curseur_y - mid_y)
-    };
-    if rh > 0.5 {
-        let z_rempl = Zone::new(rail.x, ry, rail.l, rh);
-        if actif && !est_preampli {
-            lueur_rect(img, rep, theme, z_rempl, c_rempl, 0.45);
+    if theme.style == StyleTheme::Hifi {
+        // Vrai fader linéaire hi-fi : graduations gravées au laser, fente fraisée noire et capuchon alu 3D concave
+        let clair = theme.mode == ModeTheme::Clair;
+        let c_grad = if clair {
+            Couleur([78, 84, 94, 155])
+        } else {
+            Couleur([148, 156, 172, 115])
+        };
+        if z.l >= 16.0 {
+            let tick_ext = (z.l * 0.38).min(11.0);
+            let tick_int = rail_w * 0.5 + 2.0;
+            for step in 0..=8 {
+                let t = step as f32 / 8.0;
+                let gy = rail.y + t * rail.h;
+                let long = step == 0 || step == 4 || step == 8;
+                let l_t = if long { tick_ext } else { tick_int + (tick_ext - tick_int) * 0.55 };
+                let c_t = if step == 4 { theme.accent.alpha(0.75) } else { c_grad };
+                ligne(img, rep, cx - l_t, gy, cx - tick_int, gy, c_t, if long { 1.0 } else { 0.7 });
+                ligne(img, rep, cx + tick_int, gy, cx + l_t, gy, c_t, if long { 1.0 } else { 0.7 });
+            }
         }
-        rect(img, rep, z_rempl, c_rempl);
-    }
-
-    // Curseur rectangulaire adapté à la densité de colonnes (5, 10 ou 20 bandes)
-    let kw = (z.l * 0.72).clamp(8.0, 22.0);
-    let kh = if z.l < 18.0 { 7.0 } else { 8.0 };
-    let kz = Zone::new(cx - kw * 0.5, curseur_y - kh * 0.5, kw, kh);
-    let c_curseur = if survole {
-        theme.accent_vif
-    } else if actif {
-        theme.texte
-    } else {
-        theme.texte_discret
-    };
-    if survole && actif {
-        lueur_rect(img, rep, theme, kz, theme.accent_vif, 0.7);
-    }
-    cadre(img, rep, kz, c_curseur, theme.fond, 1.0);
-    if kw >= 10.0 {
-        ligne(
+        // Fente noire encastrée avec biseau métallique
+        rect_arrondi(
             img,
             rep,
-            kz.x + 2.0,
-            curseur_y,
-            kz.droite() - 2.0,
-            curseur_y,
-            theme.fond,
-            1.0,
+            Zone::new(rail.x - 0.6, rail.y - 0.6, rail.l + 1.2, rail.h + 1.2),
+            if clair { Couleur([255, 255, 255, 165]) } else { Couleur([90, 98, 114, 110]) },
+            2.0,
         );
+        rect_arrondi(img, rep, rail, Couleur([7, 9, 12, 255]), 1.5);
+        // Fine LED de course depuis le 0 dB
+        let (ry, rh) = if curseur_y < mid_y {
+            (curseur_y, mid_y - curseur_y)
+        } else {
+            (mid_y, curseur_y - mid_y)
+        };
+        if rh > 0.6 && actif {
+            let c_led = if est_preampli { theme.texte } else { theme.accent };
+            rect(img, rep, Zone::new(cx - 0.9, ry, 1.8, rh), c_led.alpha(0.85));
+        }
+
+        // Capuchon de fader 3D concave usiné en aluminium (type console / ampli motorisé)
+        let kw = (z.l * 0.74).clamp(10.0, 24.0);
+        let kh = if z.l < 18.0 { 11.0 } else { 15.0 };
+        let kz = Zone::new(cx - kw * 0.5, curseur_y - kh * 0.5, kw, kh);
+        // Double ombre portée décalée vers le bas
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(kz.x + 1.0, kz.y + 2.6, kz.l, kz.h),
+            Couleur([0, 0, 0, if clair { 75 } else { 155 }]),
+            2.2,
+        );
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(kz.x + 0.4, kz.y + 1.2, kz.l, kz.h),
+            Couleur([0, 0, 0, if clair { 90 } else { 190 }]),
+            2.0,
+        );
+        let c_cap_haut = if clair {
+            Couleur([236, 240, 246, 255])
+        } else {
+            Couleur([118, 126, 140, 255])
+        };
+        let c_cap_creux = if clair {
+            Couleur([174, 180, 190, 255])
+        } else {
+            Couleur([46, 51, 60, 255])
+        };
+        let c_cap_bas = if clair {
+            Couleur([204, 210, 220, 255])
+        } else {
+            Couleur([78, 84, 96, 255])
+        };
+        let bord_cap = if survole {
+            theme.accent
+        } else if clair {
+            Couleur([82, 88, 98, 255])
+        } else {
+            Couleur([16, 18, 24, 255])
+        };
+        cadre_arrondi(img, rep, kz, melanger(c_cap_haut, c_cap_bas, 0.5), bord_cap, 1.0, 2.0);
+        // Pente concave supérieure (claire) + gorge centrale (sombre) + pente inférieure
+        rect(
+            img,
+            rep,
+            Zone::new(kz.x + 1.0, kz.y + 1.0, (kz.l - 2.0).max(0.0), (kh * 0.30).max(1.5)),
+            c_cap_haut,
+        );
+        rect(
+            img,
+            rep,
+            Zone::new(kz.x + 1.0, curseur_y - kh * 0.18, (kz.l - 2.0).max(0.0), (kh * 0.36).max(2.0)),
+            c_cap_creux,
+        );
+        rect(
+            img,
+            rep,
+            Zone::new(kz.x + 1.0, kz.bas() - kh * 0.30 - 1.0, (kz.l - 2.0).max(0.0), (kh * 0.28).max(1.5)),
+            c_cap_bas,
+        );
+        // Ligne repère gravée lumineuse au centre exact du capuchon
+        let c_rep = if survole || (actif && db.abs() >= 0.35) {
+            theme.accent
+        } else if clair {
+            Couleur([25, 28, 34, 235])
+        } else {
+            Couleur([242, 245, 250, 240])
+        };
+        ligne(img, rep, kz.x + 1.8, curseur_y, kz.droite() - 1.8, curseur_y, c_rep, 1.6);
+    } else {
+        let fond_rail = if theme.mode == ModeTheme::Clair {
+            theme.bord
+        } else {
+            theme.surface_ecran
+        };
+        rect(img, rep, rail, fond_rail);
+
+        let c_rempl = if !actif {
+            theme.texte_discret
+        } else if est_preampli {
+            theme.texte
+        } else {
+            theme.accent
+        };
+
+        // Remplissage depuis le 0 dB central vers la valeur courante
+        let (ry, rh) = if curseur_y < mid_y {
+            (curseur_y, mid_y - curseur_y)
+        } else {
+            (mid_y, curseur_y - mid_y)
+        };
+        if rh > 0.5 {
+            let z_rempl = Zone::new(rail.x, ry, rail.l, rh);
+            if actif && !est_preampli {
+                lueur_rect(img, rep, theme, z_rempl, c_rempl, 0.45);
+            }
+            rect(img, rep, z_rempl, c_rempl);
+        }
+
+        // Curseur rectangulaire adapté à la densité de colonnes (5, 10 ou 20 bandes)
+        let kw = (z.l * 0.72).clamp(8.0, 22.0);
+        let kh = if z.l < 18.0 { 7.0 } else { 8.0 };
+        let kz = Zone::new(cx - kw * 0.5, curseur_y - kh * 0.5, kw, kh);
+        let c_curseur = if survole {
+            theme.accent_vif
+        } else if actif {
+            theme.texte
+        } else {
+            theme.texte_discret
+        };
+        if survole && actif {
+            lueur_rect(img, rep, theme, kz, theme.accent_vif, 0.7);
+        }
+        cadre(img, rep, kz, c_curseur, theme.fond, 1.0);
+        if kw >= 10.0 {
+            ligne(
+                img,
+                rep,
+                kz.x + 2.0,
+                curseur_y,
+                kz.droite() - 2.0,
+                curseur_y,
+                theme.fond,
+                1.0,
+            );
+        }
     }
 
     // Étiquette fréquence dessous (taille réduite et espacée en 20 bandes pour zéro chevauchement)

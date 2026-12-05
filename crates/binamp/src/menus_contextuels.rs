@@ -8,8 +8,10 @@ use crate::reglages::{PanneauContenu, PresetEqPerso, ZoneAncrage};
 use binamp_audio::PrereglageEq;
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, rect, texte, texte_centre,
-    tronquer, ModeFormeOnde, ModeTheme, StyleCassette, StyleDisque, StyleTheme, ThemeBinamp, Zone,
+    tronquer, FichierDeco, ModeFormeOnde, ModeTheme, StyleCassette, StyleDisque,
+    StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
 };
+use std::path::PathBuf;
 use toile::{Image, Toile};
 
 /// Quel menu contextuel léger est actuellement ouvert (mutuellement exclusifs).
@@ -66,10 +68,15 @@ pub struct GeometrieMenuContextuel {
     pub boite: Zone,
     pub fermer: Zone,
     pub zone_liste: Zone,
-    // Disque / Cassette
+    // Disque / Cassette / Lecteur vertical / .binampdeco
+    pub deco_types: Vec<(Zone, TypeDecoration)>,
     pub disque_glow: Zone,
     pub disque_styles: Vec<(Zone, StyleDisque)>,
     pub cassette_styles: Vec<(Zone, StyleCassette)>,
+    pub lecteur_styles: Vec<(Zone, StyleLecteurVertical)>,
+    pub deco_persos: Vec<(Zone, usize)>,
+    pub bouton_importer_deco: Zone,
+    pub bouton_exporter_deco: Zone,
     // Forme d'onde
     pub modes_onde: Vec<(Zone, ModeFormeOnde)>,
     // Minutage
@@ -90,8 +97,13 @@ pub enum ActionMenuContextuel {
     Aucune,
     Fermer,
     BasculerGlowDisque,
+    ChoisirDecoration(TypeDecoration),
     ChoisirStyleDisque(StyleDisque),
     ChoisirStyleCassette(StyleCassette),
+    ChoisirStyleLecteur(StyleLecteurVertical),
+    AppliquerDecoPerso(usize),
+    ImporterDeco,
+    ExporterDeco,
     ChoisirModeOnde(ModeFormeOnde),
     DefinirMinutageRestant(bool),
     BasculerMinutageMs,
@@ -115,8 +127,12 @@ pub fn peindre_menu_contextuel(
     ecran: Zone,
     menu: &mut MenuContextuel,
     glow_disque: bool,
+    decoration_active: TypeDecoration,
     style_disque: StyleDisque,
     style_cassette: StyleCassette,
+    style_lecteur: StyleLecteurVertical,
+    decos_utilisateur: &[(PathBuf, FichierDeco)],
+    nom_deco_perso_actif: Option<&str>,
     a_pochette_album: bool,
     mode_onde: ModeFormeOnde,
     minutage_restant: bool,
@@ -128,30 +144,26 @@ pub fn peindre_menu_contextuel(
 ) -> GeometrieMenuContextuel {
     match menu {
         MenuContextuel::Aucun => GeometrieMenuContextuel::default(),
-        MenuContextuel::Disque { ancre } => peindre_menu_disque(
-            toile,
-            img,
-            rep,
-            theme,
-            ecran,
-            *ancre,
-            glow_disque,
-            style_disque,
-            a_pochette_album,
-            survol,
-            densite,
-        ),
-        MenuContextuel::Cassette { ancre } => peindre_menu_cassette(
-            toile,
-            img,
-            rep,
-            theme,
-            ecran,
-            *ancre,
-            style_cassette,
-            survol,
-            densite,
-        ),
+        MenuContextuel::Disque { ancre } | MenuContextuel::Cassette { ancre } => {
+            peindre_menu_decoration(
+                toile,
+                img,
+                rep,
+                theme,
+                ecran,
+                *ancre,
+                decoration_active,
+                glow_disque,
+                style_disque,
+                style_cassette,
+                style_lecteur,
+                decos_utilisateur,
+                nom_deco_perso_actif,
+                a_pochette_album,
+                survol,
+                densite,
+            )
+        }
         MenuContextuel::FormeOnde { ancre } => peindre_menu_forme_onde(
             toile,
             img,
@@ -303,23 +315,42 @@ fn peindre_menu_panneau_dock(
     geo
 }
 
-fn peindre_menu_cassette(
+#[allow(clippy::too_many_arguments)]
+fn peindre_menu_decoration(
     toile: &mut Toile,
     img: &mut Image,
     rep: u32,
     theme: &ThemeBinamp,
     ecran: Zone,
     ancre: [f32; 2],
-    style_actif: StyleCassette,
+    decoration_active: TypeDecoration,
+    glow_disque: bool,
+    style_disque: StyleDisque,
+    style_cassette: StyleCassette,
+    style_lecteur: StyleLecteurVertical,
+    decos_utilisateur: &[(PathBuf, FichierDeco)],
+    nom_deco_perso_actif: Option<&str>,
+    a_pochette_album: bool,
     survol: Option<[f32; 2]>,
     densite: f32,
 ) -> GeometrieMenuContextuel {
-    let mw = 228.0_f32;
-    let mh = 34.0 + StyleCassette::TOUS.len() as f32 * 26.0 + 12.0;
-    let titre = if theme.style == StyleTheme::Papier {
-        "Cassette audio"
+    let nb_styles = match decoration_active {
+        TypeDecoration::Disque => StyleDisque::TOUS.len() + 1, // + glow
+        TypeDecoration::Cassette => StyleCassette::TOUS.len(),
+        TypeDecoration::LecteurVertical => StyleLecteurVertical::TOUS.len(),
+    };
+    let nb_persos = decos_utilisateur.len().min(4);
+    let h_persos = if nb_persos > 0 {
+        16.0 + nb_persos as f32 * 24.0
     } else {
-        "[ CASSETTE AUDIO ]"
+        0.0
+    };
+    let mw = 268.0_f32;
+    let mh = 34.0 + 36.0 + 16.0 + nb_styles as f32 * 26.0 + h_persos + 34.0 + 10.0;
+    let titre = if theme.style == StyleTheme::Papier {
+        "Décoration · Platine"
+    } else {
+        "[ DÉCORATION · PLATINE ]"
     };
     let (boite, fermer, mut cy) = cadre_menu(
         toile, img, rep, theme, ecran, ancre, mw, mh, titre, survol, densite,
@@ -332,24 +363,212 @@ fn peindre_menu_cassette(
     let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
     let x0 = boite.x + 8.0;
     let w_btn = (boite.l - 16.0).max(40.0);
-    for st in StyleCassette::TOUS {
-        let zr = Zone::new(x0, cy, w_btn, 22.0);
+
+    // 1. Switch direct entre Disque CD, Cassette et Lecteur vertical (indépendant du thème)
+    let w_tab = (w_btn - 8.0) / 3.0;
+    for (i, td) in TypeDecoration::TOUS.into_iter().enumerate() {
+        let lbl = match td {
+            TypeDecoration::Disque => "DISQUE",
+            TypeDecoration::Cassette => "CASSETTE",
+            TypeDecoration::LecteurVertical => "VERTICAL",
+        };
+        let zt = Zone::new(x0 + i as f32 * (w_tab + 4.0), cy, w_tab, 24.0);
         bouton_texte(
             toile,
             img,
             rep,
             theme,
-            zr,
-            st.etiquette(),
-            st == style_actif,
-            sur(zr),
-            false,
-            9.2,
+            zt,
+            lbl,
+            td == decoration_active && nom_deco_perso_actif.is_none(),
+            sur(zt),
+            true,
+            8.3,
             densite,
         );
-        geo.cassette_styles.push((zr, st));
-        cy += 26.0;
+        geo.deco_types.push((zt, td));
     }
+    cy += 32.0;
+
+    // 2. Finitions propres à la décoration active
+    let lbl_sec = match decoration_active {
+        TypeDecoration::Disque => "FINITION DU DISQUE",
+        TypeDecoration::Cassette => "FINITION DE LA CASSETTE",
+        TypeDecoration::LecteurVertical => "FINITION DU LECTEUR VERTICAL",
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        lbl_sec,
+        &theme.police_mono,
+        8.0,
+        700.0,
+        x0,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 14.0;
+
+    match decoration_active {
+        TypeDecoration::Disque => {
+            let z_g = Zone::new(x0, cy, w_btn, 22.0);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                z_g,
+                if glow_disque {
+                    "LUEUR EN ROTATION : ON"
+                } else {
+                    "LUEUR EN ROTATION : OFF"
+                },
+                glow_disque,
+                sur(z_g),
+                true,
+                8.5,
+                densite,
+            );
+            geo.disque_glow = z_g;
+            cy += 26.0;
+            for st in StyleDisque::TOUS {
+                let zr = Zone::new(x0, cy, w_btn, 22.0);
+                let lib = if st == StyleDisque::AlbumAuto && !a_pochette_album {
+                    "POCHETTE ALBUM (AUTO)"
+                } else {
+                    st.etiquette()
+                };
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zr,
+                    lib,
+                    st == style_disque,
+                    sur(zr),
+                    true,
+                    8.5,
+                    densite,
+                );
+                geo.disque_styles.push((zr, st));
+                cy += 26.0;
+            }
+        }
+        TypeDecoration::Cassette => {
+            for st in StyleCassette::TOUS {
+                let zr = Zone::new(x0, cy, w_btn, 22.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zr,
+                    st.etiquette(),
+                    st == style_cassette,
+                    sur(zr),
+                    false,
+                    9.0,
+                    densite,
+                );
+                geo.cassette_styles.push((zr, st));
+                cy += 26.0;
+            }
+        }
+        TypeDecoration::LecteurVertical => {
+            for st in StyleLecteurVertical::TOUS {
+                let zr = Zone::new(x0, cy, w_btn, 22.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zr,
+                    st.etiquette(),
+                    st == style_lecteur,
+                    sur(zr),
+                    true,
+                    8.6,
+                    densite,
+                );
+                geo.lecteur_styles.push((zr, st));
+                cy += 26.0;
+            }
+        }
+    }
+
+    // 3. Décorations .binampdeco importées
+    if nb_persos > 0 {
+        cy += 2.0;
+        texte(
+            toile,
+            img,
+            rep,
+            "MES DÉCORATIONS (.binampdeco)",
+            &theme.police_mono,
+            7.8,
+            700.0,
+            x0,
+            cy,
+            theme.texte_secondaire,
+            densite,
+        );
+        cy += 14.0;
+        for (idx, (_, fd)) in decos_utilisateur.iter().take(4).enumerate() {
+            let zr = Zone::new(x0, cy, w_btn, 20.0);
+            let actif = nom_deco_perso_actif == Some(fd.nom.as_str());
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                zr,
+                &tronquer(&fd.nom, 26),
+                actif,
+                sur(zr),
+                false,
+                8.8,
+                densite,
+            );
+            geo.deco_persos.push((zr, idx));
+            cy += 24.0;
+        }
+    }
+
+    // 4. Importer / Exporter .binampdeco
+    cy += 4.0;
+    let w_io = (w_btn - 6.0) * 0.5;
+    geo.bouton_importer_deco = Zone::new(x0, cy, w_io, 24.0);
+    geo.bouton_exporter_deco = Zone::new(x0 + w_io + 6.0, cy, w_io, 24.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_importer_deco,
+        "IMPORTER .deco",
+        false,
+        sur(geo.bouton_importer_deco),
+        true,
+        8.2,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_exporter_deco,
+        "EXPORTER .deco",
+        false,
+        sur(geo.bouton_exporter_deco),
+        true,
+        8.2,
+        densite,
+    );
+
     geo
 }
 
@@ -413,117 +632,6 @@ fn cadre_menu(
         toile, img, rep, theme, fermer, "×", false, s_fer, true, 11.0, densite,
     );
     (boite, fermer, ent.bas() + 8.0)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn peindre_menu_disque(
-    toile: &mut Toile,
-    img: &mut Image,
-    rep: u32,
-    theme: &ThemeBinamp,
-    ecran: Zone,
-    ancre: [f32; 2],
-    glow_disque: bool,
-    style_disque: StyleDisque,
-    a_pochette_album: bool,
-    survol: Option<[f32; 2]>,
-    densite: f32,
-) -> GeometrieMenuContextuel {
-    let mut geo = GeometrieMenuContextuel::default();
-    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
-    let (boite, fermer, mut cy) = cadre_menu(
-        toile,
-        img,
-        rep,
-        theme,
-        ecran,
-        ancre,
-        244.0,
-        228.0,
-        "[ DISQUE · OPTIONS ]",
-        survol,
-        densite,
-    );
-    geo.boite = boite;
-    geo.fermer = fermer;
-
-    let ix = boite.x + 10.0;
-    let il = boite.l - 20.0;
-
-    // 1. Glow en rotation
-    geo.disque_glow = Zone::new(ix, cy, il, 24.0);
-    bouton_texte(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.disque_glow,
-        if glow_disque {
-            "GLOW EN ROTATION : ON"
-        } else {
-            "GLOW EN ROTATION : OFF"
-        },
-        glow_disque,
-        sur(geo.disque_glow),
-        true,
-        9.0,
-        densite,
-    );
-    cy += 32.0;
-
-    // 2. Style du disque
-    texte(
-        toile,
-        img,
-        rep,
-        "[ STYLE DU DISQUE ]",
-        &theme.police_mono,
-        8.5,
-        700.0,
-        ix,
-        cy,
-        theme.accent,
-        densite,
-    );
-    cy += 15.0;
-
-    let clair = theme.mode == ModeTheme::Clair;
-    for &st in &StyleDisque::TOUS {
-        let zr = Zone::new(ix, cy, il, 24.0);
-        let actif = st == style_disque;
-        if actif {
-            rect(img, rep, zr, theme.accent.alpha(if clair { 0.16 } else { 0.24 }));
-            rect(img, rep, Zone::new(zr.x, zr.y, 2.5, zr.h), theme.accent);
-        } else if sur(zr) {
-            rect(img, rep, zr, theme.surface_haute);
-        }
-        let lib = if st == StyleDisque::AlbumAuto {
-            if a_pochette_album {
-                "POCHETTE ALBUM (DISPO)"
-            } else {
-                "POCHETTE ALBUM (AUTO)"
-            }
-        } else {
-            st.etiquette()
-        };
-        texte(
-            toile,
-            img,
-            rep,
-            lib,
-            &theme.police_mono,
-            9.5,
-            if actif { 700.0 } else { 500.0 },
-            zr.x + 8.0,
-            zr.y + 6.0,
-            if actif { theme.texte } else { theme.texte_secondaire },
-            densite,
-        );
-        geo.disque_styles.push((zr, st));
-        cy += 26.0;
-    }
-
-    geo
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -979,7 +1087,12 @@ pub fn clic_menu_contextuel(
     }
     match menu {
         MenuContextuel::Aucun => ActionMenuContextuel::Aucune,
-        MenuContextuel::Disque { .. } => {
+        MenuContextuel::Disque { .. } | MenuContextuel::Cassette { .. } => {
+            for &(zt, td) in &geo.deco_types {
+                if zt.contient(x, y) {
+                    return ActionMenuContextuel::ChoisirDecoration(td);
+                }
+            }
             if geo.disque_glow.contient(x, y) {
                 return ActionMenuContextuel::BasculerGlowDisque;
             }
@@ -988,13 +1101,26 @@ pub fn clic_menu_contextuel(
                     return ActionMenuContextuel::ChoisirStyleDisque(st);
                 }
             }
-            ActionMenuContextuel::Aucune
-        }
-        MenuContextuel::Cassette { .. } => {
             for &(zr, st) in &geo.cassette_styles {
                 if zr.contient(x, y) {
                     return ActionMenuContextuel::ChoisirStyleCassette(st);
                 }
+            }
+            for &(zr, st) in &geo.lecteur_styles {
+                if zr.contient(x, y) {
+                    return ActionMenuContextuel::ChoisirStyleLecteur(st);
+                }
+            }
+            for &(zr, idx) in &geo.deco_persos {
+                if zr.contient(x, y) {
+                    return ActionMenuContextuel::AppliquerDecoPerso(idx);
+                }
+            }
+            if geo.bouton_importer_deco.contient(x, y) {
+                return ActionMenuContextuel::ImporterDeco;
+            }
+            if geo.bouton_exporter_deco.contient(x, y) {
+                return ActionMenuContextuel::ExporterDeco;
             }
             ActionMenuContextuel::Aucune
         }

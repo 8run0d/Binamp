@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "nom": "Platine Alu Hi-Fi",
+  "auteur": "Binamp",
+  "description": "Lecteur CD vertical usiné en aluminium satiné avec LED champagne.",
+  "socle": "LecteurVertical",
+  "style_lecteur": "AluminiumSatin",
+  "couleurs": {
+    "coque": "#D2D7E0",
+    "biseau": "#FFFFFF",
+    "moyeu": "#DCE1E9",
+    "led": "#E4B666"
+  }
+}

@@ -12,10 +12,13 @@ pub const MODULE_VISU_VERSION: u32 = 1;
 
 pub mod apercu_audio;
 pub mod cassette;
+pub mod deco;
 pub mod dessin;
 pub mod disque;
 pub mod effets;
 pub mod eq;
+pub mod lecteur_vertical;
+pub mod metal;
 pub mod papier;
 pub mod rack_fx;
 pub mod theme;
@@ -25,6 +28,10 @@ pub mod visu;
 
 pub use apercu_audio::{ActionApercu, ApercuAudio, StyleApercu};
 pub use cassette::{peindre_cassette, GeometrieCassette, StyleCassette};
+pub use deco::{
+    FichierDeco, PaletteDecoPerso, StyleLecteurVertical, TypeDecoration, EXTENSION_DECO,
+    VERSION_SCHEMA_DECO,
+};
 pub use dessin::{
     bouton_texte, cadre, cadre_arrondi, cadre_materiel, cadre_theme, coins_visee,
     enregistrer_polices, entete_modale, entete_panneau, grip_perfore, ligne, lueur_rect,
@@ -43,6 +50,13 @@ pub use eq::{
     clic_egaliseur, glisser_egaliseur, molette_egaliseur, peindre_egaliseur,
     peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
+pub use lecteur_vertical::{peindre_lecteur_vertical, GeometrieLecteurVertical};
+pub use metal::{
+    finaliser_cadre_tele_uhd, mettre_a_jour_textures_metal, peindre_brossage_plaque_hifi,
+    peindre_corps_bouton_hifi, peindre_ecran_verre_hifi, peindre_finition_plaque_hifi,
+    peindre_fond_alu, peindre_vis_hifi, preparer_cadre_tele_uhd, JeuTexturesMetal,
+    TAILLE_TUILE_METAL,
+};
 pub use papier::{
     mettre_a_jour_textures_papier, peindre_lumiere_papier, peindre_pate_papier,
     peindre_relief_papier, JeuTexturesPapier, NiveauPapier, TAILLE_TUILE_PAPIER,
@@ -54,7 +68,7 @@ pub use rack_fx::{
 };
 pub use theme::{
     melanger, AccentPreset, AccentThemePerso, BudgetGraphique, FichierTheme, ModeTheme,
-    PaletteClimatTheme, StyleTheme, ThemeBinamp, ACCENTS_PAPIER, ACCENTS_PROPOSES,
+    PaletteClimatTheme, StyleTheme, ThemeBinamp, ACCENTS_HIFI, ACCENTS_PAPIER, ACCENTS_PROPOSES,
     EXTENSION_THEME, INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
@@ -65,6 +79,7 @@ pub use transport::{
 pub use visu::{
     peindre_barre_navigation, peindre_forme_onde_piste, peindre_mini_spectre, peindre_module_visu,
     peindre_visualiseur, peindre_vumetres, peindre_vumetres_verticaux, CategorieVisu,
-    ConfigShowcase, CouleursVisu, EtatVisualiseur, GeometrieVisu, ModeFormeOnde, ModeRotationVisu,
-    ModeVisualiseur, PaletteVisu, SpectrogrammeGpu,
+    ConfigShowcase, CouleursVisu, CouleursVisuPerso, EtatVisualiseur, FichierVisu, GeometrieVisu,
+    ModeFormeOnde, ModeRotationVisu, ModeVisualiseur, PaletteVisu, SpectrogrammeGpu,
+    EXTENSION_VISU, VERSION_SCHEMA_VISU,
 };

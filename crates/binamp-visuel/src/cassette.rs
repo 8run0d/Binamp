@@ -7,6 +7,7 @@
 //!   du morceau (conservation exacte de l'aire de bande) ;
 //! - deux bobines manipulables indépendamment à la souris ou au tactile comme deux petits disques.
 
+use crate::deco::PaletteDecoPerso;
 use crate::dessin::{cadre_arrondi, ligne, rect, rect_arrondi, texte, texte_centre, tronquer, Zone};
 use crate::disque::{EtatDisque, GeometrieDisque};
 use crate::theme::{melanger, ModeTheme, ThemeBinamp};
@@ -298,6 +299,7 @@ pub fn peindre_cassette(
     artiste: &str,
     badge_codec: &str,
     texture_jaquette: Option<Texture>,
+    perso: Option<&PaletteDecoPerso>,
     survol: Option<[f32; 2]>,
     densite: f32,
 ) -> GeometrieCassette {
@@ -322,7 +324,29 @@ pub fn peindre_cassette(
     );
     geo.boite = boite;
 
-    let pal = palette_cassette(style, theme.mode);
+    let mut pal = palette_cassette(style, theme.mode);
+    let mut accent_cass = theme.accent;
+    if let Some(p) = perso {
+        if let Some(c) = p.coque_couleur() {
+            pal.coque = c;
+            pal.pont = melanger(c, pal.coque_interieur, 0.12);
+        }
+        if let Some(b) = p.biseau_couleur() {
+            pal.coque_biseau_haut = b;
+        }
+        if let Some(e) = p.etiquette_couleur() {
+            pal.etiquette_fond = e;
+        }
+        if let Some(bd) = p.bande_couleur() {
+            pal.bande = bd;
+        }
+        if let Some(m) = p.moyeu_couleur() {
+            pal.moyeu = m;
+        }
+        if let Some(a) = p.accent_couleur() {
+            accent_cass = a;
+        }
+    }
     let r_coin = (ch * 0.075).clamp(4.5, 8.5);
     let prog = progression.clamp(0.0, 1.0);
 
@@ -510,9 +534,9 @@ pub fn peindre_cassette(
     let h_bandeau = (ch * 0.115).clamp(9.0, 14.0);
     let z_bandeau = Zone::new(z_et.x + 1.0, z_et.y + 1.0, z_et.l - 2.0, h_bandeau);
     let col_bandeau = if a_jaquette {
-        theme.accent.alpha(0.90)
+        accent_cass.alpha(0.90)
     } else {
-        theme.accent
+        accent_cass
     };
     rect_arrondi(img, rep, z_bandeau, col_bandeau, (r_et - 0.5).max(1.5));
     rect(
@@ -544,7 +568,7 @@ pub fn peindre_cassette(
         (h_bandeau * 0.68).clamp(6.8, 8.8),
         700.0,
         z_face,
-        theme.accent,
+        accent_cass,
         densite,
     );
     let tag_droit = if badge_codec.is_empty() {
@@ -697,7 +721,7 @@ pub fn peindre_cassette(
         r_moyeu,
         etat.angle_bobine_g,
         &pal,
-        theme.accent,
+        accent_cass,
         surv_g || saisi_g,
     );
     peindre_moyeu_seul(
@@ -707,7 +731,7 @@ pub fn peindre_cassette(
         r_moyeu,
         etat.angle_bobine_d,
         &pal,
-        theme.accent,
+        accent_cass,
         surv_d || saisi_d,
     );
 

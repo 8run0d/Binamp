@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "nom": "Spectro Studio Ambre",
+  "auteur": "Binamp",
+  "description": "Spectrogramme haute précision ambre chaud sur ébène.",
+  "moteur": "Spectrogramme",
+  "palette": "Gradient",
+  "couleurs_perso": {
+    "fond": "#08090C",
+    "primaire": "#F6922C",
+    "secondaire": "#E4B666",
+    "tertiaire": "#FF5630",
+    "grille": "#262220",
+    "crete": "#FFF2D0",
+    "mode_clair": false
+  },
+  "afficher_hud": true
+}

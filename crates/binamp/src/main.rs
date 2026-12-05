@@ -20,6 +20,7 @@ use app::{BinampApp, OptionsApp};
 use binamp_audio::ModeBandesEq;
 use binamp_visuel::{
     ModeFormeOnde, ModeVisualiseur, PaletteVisu, RackFxId, StyleCassette, StyleTheme,
+    TypeDecoration,
 };
 use hote::{capturer, lancer, OptionsFenetre};
 use ipc::MessageIpc;
@@ -148,6 +149,18 @@ fn main() {
                     opts.style_theme_initial = match s.to_ascii_lowercase().as_str() {
                         "classique" | "binamp" => Some(StyleTheme::Classique),
                         "papier" | "paper" => Some(StyleTheme::Papier),
+                        "hifi" | "hi-fi" | "metal" => Some(StyleTheme::Hifi),
+                        _ => None,
+                    };
+                }
+            }
+            "--deco" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.decoration_initiale = match s.to_ascii_lowercase().as_str() {
+                        "disque" | "cd" | "vinyle" => Some(TypeDecoration::Disque),
+                        "cassette" | "tape" => Some(TypeDecoration::Cassette),
+                        "vertical" | "lecteur" | "hifi" => Some(TypeDecoration::LecteurVertical),
                         _ => None,
                     };
                 }

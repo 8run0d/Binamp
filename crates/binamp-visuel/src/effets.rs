@@ -5,7 +5,7 @@
 use crate::dessin::{
     cadre, ligne, lueur_rect, onglet_minimal, rect, texte, texte_centre, Zone,
 };
-use crate::theme::{ModeTheme, ThemeBinamp};
+use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use binamp_audio::{courbe_compresseur, PresetCompresseur, ReglageEffets, TrameAnalyse};
 use toile::{Couleur, Disque, Image, Melange, Toile};
 
@@ -146,67 +146,166 @@ fn peindre_potentiometre(
         );
     }
 
-    // Repères fins début / milieu / fin
-    for &f in &[0.0_f32, 0.5, 1.0] {
-        let a = a_min + f * a_span;
-        let r0 = r_arc + 1.5;
-        let r1 = r_arc + 3.5;
+    // Repères fins autour du cadran (11 crans laser façon ampli hi-fi en thème Hi-Fi, 3 sinon)
+    if theme.style == StyleTheme::Hifi {
+        for k in 0..=10 {
+            let f = k as f32 / 10.0;
+            let a = a_min + f * a_span;
+            let r0 = r_arc + 1.4;
+            let r1 = r_arc + if k == 0 || k == 5 || k == 10 { 4.2 } else { 2.7 };
+            ligne(
+                img,
+                rep,
+                cx + r0 * a.cos(),
+                cy + r0 * a.sin(),
+                cx + r1 * a.cos(),
+                cy + r1 * a.sin(),
+                if k == 5 { couleur_arc.alpha(0.75) } else { theme.texte_discret.alpha(0.75) },
+                if k == 0 || k == 5 || k == 10 { 1.1 } else { 0.8 },
+            );
+        }
+    } else {
+        for &f in &[0.0_f32, 0.5, 1.0] {
+            let a = a_min + f * a_span;
+            let r0 = r_arc + 1.5;
+            let r1 = r_arc + 3.5;
+            ligne(
+                img,
+                rep,
+                cx + r0 * a.cos(),
+                cy + r0 * a.sin(),
+                cx + r1 * a.cos(),
+                cy + r1 * a.sin(),
+                theme.texte_discret.alpha(0.7),
+                1.0,
+            );
+        }
+    }
+
+    // Corps du bouton rotatif usiné (vrai knob métallique tourné + moleté en thème Hi-Fi)
+    let angle = a_min + n_norm * a_span;
+    if theme.style == StyleTheme::Hifi {
+        img.disque(
+            Disque::plein([cx + 1.6, cy + 3.0], rayon + 1.4, Couleur([0, 0, 0, if clair { 52 } else { 135 }]), rep),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein([cx + 0.7, cy + 1.6], rayon + 0.8, Couleur([0, 0, 0, if clair { 75 } else { 175 }]), rep),
+            Melange::Normal,
+        );
+        let c_flanc = if clair { Couleur([126, 132, 144, 255]) } else { Couleur([34, 38, 46, 255]) };
+        let c_chanfrein = if survol {
+            couleur_arc
+        } else if clair {
+            Couleur([242, 246, 252, 255])
+        } else {
+            Couleur([132, 140, 156, 255])
+        };
+        let c_face_haut = if clair { Couleur([226, 231, 238, 255]) } else { Couleur([74, 80, 92, 255]) };
+        let c_face_bas = if clair { Couleur([178, 185, 196, 255]) } else { Couleur([38, 42, 50, 255]) };
+        img.disque(Disque::plein([cx, cy], rayon, c_flanc, rep), Melange::Normal);
+        for k in 0..20 {
+            let a_m = angle + (k as f32) * (std::f32::consts::TAU / 20.0);
+            let c_m = if k % 2 == 0 {
+                Couleur([255, 255, 255, if clair { 90 } else { 42 }])
+            } else {
+                Couleur([0, 0, 0, if clair { 48 } else { 115 }])
+            };
+            ligne(
+                img,
+                rep,
+                cx + (rayon - 2.4).max(3.0) * a_m.cos(),
+                cy + (rayon - 2.4).max(3.0) * a_m.sin(),
+                cx + (rayon - 0.3) * a_m.cos(),
+                cy + (rayon - 0.3) * a_m.sin(),
+                c_m,
+                1.0,
+            );
+        }
+        let r_face = (rayon - 2.0).max(4.0);
+        img.disque(
+            Disque::plein([cx, cy], r_face, c_face_haut, rep)
+                .degrade(c_face_haut, c_face_bas, [-0.35, -0.35], 1.15)
+                .lisere(c_chanfrein, 1.0, 0.0, 0.0, 0.0),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein([cx, cy], r_face * 0.64, Couleur::TRANSPARENT, rep)
+                .lisere(Couleur([255, 255, 255, if clair { 80 } else { 32 }]), 0.65, 0.0, 0.0, 0.0),
+            Melange::Normal,
+        );
+        let r_deb = rayon * 0.24;
+        let r_fin = (r_face - 1.2).max(r_deb + 2.0);
+        let c_trait = if actif || survol {
+            couleur_arc
+        } else if clair {
+            Couleur([34, 38, 46, 240])
+        } else {
+            Couleur([210, 216, 228, 230])
+        };
         ligne(
             img,
             rep,
-            cx + r0 * a.cos(),
-            cy + r0 * a.sin(),
-            cx + r1 * a.cos(),
-            cy + r1 * a.sin(),
-            theme.texte_discret.alpha(0.7),
-            1.0,
+            cx + r_deb * angle.cos(),
+            cy + r_deb * angle.sin(),
+            cx + r_fin * angle.cos(),
+            cy + r_fin * angle.sin(),
+            Couleur([0, 0, 0, 145]),
+            2.6,
+        );
+        ligne(
+            img,
+            rep,
+            cx + r_deb * angle.cos(),
+            cy + r_deb * angle.sin(),
+            cx + r_fin * angle.cos(),
+            cy + r_fin * angle.sin(),
+            c_trait,
+            1.7,
+        );
+    } else {
+        let c_ombre = Couleur([0, 0, 0, if clair { 55 } else { 145 }]);
+        let c_bague = if survol {
+            couleur_arc
+        } else if clair {
+            Couleur([142, 148, 158, 255])
+        } else {
+            Couleur([78, 86, 98, 255])
+        };
+        let c_corps = if clair {
+            Couleur([54, 58, 66, 255])
+        } else {
+            Couleur([24, 28, 34, 255])
+        };
+        let c_centre = if clair {
+            Couleur([68, 72, 82, 255])
+        } else {
+            Couleur([34, 39, 47, 255])
+        };
+
+        img.disque(Disque::plein([cx, cy + 1.8], rayon + 0.8, c_ombre, rep), Melange::Normal);
+        img.disque(Disque::plein([cx, cy], rayon, c_bague, rep), Melange::Normal);
+        img.disque(Disque::plein([cx, cy], (rayon - 1.4).max(4.0), c_corps, rep), Melange::Normal);
+        img.disque(Disque::plein([cx, cy - 0.5], (rayon * 0.72).max(3.0), c_centre, rep), Melange::Normal);
+
+        let r_deb = rayon * 0.22;
+        let r_fin = (rayon - 2.2).max(r_deb + 2.0);
+        let c_trait = if actif || survol {
+            Couleur([252, 252, 255, 255])
+        } else {
+            Couleur([175, 180, 190, 220])
+        };
+        ligne(
+            img,
+            rep,
+            cx + r_deb * angle.cos(),
+            cy + r_deb * angle.sin(),
+            cx + r_fin * angle.cos(),
+            cy + r_fin * angle.sin(),
+            c_trait,
+            2.0,
         );
     }
-
-    // Corps du bouton rotatif usiné (ombre + couronne métal + capuchon mat + indicateur)
-    let c_ombre = Couleur([0, 0, 0, if clair { 55 } else { 145 }]);
-    let c_bague = if survol {
-        couleur_arc
-    } else if clair {
-        Couleur([142, 148, 158, 255])
-    } else {
-        Couleur([78, 86, 98, 255])
-    };
-    let c_corps = if clair {
-        Couleur([54, 58, 66, 255])
-    } else {
-        Couleur([24, 28, 34, 255])
-    };
-    let c_centre = if clair {
-        Couleur([68, 72, 82, 255])
-    } else {
-        Couleur([34, 39, 47, 255])
-    };
-
-    img.disque(Disque::plein([cx, cy + 1.8], rayon + 0.8, c_ombre, rep), Melange::Normal);
-    img.disque(Disque::plein([cx, cy], rayon, c_bague, rep), Melange::Normal);
-    img.disque(Disque::plein([cx, cy], (rayon - 1.4).max(4.0), c_corps, rep), Melange::Normal);
-    img.disque(Disque::plein([cx, cy - 0.5], (rayon * 0.72).max(3.0), c_centre, rep), Melange::Normal);
-
-    // Trait indicateur net sur le capuchon
-    let angle = a_min + n_norm * a_span;
-    let r_deb = rayon * 0.22;
-    let r_fin = (rayon - 2.2).max(r_deb + 2.0);
-    let c_trait = if actif || survol {
-        Couleur([252, 252, 255, 255])
-    } else {
-        Couleur([175, 180, 190, 220])
-    };
-    ligne(
-        img,
-        rep,
-        cx + r_deb * angle.cos(),
-        cy + r_deb * angle.sin(),
-        cx + r_fin * angle.cos(),
-        cy + r_fin * angle.sin(),
-        c_trait,
-        2.0,
-    );
 
     // Valeur chiffrée inférieure
     texte_centre(

@@ -7,18 +7,24 @@ use toile::Couleur;
 /// Famille esthétique du lecteur :
 /// - `Classique` (« Binamp Classique ») : minimalisme technique à angles droits, biseaux fins et lueur d'accent.
 /// - `Papier` (« Papier ») : papier chaud façon pochette 70s/80s, coins arrondis organiques, encre anthracite/crème et zéro néon.
+/// - `Hifi` (« Hi-Fi ») : hyper-réalisme matériel en aluminium brossé anodisé, visserie discrète, boutons usinés,
+///   lecteur CD vertical métallique, écran tactile Marantz, faders motorisés, knobs rotatifs et téléviseur UHD.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StyleTheme {
     #[default]
     Classique,
     Papier,
+    Hifi,
 }
 
 impl StyleTheme {
+    pub const TOUS: [Self; 3] = [Self::Classique, Self::Papier, Self::Hifi];
+
     pub fn etiquette(self) -> &'static str {
         match self {
             Self::Classique => "BINAMP CLASSIQUE",
             Self::Papier => "PAPIER",
+            Self::Hifi => "HI-FI",
         }
     }
 
@@ -26,6 +32,7 @@ impl StyleTheme {
         match self {
             Self::Classique => "Binamp Classique",
             Self::Papier => "Papier",
+            Self::Hifi => "Hi-Fi",
         }
     }
 
@@ -34,11 +41,17 @@ impl StyleTheme {
         self == Self::Papier
     }
 
+    #[inline]
+    pub fn est_hifi(self) -> bool {
+        self == Self::Hifi
+    }
+
     /// Climat naturel proposé à l'activation du thème.
     pub fn mode_defaut(self) -> ModeTheme {
         match self {
             Self::Classique => ModeTheme::Sombre,
             Self::Papier => ModeTheme::Clair,
+            Self::Hifi => ModeTheme::Sombre,
         }
     }
 
@@ -47,6 +60,7 @@ impl StyleTheme {
         match self {
             Self::Classique => ACCENTS_PROPOSES,
             Self::Papier => ACCENTS_PAPIER,
+            Self::Hifi => ACCENTS_HIFI,
         }
     }
 
@@ -55,6 +69,7 @@ impl StyleTheme {
         match self {
             Self::Classique => ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT],
             Self::Papier => ACCENTS_PAPIER[0],
+            Self::Hifi => ACCENTS_HIFI[0],
         }
     }
 }
@@ -197,6 +212,40 @@ pub const ACCENTS_PAPIER: &[AccentPreset] = &[
     },
 ];
 
+/// Six couleurs d'accent audiophiles du thème Hi-Fi (LED ambre, champagne Marantz, bleu VU-mètre…).
+pub const ACCENTS_HIFI: &[AccentPreset] = &[
+    AccentPreset {
+        nom: "Champagne Marantz",
+        sombre: [228, 182, 102],
+        clair: [168, 114, 34],
+    },
+    AccentPreset {
+        nom: "Ambre Tube",
+        sombre: [246, 146, 44],
+        clair: [192, 92, 14],
+    },
+    AccentPreset {
+        nom: "Bleu VU-Mètre",
+        sombre: [78, 178, 255],
+        clair: [28, 108, 188],
+    },
+    AccentPreset {
+        nom: "Vert Studio",
+        sombre: [76, 224, 142],
+        clair: [26, 138, 76],
+    },
+    AccentPreset {
+        nom: "Rouge Crête",
+        sombre: [244, 78, 66],
+        clair: [194, 42, 34],
+    },
+    AccentPreset {
+        nom: "Argent Pur",
+        sombre: [226, 232, 242],
+        clair: [52, 58, 68],
+    },
+];
+
 /// Palette complète calculée à partir du style de thème, du mode, de la couleur d'accent et du budget graphique.
 #[derive(Clone, Debug)]
 pub struct ThemeBinamp {
@@ -290,6 +339,76 @@ impl ThemeBinamp {
         };
 
         let luma_accent = 0.299 * ar as f32 + 0.587 * ag as f32 + 0.114 * ab as f32;
+
+        if style == StyleTheme::Hifi {
+            let texte_sur_accent = if luma_accent > 152.0 {
+                Couleur([14, 16, 20, 255])
+            } else {
+                Couleur([246, 248, 252, 255])
+            };
+            return match mode {
+                ModeTheme::Sombre => Self {
+                    style,
+                    mode,
+                    budget,
+                    accent_sombre,
+                    accent_clair,
+                    // Aluminium anodisé noir brossé (type Marantz Noir / Technics / McIntosh)
+                    fond: Couleur([24, 27, 33, 255]),
+                    surface: Couleur([34, 38, 46, 255]),
+                    surface_haute: Couleur([46, 51, 61, 255]),
+                    surface_ecran: Couleur([8, 10, 14, 255]),
+                    bord: Couleur([68, 74, 86, 255]),
+                    bord_fort: Couleur([104, 112, 128, 255]),
+                    texte: Couleur([236, 240, 246, 255]),
+                    texte_secondaire: Couleur([166, 173, 186, 255]),
+                    texte_discret: Couleur([112, 120, 134, 255]),
+                    accent,
+                    accent_vif,
+                    accent_sombre_fond: melanger(Couleur([26, 30, 38, 255]), accent, 0.24),
+                    bouton_fond: Couleur([46, 51, 61, 255]),
+                    bouton_survol: accent,
+                    bouton_texte_survol: texte_sur_accent,
+                    grille: Couleur([48, 53, 64, 255]),
+                    ombre_encre: Couleur([0, 0, 0, 155]),
+                    rayon_panneau: 4.5,
+                    rayon_bouton: 3.0,
+                    glow_accent: 0.30,
+                    police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
+                    police_mono: "DejaVu Sans Mono, monospace".into(),
+                },
+                ModeTheme::Clair => Self {
+                    style,
+                    mode,
+                    budget,
+                    accent_sombre,
+                    accent_clair,
+                    // Aluminium brossé argent satiné CNC (type Teenage Engineering / Marantz Silver)
+                    fond: Couleur([198, 204, 212, 255]),
+                    surface: Couleur([212, 217, 224, 255]),
+                    surface_haute: Couleur([226, 230, 236, 255]),
+                    surface_ecran: Couleur([11, 13, 17, 255]),
+                    bord: Couleur([150, 157, 168, 255]),
+                    bord_fort: Couleur([106, 113, 126, 255]),
+                    texte: Couleur([24, 28, 35, 255]),
+                    texte_secondaire: Couleur([70, 76, 86, 255]),
+                    texte_discret: Couleur([108, 114, 126, 255]),
+                    accent,
+                    accent_vif,
+                    accent_sombre_fond: melanger(Couleur([224, 228, 234, 255]), accent, 0.20),
+                    bouton_fond: Couleur([222, 226, 232, 255]),
+                    bouton_survol: accent,
+                    bouton_texte_survol: texte_sur_accent,
+                    grille: Couleur([174, 180, 190, 255]),
+                    ombre_encre: Couleur([20, 24, 32, 76]),
+                    rayon_panneau: 4.5,
+                    rayon_bouton: 3.0,
+                    glow_accent: 0.26,
+                    police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
+                    police_mono: "DejaVu Sans Mono, monospace".into(),
+                },
+            };
+        }
 
         if style == StyleTheme::Papier {
             // Encre contrastée AA sur toute teinte d'accent (anthracite ou crème Timpanu, jamais noir/blanc cru)
@@ -442,6 +561,7 @@ impl ThemeBinamp {
     }
 
     /// Calcule un rayon de coin proportionné à la boîte : toujours 0 en `Binamp Classique` ;
+    /// en `Hifi`, fins chanfreins CNC précis (3 à 5 px) ;
     /// en `Papier`, boutons/onglets en pilule complète (façon Timplanning) et grands panneaux généreusement arrondis.
     #[inline]
     pub fn rayon_boite(&self, l: f32, h: f32, base: f32) -> f32 {
@@ -449,6 +569,9 @@ impl ThemeBinamp {
             return 0.0;
         }
         let min_dim = l.min(h).max(0.0);
+        if self.style == StyleTheme::Hifi {
+            return base.min(5.0).min(min_dim * 0.28);
+        }
         if min_dim <= 34.0 && base >= 7.0 {
             return min_dim * 0.5;
         }
@@ -689,6 +812,9 @@ impl FichierTheme {
             }
             StyleTheme::Papier => {
                 "Papier chaud editorial aux coins arrondis organiques, encre mate et sans lueur."
+            }
+            StyleTheme::Hifi => {
+                "Hyper-realisme materiel en aluminium brosse anodise, visserie discrete, faders motorises et ecran OLED."
             }
         };
         Self {

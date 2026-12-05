@@ -2,6 +2,7 @@
 //! textures ergonomiques micro-perforées, boutons pleins au survol vif et typographie
 //! embarquée (Hanken Grotesk + chasse fixe).
 
+use crate::metal::peindre_corps_bouton_hifi;
 use crate::theme::{BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
 use glam::{Vec2, Vec3};
 use toile::{Boite, Couleur, Disque, Image, Melange, StyleTexte, Toile};
@@ -176,6 +177,11 @@ pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, f
             r,
         );
         cadre_arrondi(img, rep, z, fond, theme.bord, 1.25, r);
+        return;
+    }
+    if theme.style == StyleTheme::Hifi {
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_panneau);
+        cadre_arrondi(img, rep, z, fond, theme.bord_fort, 1.0, r);
         return;
     }
     cadre(img, rep, z, fond, theme.bord, 1.0);
@@ -568,6 +574,35 @@ pub fn onglet_minimal(
         return;
     }
 
+    if theme.style == StyleTheme::Hifi {
+        peindre_corps_bouton_hifi(img, rep, theme, z, actif, survole, true);
+        let encre = if actif {
+            theme.accent
+        } else if survole {
+            theme.texte
+        } else {
+            theme.texte_secondaire
+        };
+        let z_txt = if actif && z.l >= 44.0 {
+            Zone::new(z.x + 8.0, z.y, (z.l - 8.0).max(8.0), z.h)
+        } else {
+            z
+        };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            libelle,
+            &theme.police_mono,
+            9.2,
+            if actif { 700.0 } else { 600.0 },
+            z_txt,
+            encre,
+            densite,
+        );
+        return;
+    }
+
     let (fond, encre) = if survole {
         (theme.bouton_survol, theme.bouton_texte_survol)
     } else if actif {
@@ -615,6 +650,37 @@ pub fn bouton_texte(
     taille_texte: f32,
     densite: f32,
 ) {
+    if theme.style == StyleTheme::Hifi {
+        let afficher_led = actif && z.l >= 38.0;
+        peindre_corps_bouton_hifi(img, rep, theme, z, actif, survole, afficher_led);
+        let encre = if actif {
+            theme.accent
+        } else if survole {
+            theme.texte
+        } else {
+            theme.texte
+        };
+        let fam = if mono { &theme.police_mono } else { &theme.police_sans };
+        let z_txt = if afficher_led {
+            Zone::new(z.x + 8.0, z.y, (z.l - 8.0).max(8.0), z.h)
+        } else {
+            z
+        };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            libelle,
+            fam,
+            taille_texte,
+            if actif { 700.0 } else { 600.0 },
+            z_txt,
+            encre,
+            densite,
+        );
+        return;
+    }
+
     let (fond, encre, bord) = if survole {
         (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
     } else if actif {
@@ -691,13 +757,19 @@ fn bouton_icone_detacher(
     est_detache: bool,
     survole: bool,
 ) {
-    let (fond, encre, bord) = if survole {
-        (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
+    let encre = if theme.style == StyleTheme::Hifi {
+        peindre_corps_bouton_hifi(img, rep, theme, z, false, survole, false);
+        if survole { theme.accent } else { theme.texte_secondaire }
     } else {
-        (theme.bouton_fond, theme.texte_secondaire, theme.bord)
+        let (fond, encre, bord) = if survole {
+            (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
+        } else {
+            (theme.bouton_fond, theme.texte_secondaire, theme.bord)
+        };
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+        cadre_arrondi(img, rep, z, fond, bord, 1.0, r);
+        encre
     };
-    let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
-    cadre_arrondi(img, rep, z, fond, bord, 1.0, r);
 
     let [cx, cy] = z.centre();
     let s = (z.l.min(z.h) * 0.28).clamp(3.6, 5.4);
@@ -804,6 +876,85 @@ pub fn entete_panneau(
             toile, img, rep, theme, z_mas_r, "×", false, s_mas_r, false, 12.0, densite,
         );
         return (z_det_r, z_mas_r);
+    }
+
+    if theme.style == StyleTheme::Hifi {
+        // En-tête de plaque aluminium usinée : sérigraphie hi-fi + micro-LED + filet gravé
+        // (laisse les marges latérales pour les micro-vis fraisées aux angles des plaques)
+        let clair = theme.mode == ModeTheme::Clair;
+        rect(
+            img,
+            rep,
+            Zone::new(z.x + 1.0, z.y + 1.0, (z.l - 2.0).max(0.0), (z.h - 1.0).max(1.0)),
+            if clair {
+                Couleur([222, 226, 233, 185])
+            } else {
+                Couleur([40, 45, 54, 195])
+            },
+        );
+        ligne(
+            img,
+            rep,
+            z.x + 14.0,
+            z.bas(),
+            z.droite() - 14.0,
+            z.bas(),
+            if clair {
+                Couleur([118, 125, 136, 175])
+            } else {
+                Couleur([14, 16, 20, 220])
+            },
+            1.0,
+        );
+        ligne(
+            img,
+            rep,
+            z.x + 14.0,
+            z.bas() + 1.0,
+            z.droite() - 14.0,
+            z.bas() + 1.0,
+            if clair {
+                Couleur([255, 255, 255, 165])
+            } else {
+                Couleur([112, 120, 136, 75])
+            },
+            0.8,
+        );
+        let x_led = z.x + 19.0;
+        let y_led = z.y + z.h * 0.5;
+        img.disque(
+            Disque::plein([x_led, y_led], 3.8, theme.accent.alpha(0.32), rep)
+                .degrade(theme.accent.alpha(0.35), Couleur::TRANSPARENT, [0.0, 0.0], 1.8),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein([x_led, y_led], 1.8, theme.accent, rep)
+                .lisere(Couleur([0, 0, 0, 120]), 0.55, 0.0, 0.0, 0.0),
+            Melange::Normal,
+        );
+        let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+        texte(
+            toile,
+            img,
+            rep,
+            titre_propre,
+            &theme.police_mono,
+            9.4,
+            700.0,
+            z.x + 28.0,
+            z.y + (z.h - 11.0) * 0.5,
+            theme.texte,
+            densite,
+        );
+        let z_mas_h = Zone::new(z.droite() - 36.0, by, 21.0, bh);
+        let z_det_h = Zone::new(z_mas_h.x - 25.0, by, 21.0, bh);
+        let s_det_h = survol.is_some_and(|[px, py]| z_det_h.contient(px, py));
+        let s_mas_h = survol.is_some_and(|[px, py]| z_mas_h.contient(px, py));
+        bouton_icone_detacher(img, rep, theme, z_det_h, est_detache, s_det_h);
+        bouton_texte(
+            toile, img, rep, theme, z_mas_h, "×", false, s_mas_h, true, 11.0, densite,
+        );
+        return (z_det_h, z_mas_h);
     }
 
     rect(img, rep, z, theme.surface_haute);
@@ -916,6 +1067,82 @@ pub fn entete_modale(
             toile, img, rep, theme, z_fermer, "×", false, s_fer, false, 12.0, densite,
         );
         return z_fermer;
+    }
+
+    if theme.style == StyleTheme::Hifi {
+        // En-tête de plaque aluminium usinée : sérigraphie hi-fi + micro-LED + filet gravé
+        // (laisse les marges latérales pour les micro-vis fraisées aux angles des plaques)
+        let clair = theme.mode == ModeTheme::Clair;
+        rect(
+            img,
+            rep,
+            Zone::new(z.x + 1.0, z.y + 1.0, (z.l - 2.0).max(0.0), (z.h - 1.0).max(1.0)),
+            if clair {
+                Couleur([222, 226, 233, 185])
+            } else {
+                Couleur([40, 45, 54, 195])
+            },
+        );
+        ligne(
+            img,
+            rep,
+            z.x + 14.0,
+            z.bas(),
+            z.droite() - 14.0,
+            z.bas(),
+            if clair {
+                Couleur([118, 125, 136, 175])
+            } else {
+                Couleur([14, 16, 20, 220])
+            },
+            1.0,
+        );
+        ligne(
+            img,
+            rep,
+            z.x + 14.0,
+            z.bas() + 1.0,
+            z.droite() - 14.0,
+            z.bas() + 1.0,
+            if clair {
+                Couleur([255, 255, 255, 165])
+            } else {
+                Couleur([112, 120, 136, 75])
+            },
+            0.8,
+        );
+        let x_led = z.x + 19.0;
+        let y_led = z.y + z.h * 0.5;
+        img.disque(
+            Disque::plein([x_led, y_led], 3.8, theme.accent.alpha(0.32), rep)
+                .degrade(theme.accent.alpha(0.35), Couleur::TRANSPARENT, [0.0, 0.0], 1.8),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein([x_led, y_led], 1.8, theme.accent, rep)
+                .lisere(Couleur([0, 0, 0, 120]), 0.55, 0.0, 0.0, 0.0),
+            Melange::Normal,
+        );
+        let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+        texte(
+            toile,
+            img,
+            rep,
+            titre_propre,
+            &theme.police_mono,
+            9.4,
+            700.0,
+            z.x + 28.0,
+            z.y + (z.h - 11.0) * 0.5,
+            theme.texte,
+            densite,
+        );
+        let z_mas_h = Zone::new(z.droite() - 26.0, by, 21.0, bh);
+        let s_mas_h = survol.is_some_and(|[px, py]| z_mas_h.contient(px, py));
+        bouton_texte(
+            toile, img, rep, theme, z_mas_h, "×", false, s_mas_h, true, 11.0, densite,
+        );
+        return z_mas_h;
     }
 
     rect(img, rep, z, theme.surface_haute);

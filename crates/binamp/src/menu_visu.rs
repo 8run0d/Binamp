@@ -4,9 +4,10 @@
 
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, onglet_minimal, rect, texte,
-    texte_centre, CategorieVisu, ConfigShowcase, ModeRotationVisu, ModeTheme, ModeVisualiseur,
-    PaletteVisu, StyleTheme, ThemeBinamp, Zone,
+    texte_centre, tronquer, CategorieVisu, ConfigShowcase, FichierVisu, ModeRotationVisu,
+    ModeTheme, ModeVisualiseur, PaletteVisu, StyleTheme, ThemeBinamp, Zone,
 };
+use std::path::PathBuf;
 use toile::{Image, Toile};
 
 /// État d'ouverture et de défilement du menu contextuel Visualisation.
@@ -49,6 +50,9 @@ pub struct GeometrieMenuVisu {
     pub palettes: Vec<(Zone, PaletteVisu)>,
     pub bouton_hud: Zone,
     pub bouton_plein_ecran: Zone,
+    pub visus_perso: Vec<(Zone, usize)>,
+    pub bouton_importer_visu: Zone,
+    pub bouton_exporter_visu: Zone,
 }
 
 /// Action produite par un clic gauche dans le menu contextuel.
@@ -64,6 +68,9 @@ pub enum ActionMenuVisu {
     ChangerPalette(PaletteVisu),
     BasculerHud,
     BasculerPleinEcran,
+    AppliquerVisuPerso(usize),
+    ImporterVisu,
+    ExporterVisu,
 }
 
 /// Peint le menu contextuel clic droit (avec légère ombre portée et liste scrollable catégorisée).
@@ -78,6 +85,8 @@ pub fn peindre_menu_visu(
     mode_courant: ModeVisualiseur,
     palette_courante: PaletteVisu,
     cfg: &ConfigShowcase,
+    visus_utilisateur: &[(PathBuf, FichierVisu)],
+    nom_visu_perso_actif: Option<&str>,
     plein_ecran: bool,
     survol: Option<[f32; 2]>,
     densite: f32,
@@ -86,8 +95,10 @@ pub fn peindre_menu_visu(
     let clair = theme.mode == ModeTheme::Clair;
     let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
 
+    let nb_persos = visus_utilisateur.len().min(3);
+    let h_extra_perso = if nb_persos > 0 { 28.0 } else { 0.0 };
     let mw = 316.0_f32.min((ecran.l - 24.0).max(220.0));
-    let mh = 434.0_f32.min((ecran.h - 24.0).max(280.0));
+    let mh = (468.0_f32 + h_extra_perso).min((ecran.h - 24.0).max(280.0));
 
     // Positionner près du clic droit sans jamais sortir de la fenêtre
     let bx = etat.ancre[0].clamp(ecran.x + 12.0, (ecran.droite() - mw - 12.0).max(ecran.x + 12.0));
@@ -445,6 +456,61 @@ pub fn peindre_menu_visu(
         8.5,
         densite,
     );
+    cy += 30.0;
+
+    // 4. Visualisations partageables (.binampvisu)
+    if nb_persos > 0 {
+        let w_p = (inner_l - (nb_persos as f32 - 1.0) * 4.0) / nb_persos as f32;
+        for (idx, (_, fv)) in visus_utilisateur.iter().take(3).enumerate() {
+            let zp = Zone::new(inner_x + idx as f32 * (w_p + 4.0), cy, w_p, 21.0);
+            let act = nom_visu_perso_actif == Some(fv.nom.as_str());
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                zp,
+                &tronquer(&fv.nom, 13),
+                act,
+                sur(zp),
+                false,
+                8.2,
+                densite,
+            );
+            geo.visus_perso.push((zp, idx));
+        }
+        cy += 26.0;
+    }
+
+    let w_io = (inner_l - 6.0) * 0.5;
+    geo.bouton_importer_visu = Zone::new(inner_x, cy, w_io, 22.0);
+    geo.bouton_exporter_visu = Zone::new(inner_x + w_io + 6.0, cy, w_io, 22.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_importer_visu,
+        "IMPORTER .binampvisu",
+        false,
+        sur(geo.bouton_importer_visu),
+        true,
+        8.0,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_exporter_visu,
+        "EXPORTER .binampvisu",
+        false,
+        sur(geo.bouton_exporter_visu),
+        true,
+        8.0,
+        densite,
+    );
 
     geo
 }
@@ -485,6 +551,17 @@ pub fn clic_menu_visu(geo: &GeometrieMenuVisu, x: f32, y: f32) -> ActionMenuVisu
     }
     if geo.bouton_plein_ecran.contient(x, y) {
         return ActionMenuVisu::BasculerPleinEcran;
+    }
+    for &(zp, idx) in &geo.visus_perso {
+        if zp.contient(x, y) {
+            return ActionMenuVisu::AppliquerVisuPerso(idx);
+        }
+    }
+    if geo.bouton_importer_visu.contient(x, y) {
+        return ActionMenuVisu::ImporterVisu;
+    }
+    if geo.bouton_exporter_visu.contient(x, y) {
+        return ActionMenuVisu::ExporterVisu;
     }
     ActionMenuVisu::Aucune
 }

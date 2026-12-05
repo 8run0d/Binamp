@@ -2,6 +2,7 @@
 //! et variante légère / compacte (« mode barre »).
 
 use crate::cassette::{peindre_cassette, StyleCassette};
+use crate::deco::{PaletteDecoPerso, StyleLecteurVertical, TypeDecoration};
 use crate::dessin::{
     bouton_texte, cadre, cadre_theme, ligne, lueur_rect, ombre_portee_theme, onglet_minimal, rect,
     rect_theme, texte, texte_centre, texte_droite, tronquer, Zone,
@@ -9,6 +10,8 @@ use crate::dessin::{
 use crate::disque::{
     peindre_disque_complet, EtatDisque, GeometrieDisque, OptionsDisque,
 };
+use crate::lecteur_vertical::peindre_lecteur_vertical;
+use crate::metal::{peindre_corps_bouton_hifi, peindre_ecran_verre_hifi};
 use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use crate::visu::{
     peindre_barre_navigation, peindre_mini_spectre, peindre_vumetres_verticaux, ModeFormeOnde,
@@ -34,7 +37,10 @@ pub struct DonneesTransport<'a> {
     pub repetition: ModeRepetition,
     pub backend: &'a str,
     pub options_disque: OptionsDisque,
+    pub decoration: TypeDecoration,
     pub style_cassette: StyleCassette,
+    pub style_lecteur_vertical: StyleLecteurVertical,
+    pub palette_deco: Option<&'a PaletteDecoPerso>,
     pub mode_forme_onde: ModeFormeOnde,
     pub minutage_restant: bool,
     pub minutage_millisecondes: bool,
@@ -119,114 +125,171 @@ pub fn peindre_transport(
         return geo;
     }
 
-    // Emplacement libre du support rotatif à gauche :
-    // - Thème Papier : cassette audio réaliste à 2 bobines interactives qui se remplissent/vident.
-    // - Binamp Classique : plateau CD/vinyle rotatif.
+    // Emplacement libre de la décoration de platine à gauche (indépendante du thème) :
+    // - Disque CD / vinyle rotatif
+    // - Cassette audio à 2 bobines proportionnelles
+    // - Lecteur CD vertical métallique (sans boutons)
     let inner = if tout.l >= 340.0 {
-        if theme.style == StyleTheme::Papier {
-            let w_cass = if tout.l >= 560.0 {
-                (tout.h * 1.38).clamp(176.0, 224.0)
-            } else {
-                (tout.h * 1.15).clamp(124.0, 154.0)
-            };
-            let h_cass = (tout.h - 8.0).clamp(78.0, 142.0);
-            let z_cass = Zone::new(tout.x + 2.0, tout.y + (tout.h - h_cass) * 0.5, w_cass, h_cass);
-            let prog_cass = if d.duree_sec > 0.01 {
-                (d.position_sec / d.duree_sec) as f32
-            } else {
-                0.0
-            };
-            let badge = if !d.infos.codec.is_empty() {
-                d.infos.codec.as_str()
-            } else {
-                "C-90"
-            };
-            let gc = peindre_cassette(
-                toile,
-                img,
-                rep,
-                theme,
-                z_cass,
-                disque,
-                d.style_cassette,
-                prog_cass,
-                d.titre,
-                d.artiste,
-                badge,
-                d.options_disque.texture_jaquette,
-                survol,
-                densite,
-            );
-            geo.zone_cassette = gc.boite;
-            geo.disque = gc.bobine_gauche;
-            geo.disque_secondaire = Some(gc.bobine_droite);
-            Zone::new(
-                z_cass.droite() + 18.0,
-                tout.y,
-                (tout.l - w_cass - 20.0).max(200.0),
-                tout.h,
-            )
-        } else {
-            let cote = if tout.l >= 560.0 {
-                tout.h.clamp(124.0, 178.0)
-            } else {
-                tout.h.clamp(84.0, 118.0)
-            };
-            let z_disque = Zone::new(tout.x + 2.0, tout.y + (tout.h - cote) * 0.5, cote, cote);
-
-            let texte_bande = if d.infos.frequence_hz > 0 {
-                format!("{} {:.0}k", d.infos.codec, d.infos.frequence_hz as f32 / 1000.0)
-            } else if !d.titre.is_empty() {
-                d.titre.to_string()
-            } else {
-                "BINAMP".into()
-            };
-            let surv_disque = survol.is_some_and(|[px, py]| {
-                let c = z_disque.centre();
-                let r = z_disque.l.min(z_disque.h) * 0.5;
-                (px - c[0]).powi(2) + (py - c[1]).powi(2) <= r * r
-            });
-            let niveau = 0.5 * (trame.rms_g + trame.rms_d);
-            geo.disque = peindre_disque_complet(
-                toile,
-                img,
-                rep,
-                ecran_mat,
-                theme,
-                z_disque,
-                disque,
-                &texte_bande,
-                d.titre,
-                &d.options_disque,
-                niveau,
-                surv_disque,
-                densite,
-            );
-            // Indication discrète au survol avant saisie
-            if surv_disque && !disque.saisi {
-                texte(
+        match d.decoration {
+            TypeDecoration::Cassette => {
+                let w_cass = if tout.l >= 560.0 {
+                    (tout.h * 1.38).clamp(176.0, 224.0)
+                } else {
+                    (tout.h * 1.15).clamp(124.0, 154.0)
+                };
+                let h_cass = (tout.h - 8.0).clamp(78.0, 142.0);
+                let z_cass = Zone::new(tout.x + 2.0, tout.y + (tout.h - h_cass) * 0.5, w_cass, h_cass);
+                let prog_cass = if d.duree_sec > 0.01 {
+                    (d.position_sec / d.duree_sec) as f32
+                } else {
+                    0.0
+                };
+                let badge = if !d.infos.codec.is_empty() {
+                    d.infos.codec.as_str()
+                } else {
+                    "C-90"
+                };
+                let gc = peindre_cassette(
                     toile,
                     img,
                     rep,
-                    "TOURNER · RETENIR",
-                    &theme.police_mono,
-                    8.0,
-                    600.0,
-                    z_disque.x + (z_disque.l - 84.0) * 0.5,
-                    z_disque.bas() - 2.0,
-                    theme.texte_discret,
+                    theme,
+                    z_cass,
+                    disque,
+                    d.style_cassette,
+                    prog_cass,
+                    d.titre,
+                    d.artiste,
+                    badge,
+                    d.options_disque.texture_jaquette,
+                    d.palette_deco,
+                    survol,
                     densite,
                 );
+                geo.zone_cassette = gc.boite;
+                geo.disque = gc.bobine_gauche;
+                geo.disque_secondaire = Some(gc.bobine_droite);
+                Zone::new(
+                    z_cass.droite() + 18.0,
+                    tout.y,
+                    (tout.l - w_cass - 20.0).max(200.0),
+                    tout.h,
+                )
             }
-            Zone::new(
-                z_disque.droite() + 18.0,
-                tout.y,
-                (tout.l - cote - 20.0).max(200.0),
-                tout.h,
-            )
+            TypeDecoration::LecteurVertical => {
+                let h_lec = (tout.h - 4.0).clamp(102.0, 166.0);
+                let w_lec = (h_lec * 0.94).clamp(96.0, 156.0);
+                let z_lec = Zone::new(tout.x + 4.0, tout.y + (tout.h - h_lec) * 0.5, w_lec, h_lec);
+                let gl = peindre_lecteur_vertical(
+                    toile,
+                    img,
+                    rep,
+                    ecran_mat,
+                    theme,
+                    z_lec,
+                    disque,
+                    d.style_lecteur_vertical,
+                    &d.options_disque,
+                    d.palette_deco,
+                    d.etat == EtatLecture::EnLecture,
+                    survol,
+                    densite,
+                );
+                geo.zone_cassette = gl.boite;
+                geo.disque = gl.disque;
+                Zone::new(
+                    z_lec.droite() + 18.0,
+                    tout.y,
+                    (tout.l - w_lec - 22.0).max(200.0),
+                    tout.h,
+                )
+            }
+            TypeDecoration::Disque => {
+                let cote = if tout.l >= 560.0 {
+                    tout.h.clamp(124.0, 178.0)
+                } else {
+                    tout.h.clamp(84.0, 118.0)
+                };
+                let z_disque = Zone::new(tout.x + 2.0, tout.y + (tout.h - cote) * 0.5, cote, cote);
+
+                let texte_bande = if d.infos.frequence_hz > 0 {
+                    format!("{} {:.0}k", d.infos.codec, d.infos.frequence_hz as f32 / 1000.0)
+                } else if !d.titre.is_empty() {
+                    d.titre.to_string()
+                } else {
+                    "BINAMP".into()
+                };
+                let surv_disque = survol.is_some_and(|[px, py]| {
+                    let c = z_disque.centre();
+                    let r = z_disque.l.min(z_disque.h) * 0.5;
+                    (px - c[0]).powi(2) + (py - c[1]).powi(2) <= r * r
+                });
+                let niveau = 0.5 * (trame.rms_g + trame.rms_d);
+                let theme_disque = if let Some(acc) = d.palette_deco.and_then(|p| p.accent_couleur()) {
+                    let mut td = theme.clone();
+                    td.accent = acc;
+                    td.accent_vif = acc;
+                    Some(td)
+                } else {
+                    None
+                };
+                geo.disque = peindre_disque_complet(
+                    toile,
+                    img,
+                    rep,
+                    ecran_mat,
+                    theme_disque.as_ref().unwrap_or(theme),
+                    z_disque,
+                    disque,
+                    &texte_bande,
+                    d.titre,
+                    &d.options_disque,
+                    niveau,
+                    surv_disque,
+                    densite,
+                );
+                // Indication discrète au survol avant saisie
+                if surv_disque && !disque.saisi {
+                    texte(
+                        toile,
+                        img,
+                        rep,
+                        "TOURNER · RETENIR",
+                        &theme.police_mono,
+                        8.0,
+                        600.0,
+                        z_disque.x + (z_disque.l - 84.0) * 0.5,
+                        z_disque.bas() - 2.0,
+                        theme.texte_discret,
+                        densite,
+                    );
+                }
+                Zone::new(
+                    z_disque.droite() + 18.0,
+                    tout.y,
+                    (tout.l - cote - 20.0).max(200.0),
+                    tout.h,
+                )
+            }
         }
     } else {
         tout
+    };
+
+    // En thème Hi-Fi : encastrer l'afficheur piste/minutage dans un écran verre OLED noir profond
+    let est_hifi = theme.style == StyleTheme::Hifi;
+    let theme_oled_stock;
+    let theme_tete: &ThemeBinamp = if est_hifi {
+        let z_oled = Zone::new(inner.x - 4.0, inner.y - 3.0, inner.l + 8.0, 58.0);
+        peindre_ecran_verre_hifi(img, rep, theme, z_oled, 4.0);
+        if theme.mode == ModeTheme::Clair {
+            theme_oled_stock = theme.avec_mode(ModeTheme::Sombre);
+            &theme_oled_stock
+        } else {
+            theme
+        }
+    } else {
+        theme
     };
 
     // 1. Bande d'identité piste + chronomètre prioritaire (cliquable) + petit vumètre vertical à droite
@@ -249,7 +312,7 @@ pub fn peindre_transport(
 
     if afficher_vu {
         let z_vu = Zone::new(z_tete.droite() - w_vu, z_tete.y + 2.0, w_vu, z_tete.h - 4.0);
-        peindre_vumetres_verticaux(img, rep, theme, z_vu, trame);
+        peindre_vumetres_verticaux(img, rep, theme_tete, z_vu, trame);
     }
 
     let surv_chrono = survol.is_some_and(|[px, py]| z_chrono.contient(px, py));
@@ -263,15 +326,15 @@ pub fn peindre_transport(
         img,
         rep,
         etat_tag,
-        &theme.police_mono,
+        &theme_tete.police_mono,
         9.0,
         700.0,
         Zone::new(z_chrono.x, z_chrono.y + 1.0, z_chrono.l, 12.0),
         0.0,
         if d.etat == EtatLecture::EnLecture {
-            theme.accent
+            theme_tete.accent
         } else {
-            theme.texte_discret
+            theme_tete.texte_discret
         },
         densite,
     );
@@ -300,12 +363,12 @@ pub fn peindre_transport(
         img,
         rep,
         &temps_principal,
-        &theme.police_mono,
+        &theme_tete.police_mono,
         taille_chrono,
         700.0,
         Zone::new(z_chrono.x, z_chrono.y + 13.0, z_chrono.l, 26.0),
         0.0,
-        if surv_chrono { theme.accent } else { theme.texte },
+        if surv_chrono { theme_tete.accent } else { theme_tete.texte },
         densite,
     );
     texte_droite(
@@ -313,12 +376,12 @@ pub fn peindre_transport(
         img,
         rep,
         &temps_secondaire,
-        &theme.police_mono,
+        &theme_tete.police_mono,
         9.5,
         500.0,
         Zone::new(z_chrono.x, z_chrono.y + 40.0, z_chrono.l, 12.0),
         0.0,
-        theme.texte_discret,
+        theme_tete.texte_discret,
         densite,
     );
 
@@ -337,19 +400,19 @@ pub fn peindre_transport(
         img,
         rep,
         &titre_tronque,
-        &theme.police_sans,
+        &theme_tete.police_sans,
         17.5,
         700.0,
         z_meta.x,
         z_meta.y + 1.0,
         if surv_titre {
-            if theme.mode == ModeTheme::Clair {
-                theme.accent
+            if theme_tete.mode == ModeTheme::Clair {
+                theme_tete.accent
             } else {
-                theme.accent_vif
+                theme_tete.accent_vif
             }
         } else {
-            theme.texte
+            theme_tete.texte
         },
         densite,
     );
@@ -363,7 +426,7 @@ pub fn peindre_transport(
                 geo.zone_titre.bas() - 1.0,
                 geo.zone_titre.droite(),
                 geo.zone_titre.bas() - 1.0,
-                theme.accent,
+                theme_tete.accent,
                 1.0,
             );
         }
@@ -380,12 +443,12 @@ pub fn peindre_transport(
         img,
         rep,
         &tronquer(&sous_titre, (max_c as f32 * 1.25) as usize),
-        &theme.police_sans,
+        &theme_tete.police_sans,
         12.0,
         500.0,
         z_meta.x,
         z_meta.y + 23.0,
-        theme.texte_secondaire,
+        theme_tete.texte_secondaire,
         densite,
     );
 
@@ -408,7 +471,7 @@ pub fn peindre_transport(
     } else {
         "MOTEUR AUDIO PRÊT".into()
     };
-    let fiche_tech = if theme.style == StyleTheme::Papier {
+    let fiche_tech = if theme.style == StyleTheme::Papier || theme.style == StyleTheme::Hifi {
         fiche_tech_brut
     } else {
         format!("[ {fiche_tech_brut} ]")
@@ -419,12 +482,12 @@ pub fn peindre_transport(
         img,
         rep,
         &tronquer(&fiche_tech, max_tech),
-        &theme.police_mono,
+        &theme_tete.police_mono,
         9.5,
         600.0,
         z_meta.x,
         z_meta.y + 40.0,
-        theme.accent,
+        theme_tete.accent,
         densite,
     );
 
@@ -432,6 +495,9 @@ pub fn peindre_transport(
     let y_onde = z_tete.bas() + 12.0;
     let h_onde = 56.0;
     geo.forme_onde = Zone::new(inner.x, y_onde, inner.l, h_onde);
+    if est_hifi {
+        peindre_ecran_verre_hifi(img, rep, theme, geo.forme_onde.retrait(-1.0), 4.0);
+    }
     let prog = if d.duree_sec > 0.01 {
         (d.position_sec / d.duree_sec) as f32
     } else {
@@ -448,7 +514,7 @@ pub fn peindre_transport(
         toile,
         img,
         rep,
-        theme,
+        theme_tete,
         geo.forme_onde,
         d.mode_forme_onde,
         forme,
@@ -931,28 +997,51 @@ fn peindre_bouton_symbole(
     actif: bool,
     survole: bool,
 ) {
-    let (fond, encre, bord) = if survole {
-        (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
-    } else if actif {
-        (theme.accent, theme.bouton_texte_survol, theme.accent)
+    let encre = if theme.style == StyleTheme::Hifi {
+        peindre_corps_bouton_hifi(img, rep, theme, z, actif, survole, false);
+        if actif {
+            let lx = z.x + z.l * 0.5;
+            let ly = z.y + 4.2;
+            img.disque(
+                toile::Disque::plein([lx, ly], 3.4, theme.accent.alpha(0.36), rep)
+                    .degrade(theme.accent.alpha(0.40), Couleur::TRANSPARENT, [0.0, 0.0], 1.8),
+                toile::Melange::Normal,
+            );
+            img.disque(
+                toile::Disque::plein([lx, ly], 1.45, theme.accent, rep),
+                toile::Melange::Normal,
+            );
+            theme.accent
+        } else if survole {
+            theme.accent
+        } else {
+            theme.texte
+        }
     } else {
-        (theme.bouton_fond, theme.texte, theme.bord)
+        let (fond, encre, bord) = if survole {
+            (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
+        } else if actif {
+            (theme.accent, theme.bouton_texte_survol, theme.accent)
+        } else {
+            (theme.bouton_fond, theme.texte, theme.bord)
+        };
+        if actif || survole {
+            lueur_rect(img, rep, theme, z, theme.accent, if survole { 1.0 } else { 0.85 });
+        }
+        if theme.style == StyleTheme::Papier && (actif || survole) {
+            let r_o = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+            rect_theme(
+                img,
+                rep,
+                theme,
+                Zone::new(z.x + 1.0, z.y + 2.0, z.l, z.h),
+                theme.ombre_encre.alpha(0.35),
+                r_o,
+            );
+        }
+        cadre_theme(img, rep, theme, z, fond, bord, 1.15, theme.rayon_bouton);
+        encre
     };
-    if actif || survole {
-        lueur_rect(img, rep, theme, z, theme.accent, if survole { 1.0 } else { 0.85 });
-    }
-    if theme.style == StyleTheme::Papier && (actif || survole) {
-        let r_o = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
-        rect_theme(
-            img,
-            rep,
-            theme,
-            Zone::new(z.x + 1.0, z.y + 2.0, z.l, z.h),
-            theme.ombre_encre.alpha(0.35),
-            r_o,
-        );
-    }
-    cadre_theme(img, rep, theme, z, fond, bord, 1.15, theme.rayon_bouton);
 
     let [cx, cy] = z.centre();
     let s = (z.h * 0.24).clamp(4.5, 7.0);

@@ -10,6 +10,7 @@ pub mod constellation;
 pub mod cosmos;
 pub mod decibel;
 pub mod fft;
+pub mod fichier;
 pub mod flux;
 pub mod grille3d;
 pub mod jauges;
@@ -22,6 +23,7 @@ pub mod sinusoides;
 pub mod sismographe;
 pub mod spectro;
 
+pub use fichier::{CouleursVisuPerso, FichierVisu, EXTENSION_VISU, VERSION_SCHEMA_VISU};
 pub use jauges::{
     peindre_barre_navigation, peindre_forme_onde_piste, peindre_mini_spectre, peindre_vumetres,
     peindre_vumetres_verticaux, ModeFormeOnde,
@@ -30,6 +32,7 @@ pub use palette::{CouleursVisu, PaletteVisu};
 pub use spectro::SpectrogrammeGpu;
 
 use crate::dessin::{cadre, cadre_arrondi, rect_arrondi, texte, texte_droite, Zone};
+use crate::metal::{finaliser_cadre_tele_uhd, preparer_cadre_tele_uhd};
 use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use binamp_audio::TrameAnalyse;
 use serde::{Deserialize, Serialize};
@@ -524,6 +527,7 @@ pub fn peindre_module_visu(
     z: Zone,
     mode: ModeVisualiseur,
     palette: PaletteVisu,
+    couleurs_perso: Option<&CouleursVisuPerso>,
     cfg: &ConfigShowcase,
     trame: &TrameAnalyse,
     etat: &mut EtatVisualiseur,
@@ -537,8 +541,11 @@ pub fn peindre_module_visu(
         return geo;
     }
 
+    let est_tele_uhd = !plein_ecran && theme.style == StyleTheme::Hifi;
     let z_ecran = if plein_ecran {
         z
+    } else if est_tele_uhd {
+        preparer_cadre_tele_uhd(img, rep, theme, z)
     } else if theme.style == StyleTheme::Papier {
         z.retrait(7.0)
     } else {
@@ -546,7 +553,7 @@ pub fn peindre_module_visu(
     };
     geo.zone_ecran = z_ecran;
 
-    let rayon_coins = if plein_ecran {
+    let rayon_coins = if plein_ecran || est_tele_uhd {
         0.0
     } else {
         theme.rayon_boite(z_ecran.l, z_ecran.h, 16.0)
@@ -559,9 +566,10 @@ pub fn peindre_module_visu(
         theme,
         z_ecran,
         rayon_coins,
-        !plein_ecran,
+        !plein_ecran && !est_tele_uhd,
         mode,
         palette,
+        couleurs_perso,
         trame,
         etat,
         densite,
@@ -570,7 +578,11 @@ pub fn peindre_module_visu(
     // Voile doux de fondu lors d'une transition Showcase / Aléatoire
     let alpha_voile = etat.opacite_voile_transition();
     if alpha_voile > 0.005 {
-        let c = palette.couleurs(theme);
+        let base_c = palette.couleurs(theme);
+        let c = match couleurs_perso {
+            Some(cp) => cp.appliquer(&base_c),
+            None => base_c,
+        };
         rect_arrondi(
             img,
             rep,
@@ -578,6 +590,10 @@ pub fn peindre_module_visu(
             c.fond.alpha(alpha_voile.clamp(0.0, 1.0)),
             rayon_coins,
         );
+    }
+
+    if est_tele_uhd {
+        finaliser_cadre_tele_uhd(img, rep, theme, z_ecran);
     }
 
     // HUD discret optionnel (surimpression légère façon ESV)
@@ -681,7 +697,7 @@ pub fn peindre_visualiseur(
 ) {
     let rayon = theme.rayon_boite(z.l, z.h, 16.0);
     peindre_visualiseur_interne(
-        toile, img, rep, theme, z, rayon, true, mode, palette, trame, etat, densite,
+        toile, img, rep, theme, z, rayon, true, mode, palette, None, trame, etat, densite,
     );
 }
 
@@ -696,6 +712,7 @@ fn peindre_visualiseur_interne(
     avec_bordure: bool,
     mode: ModeVisualiseur,
     palette: PaletteVisu,
+    couleurs_perso: Option<&CouleursVisuPerso>,
     trame: &TrameAnalyse,
     etat: &mut EtatVisualiseur,
     densite: f32,
@@ -704,7 +721,17 @@ fn peindre_visualiseur_interne(
         return;
     }
 
-    let c = palette.couleurs(theme);
+    // En thème Hi-Fi (dalle téléviseur UHD), la visualisation tourne toujours sur fond sombre OLED
+    let base_c = if theme.style == StyleTheme::Hifi && theme.mode == ModeTheme::Clair {
+        let sombre = theme.avec_mode(ModeTheme::Sombre);
+        palette.couleurs(&sombre)
+    } else {
+        palette.couleurs(theme)
+    };
+    let c = match couleurs_perso {
+        Some(cp) => cp.appliquer(&base_c),
+        None => base_c,
+    };
     let r = rayon_coins.min(z.l * 0.5).min(z.h * 0.5).max(0.0);
     if r > 0.5 {
         rect_arrondi(img, rep, z, c.fond, r);

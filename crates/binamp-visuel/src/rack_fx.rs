@@ -18,6 +18,7 @@ use crate::effets::{
 use crate::eq::{
     clic_egaliseur, peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
+use crate::metal::{peindre_corps_bouton_hifi, peindre_vis_hifi};
 use crate::theme::{ModeTheme, StyleTheme, ThemeBinamp};
 use crate::tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 use binamp_audio::{ReglageEffets, ReglageEq, TrameAnalyse};
@@ -282,6 +283,86 @@ struct PaletteRackStudio {
 
 fn palette_rack(id: RackFxId, theme: &ThemeBinamp) -> PaletteRackStudio {
     let clair = theme.mode == ModeTheme::Clair;
+    if theme.style == StyleTheme::Hifi {
+        return match id {
+            RackFxId::Egaliseur => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([210, 215, 223, 255]),
+                        oreille: Couleur([188, 194, 204, 255]),
+                        bord: Couleur([128, 136, 148, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([222, 226, 233, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([34, 38, 46, 255]),
+                        oreille: Couleur([26, 29, 36, 255]),
+                        bord: Couleur([74, 82, 96, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([44, 49, 59, 255]),
+                    }
+                }
+            }
+            RackFxId::Compresseur => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([202, 209, 219, 255]),
+                        oreille: Couleur([180, 188, 200, 255]),
+                        bord: Couleur([116, 126, 144, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([214, 220, 230, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([32, 38, 48, 255]),
+                        oreille: Couleur([24, 28, 36, 255]),
+                        bord: Couleur([76, 86, 104, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([42, 49, 62, 255]),
+                    }
+                }
+            }
+            RackFxId::Spatial => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([214, 212, 205, 255]),
+                        oreille: Couleur([192, 190, 182, 255]),
+                        bord: Couleur([136, 132, 122, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([224, 222, 215, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([40, 39, 38, 255]),
+                        oreille: Couleur([30, 29, 28, 255]),
+                        bord: Couleur([86, 84, 80, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([50, 49, 48, 255]),
+                    }
+                }
+            }
+            RackFxId::Tonalite => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([204, 210, 218, 255]),
+                        oreille: Couleur([182, 188, 198, 255]),
+                        bord: Couleur([120, 128, 140, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([216, 221, 228, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([30, 34, 42, 255]),
+                        oreille: Couleur([22, 25, 32, 255]),
+                        bord: Couleur([72, 80, 96, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([40, 45, 55, 255]),
+                    }
+                }
+            }
+        };
+    }
     if theme.style == StyleTheme::Papier {
         return match id {
             RackFxId::Egaliseur => {
@@ -676,22 +757,28 @@ fn peindre_panneau_vide_plus(
     geo.bouton_ajouter = zb;
 
     let surv = survol.is_some_and(|[px, py]| zb.contient(px, py));
-    let fond = if surv {
-        theme.bouton_survol
+    let encre = if theme.style == StyleTheme::Hifi {
+        peindre_corps_bouton_hifi(img, rep, theme, zb, false, surv, false);
+        if surv { theme.accent } else { theme.texte }
     } else {
-        theme.surface_ecran
-    };
-    let bord = if surv { theme.accent_vif } else { theme.bord_fort };
-    let encre = if surv {
-        theme.bouton_texte_survol
-    } else {
-        theme.texte
-    };
+        let fond = if surv {
+            theme.bouton_survol
+        } else {
+            theme.surface_ecran
+        };
+        let bord = if surv { theme.accent_vif } else { theme.bord_fort };
+        let encre = if surv {
+            theme.bouton_texte_survol
+        } else {
+            theme.texte
+        };
 
-    if surv {
-        lueur_rect(img, rep, theme, zb, theme.accent, 0.85);
-    }
-    cadre_theme(img, rep, theme, zb, fond, bord, if surv { 1.5 } else { 1.1 }, 10.0);
+        if surv {
+            lueur_rect(img, rep, theme, zb, theme.accent, 0.85);
+        }
+        cadre_theme(img, rep, theme, zb, fond, bord, if surv { 1.5 } else { 1.1 }, 10.0);
+        encre
+    };
 
     // Gros symbole `+` vectoriel centré au-dessus de l'étiquette
     let cx = zb.x + zb.l * 0.5;
@@ -1023,26 +1110,16 @@ pub fn peindre_rack_fx_seul(
     geo
 }
 
-/// Petite vis de fixation de rack 19" (anneau métal + tête + fente diagonale).
+/// Petite vis de fixation de rack 19" (Allen fraisée en Hi-Fi, tête fendue en Classique).
 fn peindre_vis_rack(img: &mut Image, rep: u32, cx: f32, cy: f32, clair: bool) {
-    let c_ext = if clair {
-        Couleur([130, 134, 140, 255])
-    } else {
-        Couleur([66, 72, 82, 255])
-    };
-    let c_int = if clair {
-        Couleur([178, 182, 188, 255])
-    } else {
-        Couleur([34, 38, 46, 255])
-    };
-    let c_fente = if clair {
-        Couleur([84, 88, 96, 255])
-    } else {
-        Couleur([14, 16, 20, 255])
-    };
-    img.disque(Disque::plein([cx, cy], 3.1, c_ext, rep), Melange::Normal);
-    img.disque(Disque::plein([cx, cy], 2.1, c_int, rep), Melange::Normal);
-    ligne(img, rep, cx - 1.5, cy - 1.5, cx + 1.5, cy + 1.5, c_fente, 1.0);
+    peindre_vis_hifi(
+        img,
+        rep,
+        cx,
+        cy,
+        2.7,
+        if clair { ModeTheme::Clair } else { ModeTheme::Sombre },
+    );
 }
 
 /// Peint un rack 19" studio complet : oreilles métalliques + vis aux 4 coins, façade anodisée

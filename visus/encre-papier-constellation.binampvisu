@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "nom": "Encre Papier Constellation",
+  "auteur": "Binamp",
+  "description": "Constellation délicate encre ardoise et vermillon sur papier crème.",
+  "moteur": "Constellation",
+  "palette": "Accent",
+  "couleurs_perso": {
+    "fond": "#EFE7D6",
+    "primaire": "#C4462B",
+    "secondaire": "#45577C",
+    "tertiaire": "#69A832",
+    "grille": "#D6CBB4",
+    "crete": "#31343B",
+    "mode_clair": true
+  },
+  "afficher_hud": true
+}

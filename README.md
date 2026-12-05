@@ -15,6 +15,8 @@
   <a href="https://github.com/8run0d/Binamp/releases"><img src="https://img.shields.io/badge/Télécharger-Windows%20Setup-FACC15?style=for-the-badge&logo=windows&logoColor=111" alt="Télécharger Windows" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/Licence-0BSD-22262E?style=for-the-badge" alt="Licence 0BSD" /></a>
   <a href="./themes"><img src="https://img.shields.io/badge/Thèmes-.binamptheme-EE5225?style=for-the-badge" alt="Thèmes échangeables" /></a>
+  <a href="./decos"><img src="https://img.shields.io/badge/Décos-.binampdeco-2B6CB0?style=for-the-badge" alt="Décorations échangeables" /></a>
+  <a href="./visus"><img src="https://img.shields.io/badge/Visus-.binampvisu-16A34A?style=for-the-badge" alt="Visualisations échangeables" /></a>
 </p>
 
 <p align="center">
@@ -25,9 +27,28 @@ Double-cliquez sur un morceau, la lecture démarre instantanément. Pas de compt
 
 ---
 
-## Deux univers visuels & réglages propres à chaque thème
+## Trois univers visuels & réglages propres à chaque thème
 
-Binamp embarque deux esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture ou lueur, disque ou cassette).
+Binamp embarque trois esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture ou lueur, platine choisie).
+
+### Thème *Hi-Fi* : aluminium brossé, lecteur CD vertical, écran OLED & faders motorisés
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/medias/theme-hifi-noir.png" alt="Thème Hi-Fi Noir Anodisé — aluminium brossé, lecteur CD vertical, écran tactile Marantz, EQ motorisé et télé Ultra HD" />
+      <br /><strong>Hi-Fi · Noir Anodisé</strong><br /><sub>Façade aluminium brossé, visserie discrète, lecteur CD vertical métallique et télé Ultra HD</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/medias/theme-hifi-argent.png" alt="Thème Hi-Fi Argent Satiné — châssis aluminium clair, potentiomètres moletés et écran OLED" />
+      <br /><strong>Hi-Fi · Argent Satiné</strong><br /><sub>Aluminium brossé clair, chanfreins usinés, potentiomètres rotatifs et écrans en verre noir</sub>
+    </td>
+  </tr>
+</table>
+
+- **Matériaux hyper-réalistes** : plaques d'aluminium brossé générées en texture GPU, chanfreins usinés avec reflets directionnels et visserie hexagonale discrète aux angles de chaque module.
+- **Lecteur CD vertical métallique** : platine verticale épurée sans boutons à disque apparent rotatif (pochette ou CD irisé) et palet presseur magnétique usiné, manipulable au doigt ou à la souris.
+- **Commandes & modules dédiés** : boutons de transport métalliques à micro-LED, playlist façon **écran tactile OLED d'amplificateur Marantz**, égaliseur à écran OLED encastré et **faders physiques concaves motorisés** (animation fluide lors d'un changement de préréglage ou d'une remise à zéro), racks d'effets à **potentiomètres rotatifs moletés** et visualisation dans un **cadre de téléviseur Ultra HD** contemporain.
 
 ### Thème *Papier* : grain coton réaliste & cassette audio à 2 bobines interactives
 
@@ -36,9 +57,9 @@ Binamp embarque deux esthétiques radicalement distinctes — et conserve les **
 </p>
 
 - **Texture papier procédurale** : fond papier coton/vergé pressé à froid sous lumière rasante (mode Jour) ou cartonné ardoise mat (mode Nuit), avec intensité de grain réglable.
-- **Cassette audio réaliste** : remplace le plateau CD par une cassette (3 modèles : *Type I Crème*, *Type II Chrome*, *Coque Fumée transparente*) dont les **deux bobines se remplissent et se vident proportionnellement** à la progression du morceau et tournent à des vitesses différentielles. Chaque bobine se manipule au doigt ou à la souris comme un petit disque (retenir, avancer, rembobiner).
+- **Cassette audio réaliste** : étiquette texturée à partir de la pochette du morceau (tag audio, image du dossier ou vignette vidéo) et fenêtre centrale laissant voir les **deux bobines qui se remplissent et se vident proportionnellement** à la progression. Chaque bobine se manipule au doigt ou à la souris comme un petit disque.
 
-### Galerie des thèmes
+### Galerie Classique & Papier
 
 <table>
   <tr>
@@ -63,7 +84,11 @@ Binamp embarque deux esthétiques radicalement distinctes — et conserve les **
   </tr>
 </table>
 
-- **Thèmes partageables `.binamptheme`** : importez, exportez ou déposez simplement un fichier JSON `.binamptheme` dans la fenêtre pour échanger vos créations. Les thèmes officiels vivent dans [`themes/`](./themes/) (`binamp-classique.binamptheme` et `papier.binamptheme`).
+### Formats ouverts & partageables
+
+- **Thèmes `.binamptheme`** : importez, exportez ou déposez un fichier JSON `.binamptheme` dans la fenêtre ([`themes/`](./themes/) : `binamp-classique.binamptheme`, `papier.binamptheme`, `hifi.binamptheme`).
+- **Décorations indépendantes `.binampdeco`** : le **clic droit sur le disque, la cassette ou le lecteur vertical** permet de passer instantanément d'une platine à l'autre (`Disque`, `Cassette`, `Lecteur vertical`) quel que soit le thème actif, et d'importer ou d'exporter vos propres décorations ([`decos/`](./decos/)).
+- **Visualisations `.binampvisu`** : enregistrez et partagez un réglage de visualisation complet (moteur, palette ou couleurs personnalisées, options d'affichage) depuis le clic droit sur la visualisation ou les Paramètres ([`visus/`](./visus/)).
 
 ---
 
@@ -132,7 +157,7 @@ Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapt
 
 ### Rack FX studio modulaire
 Le bouton `+` permet d'ajouter uniquement les appareils souhaités — chacun activable, zoomable plein panneau ou détachable dans une fenêtre indépendante et redimensionnable :
-- **Égaliseur** : console graphique 5, 10 ou 20 bandes avec courbe spectrale, préréglages intégrés et préréglages personnels.
+- **Égaliseur** : console graphique 5, 10 ou 20 bandes avec courbe spectrale, préréglages intégrés, préréglages personnels et faders motorisés animés au changement de préréglage (thème Hi-Fi).
 - **Compresseur** : commandes classiques de studio (`Seuil`, `Ratio`, `Attaque`, `Relâchement`, `Knee`, `Gain`, `Mix`), courbe de transfert dynamique, VU-mètre de réduction de gain et préréglages (`Neutre`, `Vulf`, `Voix`, `Bus`, `Punch`, `Limiteur`).
 - **Imagerie Stéréo** : 3 commandes unifiées (`Largeur`, `Mono Graves`, `Espace`), goniomètre Lissajous et corrélateur de phase temps réel.
 - **Tonalité** : estimation en direct de la tonalité globale du morceau et détection de la note fondamentale à l'instant *t*, avec accordeur LED et chromagramme 12 demi-tons.
@@ -142,7 +167,7 @@ Le bouton `+` permet d'ajouter uniquement les appareils souhaités — chacun ac
 - **MIDI Learn continu (CC & PitchBend)** : branchez un contrôleur MIDI à chaud (Linux RawMIDI & Windows WinMM natif, zéro pilote additionnel) pour piloter **Volume**, **Balance**, **Vitesse de lecture**, **Position**, **EQ**, **Compresseur** ou **Imagerie Stéréo**.
 
 ### Visualisations, Playlists, Tags & Conversion audio
-- **13 visualisations** temps réel (`Décibel 2D`, `Constellation`, `Orbite Pulsar`, `Cosmos Bulle`, `Flux Particules`, `Grille 3D`, `Polygones`, `Sinusoïdes`, `Sismographe`, `Relief`, `Spectrogramme`, `FFT 64`, `Oscilloscope`), **6 palettes**, mode **Showcase** et plein écran au double-clic.
+- **13 visualisations** temps réel (`Décibel 2D`, `Constellation`, `Orbite Pulsar`, `Cosmos Bulle`, `Flux Particules`, `Grille 3D`, `Polygones`, `Sinusoïdes`, `Sismographe`, `Relief`, `Spectrogramme`, `FFT 64`, `Oscilloscope`), **6 palettes**, préréglages partageables `.binampvisu`, mode **Showcase** et plein écran au double-clic.
 - **Playlists & Tags** : format ouvert `.playlist`, import/export `.m3u` / `.m3u8` / `.pls`, file d'attente prioritaire, filtre instantané, édition des métadonnées et pochettes (`Infos & Tags`, clic sur le titre ou `I` / `T`).
 - **Enregistrer sous / Convertir** (`Ctrl+Maj+S` ou `ENREG. SOUS / CONV.`) : convertit une piste ou toute la playlist vers `WAV` 16/24 bits (natif) ou `FLAC`, `MP3 320k`, `OGG`, `OPUS`, `M4A` (via `ffmpeg`), ou extrait la piste audio d'une vidéo, avec ou sans application du Rack FX.
 - **Budget graphique sobre** : `Sobre` (30 ips), `Équilibré` (60 ips) ou `Riche` (120 ips) ; pause automatique du rendu dès que la fenêtre est masquée.
@@ -154,7 +179,7 @@ Le bouton `+` permet d'ajouter uniquement les appareils souhaités — chacun ac
 Workspace Rust en cinq crates :
 - `crates/binamp-audio` : moteur audio temps réel, décodeurs, DSP, vitesse variable, analyse spectrale/tonale et export audio.
 - `crates/binamp-biblio` : playlists, file d'attente, métadonnées et pochettes.
-- `crates/binamp-visuel` : composants graphiques, thèmes `.binamptheme`, texture papier, cassette interactive, visualisations et racks FX.
+- `crates/binamp-visuel` : composants graphiques, thèmes `.binamptheme`, décorations `.binampdeco` (disque, cassette, lecteur CD vertical), textures papier et aluminium brossé, visualisations `.binampvisu` et racks FX.
 - `crates/binamp` : application desktop, agencement modulaire, raccourcis clavier/souris, entrée MIDI native, IPC, MPRIS2 et mises à jour optionnelles.
 - `crates/binamp-installeur` : installeur autonome Windows (Win32) et mode mise à jour `--maj`.
 

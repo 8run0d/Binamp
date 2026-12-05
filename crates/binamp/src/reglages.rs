@@ -4,9 +4,11 @@
 use crate::assignations::TableAssignations;
 use binamp_audio::{ReglageEffets, ReglageEq};
 use binamp_visuel::{
-    BudgetGraphique, ConfigShowcase, EtatRacksFx, FichierTheme, ModeFormeOnde, ModeTheme,
-    ModeVisualiseur, PaletteVisu, RackFxId, StyleCassette, StyleDisque, StyleTheme, ThemeBinamp,
-    ACCENTS_PROPOSES, EXTENSION_THEME, INDEX_ACCENT_DEFAUT,
+    BudgetGraphique, ConfigShowcase, CouleursVisuPerso, EtatRacksFx, FichierDeco, FichierTheme,
+    FichierVisu, ModeFormeOnde, ModeTheme, ModeVisualiseur, PaletteDecoPerso, PaletteVisu,
+    RackFxId, StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp,
+    TypeDecoration, ACCENTS_PROPOSES, EXTENSION_DECO, EXTENSION_THEME, EXTENSION_VISU,
+    INDEX_ACCENT_DEFAUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -448,6 +450,12 @@ pub struct PreferencesTheme {
     pub grain_papier: f32,
     #[serde(default)]
     pub style_cassette: StyleCassette,
+    #[serde(default)]
+    pub decoration: Option<TypeDecoration>,
+    #[serde(default)]
+    pub style_lecteur_vertical: StyleLecteurVertical,
+    #[serde(default)]
+    pub deco_perso: Option<FichierDeco>,
 }
 
 impl PreferencesTheme {
@@ -458,15 +466,22 @@ impl PreferencesTheme {
             accent_sombre: def.sombre,
             accent_clair: def.clair,
             teinte_libre: None,
-            glow_accent: if style == StyleTheme::Papier {
-                0.0
-            } else {
-                glow_defaut()
+            glow_accent: match style {
+                StyleTheme::Papier => 0.0,
+                StyleTheme::Hifi => 0.30,
+                StyleTheme::Classique => glow_defaut(),
             },
             style_disque: StyleDisque::AlbumAuto,
             glow_disque: true,
             grain_papier: grain_papier_defaut(),
             style_cassette: StyleCassette::CremeVintage,
+            decoration: None,
+            style_lecteur_vertical: if style == StyleTheme::Hifi {
+                StyleLecteurVertical::AluminiumSatin
+            } else {
+                StyleLecteurVertical::default()
+            },
+            deco_perso: None,
         }
     }
 
@@ -482,6 +497,9 @@ impl PreferencesTheme {
             glow_disque: true,
             grain_papier: fichier.grain_papier.unwrap_or_else(grain_papier_defaut),
             style_cassette: fichier.style_cassette.unwrap_or(StyleCassette::CremeVintage),
+            decoration: None,
+            style_lecteur_vertical: StyleLecteurVertical::AluminiumSatin,
+            deco_perso: None,
         }
     }
 }
@@ -504,8 +522,17 @@ pub struct ReglagesBinamp {
     pub mode_visu: ModeVisualiseur,
     #[serde(default)]
     pub palette_visu: PaletteVisu,
+    /// Visualisation personnalisée chargée depuis un fichier `.binampvisu` (si `None`, utilise la palette intégrée).
+    #[serde(default)]
+    pub visu_perso: Option<FichierVisu>,
     #[serde(default)]
     pub showcase: ConfigShowcase,
+    /// Décoration de platine active (`None` = décoration naturelle du thème actif).
+    #[serde(default)]
+    pub decoration: Option<TypeDecoration>,
+    /// Décoration personnalisée chargée depuis un fichier `.binampdeco`.
+    #[serde(default)]
+    pub deco_perso: Option<FichierDeco>,
     #[serde(default)]
     pub style_disque: StyleDisque,
     #[serde(default = "vrai_defaut")]
@@ -513,9 +540,12 @@ pub struct ReglagesBinamp {
     /// Intensité du grain et des fibres de la texture papier (0.0..=1.0, propre au thème Papier).
     #[serde(default = "grain_papier_defaut")]
     pub grain_papier: f32,
-    /// Finition matérielle de la cassette audio (propre au thème Papier).
+    /// Finition matérielle de la cassette audio.
     #[serde(default)]
     pub style_cassette: StyleCassette,
+    /// Finition matérielle du lecteur CD vertical métallique.
+    #[serde(default)]
+    pub style_lecteur_vertical: StyleLecteurVertical,
     /// Réglages d'apparence conservés séparément pour chaque thème.
     #[serde(default)]
     pub prefs_par_theme: HashMap<String, PreferencesTheme>,
@@ -566,11 +596,15 @@ impl Default for ReglagesBinamp {
             glow_accent: glow_defaut(),
             mode_visu: ModeVisualiseur::Constellation,
             palette_visu: PaletteVisu::Accent,
+            visu_perso: None,
             showcase: ConfigShowcase::default(),
+            decoration: None,
+            deco_perso: None,
             style_disque: StyleDisque::AlbumAuto,
             glow_disque: true,
             grain_papier: grain_papier_defaut(),
             style_cassette: StyleCassette::CremeVintage,
+            style_lecteur_vertical: StyleLecteurVertical::AluminiumSatin,
             prefs_par_theme: HashMap::new(),
             mode_forme_onde: ModeFormeOnde::PisteComplete,
             minutage_restant: false,
@@ -623,8 +657,106 @@ impl ReglagesBinamp {
             match self.style_theme {
                 StyleTheme::Classique => "classique".into(),
                 StyleTheme::Papier => "papier".into(),
+                StyleTheme::Hifi => "hifi".into(),
             }
         }
+    }
+
+    /// Décoration effectivement affichée (choix explicite, `.binampdeco` actif, ou défaut du thème).
+    pub fn decoration_effective(&self) -> TypeDecoration {
+        if let Some(ref dp) = self.deco_perso {
+            return dp.socle;
+        }
+        self.decoration
+            .unwrap_or_else(|| TypeDecoration::defaut_pour_theme(self.style_theme))
+    }
+
+    pub fn palette_deco_active(&self) -> Option<&PaletteDecoPerso> {
+        self.deco_perso.as_ref().and_then(|d| d.couleurs.as_ref())
+    }
+
+    pub fn couleurs_visu_actives(&self) -> Option<&CouleursVisuPerso> {
+        self.visu_perso
+            .as_ref()
+            .and_then(|v| v.couleurs_perso.as_ref())
+    }
+
+    /// Choisit explicitement une décoration de base (Disque, Cassette ou Lecteur vertical),
+    /// indépendamment du thème actif.
+    pub fn choisir_decoration(&mut self, deco: TypeDecoration) {
+        self.deco_perso = None;
+        self.decoration = Some(deco);
+        self.memoriser_prefs_theme_courant();
+    }
+
+    /// Applique une décoration chargée depuis un fichier `.binampdeco`.
+    pub fn appliquer_fichier_deco(&mut self, deco: FichierDeco) {
+        self.decoration = Some(deco.socle);
+        if let Some(sd) = deco.style_disque {
+            self.style_disque = sd;
+        }
+        if let Some(g) = deco.glow_disque {
+            self.glow_disque = g;
+        }
+        if let Some(sc) = deco.style_cassette {
+            self.style_cassette = sc;
+        }
+        if let Some(sl) = deco.style_lecteur {
+            self.style_lecteur_vertical = sl;
+        }
+        self.deco_perso = Some(deco);
+        self.memoriser_prefs_theme_courant();
+    }
+
+    /// Construit le `.binampdeco` représentatif de la décoration actuelle (prêt à exporter/partager).
+    pub fn fichier_deco_courant(&self) -> FichierDeco {
+        if let Some(ref d) = self.deco_perso {
+            return d.clone();
+        }
+        let socle = self.decoration_effective();
+        FichierDeco::depuis_etat(
+            socle.nom(),
+            socle,
+            self.style_disque,
+            self.glow_disque,
+            self.style_cassette,
+            self.style_lecteur_vertical,
+            None,
+        )
+    }
+
+    /// Applique une visualisation chargée depuis un fichier `.binampvisu`.
+    pub fn appliquer_fichier_visu(&mut self, visu: FichierVisu) {
+        self.mode_visu = visu.moteur;
+        self.palette_visu = visu.palette;
+        if let Some(hud) = visu.afficher_hud {
+            self.showcase.afficher_hud = hud;
+        }
+        self.visu_perso = Some(visu);
+    }
+
+    /// Construit le `.binampvisu` représentatif de la visualisation actuelle (prêt à exporter/partager).
+    pub fn fichier_visu_courant(&self) -> FichierVisu {
+        let theme = self.theme();
+        let nom = self
+            .visu_perso
+            .as_ref()
+            .map(|v| v.nom.clone())
+            .unwrap_or_else(|| {
+                format!(
+                    "{} · {}",
+                    self.mode_visu.etiquette(),
+                    self.palette_visu.etiquette()
+                )
+            });
+        FichierVisu::depuis_etat(
+            nom,
+            self.mode_visu,
+            self.palette_visu,
+            &theme,
+            self.couleurs_visu_actives(),
+            self.showcase.afficher_hud,
+        )
     }
 
     /// Sauvegarde les réglages d'apparence actuels dans la fiche propre au thème actif.
@@ -640,6 +772,9 @@ impl ReglagesBinamp {
             glow_disque: self.glow_disque,
             grain_papier: self.grain_papier,
             style_cassette: self.style_cassette,
+            decoration: self.decoration,
+            style_lecteur_vertical: self.style_lecteur_vertical,
+            deco_perso: self.deco_perso.clone(),
         };
         self.prefs_par_theme.insert(clef, prefs);
     }
@@ -655,6 +790,9 @@ impl ReglagesBinamp {
         self.glow_disque = p.glow_disque;
         self.grain_papier = p.grain_papier.clamp(0.0, 1.0);
         self.style_cassette = p.style_cassette;
+        self.decoration = p.decoration;
+        self.style_lecteur_vertical = p.style_lecteur_vertical;
+        self.deco_perso = p.deco_perso;
     }
 
     /// Change de famille de thème intégré (`Binamp Classique` ↔ `Papier`) tout en préservant
@@ -1042,6 +1180,164 @@ pub fn exporter_fichier_theme(theme: &FichierTheme, dest: &Path) -> Result<PathB
     }
     let json = theme.vers_json()?;
     fs::write(&cible, json).map_err(|e| format!("Export .binamptheme impossible : {e}"))?;
+    Ok(cible)
+}
+
+/// Dossier des décorations utilisateur échangeables (`~/.config/binamp/decos/`).
+pub fn dossier_decos() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("binamp").join("decos"))
+}
+
+/// Liste tous les fichiers `.binampdeco` valides trouvés dans le dossier utilisateur.
+pub fn lister_decos_utilisateur() -> Vec<(PathBuf, FichierDeco)> {
+    let Some(dir) = dossier_decos() else {
+        return Vec::new();
+    };
+    let Ok(entrees) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entrees.flatten() {
+        let p = e.path();
+        if p.extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_DECO))
+        {
+            if let Ok(txt) = fs::read_to_string(&p) {
+                if let Ok(f) = FichierDeco::depuis_json(&txt) {
+                    out.push((p, f));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.nom.to_lowercase().cmp(&b.1.nom.to_lowercase()));
+    out
+}
+
+/// Importe et valide un fichier `.binampdeco`, le copie dans le dossier utilisateur.
+pub fn importer_fichier_deco(source: &Path) -> Result<(PathBuf, FichierDeco), String> {
+    let txt = fs::read_to_string(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    let deco = FichierDeco::depuis_json(&txt)?;
+    let dir = dossier_decos().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Création dossier décos impossible : {e}"))?;
+    let slug: String = deco
+        .nom
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    let nom_fich = if slug.is_empty() {
+        format!("deco.{EXTENSION_DECO}")
+    } else {
+        format!("{slug}.{EXTENSION_DECO}")
+    };
+    let dest = dir.join(nom_fich);
+    let json = deco.vers_json()?;
+    fs::write(&dest, json).map_err(|e| format!("Écriture décoration impossible : {e}"))?;
+    Ok((dest, deco))
+}
+
+/// Exporte une décoration au format `.binampdeco` vers le chemin choisi.
+pub fn exporter_fichier_deco(deco: &FichierDeco, dest: &Path) -> Result<PathBuf, String> {
+    let mut cible = dest.to_path_buf();
+    if !cible
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_DECO))
+    {
+        cible.set_extension(EXTENSION_DECO);
+    }
+    if let Some(parent) = cible.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let json = deco.vers_json()?;
+    fs::write(&cible, json).map_err(|e| format!("Export .{EXTENSION_DECO} impossible : {e}"))?;
+    Ok(cible)
+}
+
+/// Dossier des visualisations utilisateur échangeables (`~/.config/binamp/visus/`).
+pub fn dossier_visus() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("binamp").join("visus"))
+}
+
+/// Liste tous les fichiers `.binampvisu` valides trouvés dans le dossier utilisateur.
+pub fn lister_visus_utilisateur() -> Vec<(PathBuf, FichierVisu)> {
+    let Some(dir) = dossier_visus() else {
+        return Vec::new();
+    };
+    let Ok(entrees) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entrees.flatten() {
+        let p = e.path();
+        if p.extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_VISU))
+        {
+            if let Ok(txt) = fs::read_to_string(&p) {
+                if let Ok(f) = FichierVisu::depuis_json(&txt) {
+                    out.push((p, f));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.nom.to_lowercase().cmp(&b.1.nom.to_lowercase()));
+    out
+}
+
+/// Importe et valide un fichier `.binampvisu`, le copie dans le dossier utilisateur.
+pub fn importer_fichier_visu(source: &Path) -> Result<(PathBuf, FichierVisu), String> {
+    let txt = fs::read_to_string(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    let visu = FichierVisu::depuis_json(&txt)?;
+    let dir = dossier_visus().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Création dossier visus impossible : {e}"))?;
+    let slug: String = visu
+        .nom
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    let nom_fich = if slug.is_empty() {
+        format!("visu.{EXTENSION_VISU}")
+    } else {
+        format!("{slug}.{EXTENSION_VISU}")
+    };
+    let dest = dir.join(nom_fich);
+    let json = visu.vers_json()?;
+    fs::write(&dest, json).map_err(|e| format!("Écriture visualisation impossible : {e}"))?;
+    Ok((dest, visu))
+}
+
+/// Exporte une visualisation au format `.binampvisu` vers le chemin choisi.
+pub fn exporter_fichier_visu(visu: &FichierVisu, dest: &Path) -> Result<PathBuf, String> {
+    let mut cible = dest.to_path_buf();
+    if !cible
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_VISU))
+    {
+        cible.set_extension(EXTENSION_VISU);
+    }
+    if let Some(parent) = cible.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let json = visu.vers_json()?;
+    fs::write(&cible, json).map_err(|e| format!("Export .{EXTENSION_VISU} impossible : {e}"))?;
     Ok(cible)
 }
 
