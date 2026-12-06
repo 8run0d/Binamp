@@ -322,10 +322,17 @@ fn main() {
         }
     }
 
+    let masquer_deco = reglages::ReglagesBinamp::charger().decorations.masquer_par_defaut;
+    let mode_decorations = if masquer_deco {
+        hote::ModeDecorations::Sans
+    } else {
+        hote::ModeDecorations::Adaptatif
+    };
     let options_fenetre = OptionsFenetre {
         titre: "Binamp".into(),
         maximisee: false,
-        decorations: false,
+        decorations: mode_decorations.natives(),
+        mode_decorations: Some(mode_decorations),
         taille_initiale: Some((1360.0, 820.0)),
         icone: hote::IconeFenetre::depuis_png(include_bytes!("../../../outils/binamp-64.png")),
         nom: Some("binamp".into()),

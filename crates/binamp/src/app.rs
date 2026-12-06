@@ -64,9 +64,9 @@ use binamp_visuel::{
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
-    demander_fenetre, fenetre_agrandie, Application, Bord, Bouton, Curseur, DemandeFenetre,
-    Evenement, FilleDeclaree, Modificateurs, Modificatrice, Nommee, PhaseContact, PressePapiers,
-    Reveil, Taille, ZoneFenetre,
+    demander_fenetre, fenetre_agrandie, fenetre_decoree, Application, Bord, Bouton, Curseur,
+    DemandeFenetre, Evenement, FilleDeclaree, ModeDecorations, Modificateurs, Modificatrice,
+    Nommee, PhaseContact, PressePapiers, Reveil, Taille, ZoneFenetre,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -728,7 +728,7 @@ impl BinampApp {
 
     /// Détermine le bord de redimensionnement sous `(x, y)` pour une fenêtre sans bordure OS.
     fn bord_redimensionnement(&self, x: f32, y: f32) -> Option<Bord> {
-        if self.visu_plein_ecran || fenetre_agrandie() {
+        if self.visu_plein_ecran || fenetre_agrandie() || fenetre_decoree() {
             return None;
         }
         let [l, h] = self.taille_fenetre;
@@ -765,6 +765,9 @@ impl BinampApp {
     /// Détermine le bord de redimensionnement d'une fenêtre fille sous `(x, y)`
     /// (8 bords/angles + zone élargie 22×22 px sur la poignée perforée bas-droite).
     fn bord_redimensionnement_fille(&self, id: &str, x: f32, y: f32) -> Option<Bord> {
+        if fenetre_decoree() {
+            return None;
+        }
         let &[l, h] = self.taille_filles.get(id)?;
         if l <= 40.0 || h <= 40.0 {
             return None;
@@ -3401,11 +3404,17 @@ impl BinampApp {
             bx += bw + 4.0;
         }
 
-        // À droite : contrôles fenêtre (—, □, ×), Mode Léger, Aide (?) et Paramètres (engrenage + LED MAJ)
-        gh.fermer = Zone::new(w - 28.0, by, 22.0, bh);
-        gh.agrandir = Zone::new(gh.fermer.x - 25.0, by, 22.0, bh);
-        gh.reduire = Zone::new(gh.agrandir.x - 25.0, by, 22.0, bh);
-        gh.leger = Zone::new(gh.reduire.x - 74.0, by, 68.0, bh);
+        // À droite : contrôles fenêtre (—, □, ×) uniquement si l'OS n'affiche pas sa propre barre de titre,
+        // suivis de Mode Léger, Aide (?) et Paramètres (engrenage + LED MAJ)
+        let deco_os = fenetre_decoree();
+        if deco_os {
+            gh.leger = Zone::new(w - 74.0, by, 68.0, bh);
+        } else {
+            gh.fermer = Zone::new(w - 28.0, by, 22.0, bh);
+            gh.agrandir = Zone::new(gh.fermer.x - 25.0, by, 22.0, bh);
+            gh.reduire = Zone::new(gh.agrandir.x - 25.0, by, 22.0, bh);
+            gh.leger = Zone::new(gh.reduire.x - 74.0, by, 68.0, bh);
+        }
         let mut x_droite_barre = gh.leger.x;
 
         if x_droite_barre - 28.0 > bx + 8.0 {
@@ -3566,21 +3575,23 @@ impl BinampApp {
                 densite,
             );
         }
-        onglet_minimal(toile, img, rep, &self.theme, gh.reduire, "—", false, sur(gh.reduire), densite);
-        onglet_minimal(toile, img, rep, &self.theme, gh.agrandir, "□", false, sur(gh.agrandir), densite);
-        bouton_texte(
-            toile,
-            img,
-            rep,
-            &self.theme,
-            gh.fermer,
-            "×",
-            false,
-            sur(gh.fermer),
-            true,
-            12.0,
-            densite,
-        );
+        if !deco_os {
+            onglet_minimal(toile, img, rep, &self.theme, gh.reduire, "—", false, sur(gh.reduire), densite);
+            onglet_minimal(toile, img, rep, &self.theme, gh.agrandir, "□", false, sur(gh.agrandir), densite);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                &self.theme,
+                gh.fermer,
+                "×",
+                false,
+                sur(gh.fermer),
+                true,
+                12.0,
+                densite,
+            );
+        }
 
         // Motif micro-perforé fin et allongé centré dans la barre de titre, avec fondu aux bouts
         let espace_centre = x_droite_barre - bx - 24.0;
@@ -4009,6 +4020,11 @@ impl BinampApp {
                 self.reglages.decorations.masquer_par_defaut = masquer;
                 self.reglages.decorations.garantir_declencheur();
                 self.decorations.mettre_a_jour_config(self.reglages.decorations);
+                demander_fenetre(DemandeFenetre::Decorations(if masquer {
+                    false
+                } else {
+                    ModeDecorations::Adaptatif.natives()
+                }));
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(if masquer {
                     "BARRES MASQUÉES (AUTO)"
@@ -4855,7 +4871,9 @@ impl Application for BinampApp {
         let z_pied = Zone::new(0.0, h - h_pied, w, h_pied);
         rect(image, rep, z_pied, self.theme.surface);
         ligne(image, rep, 0.0, z_pied.y, w, z_pied.y, self.theme.bord, 1.0);
-        poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
+        if !fenetre_decoree() {
+            poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
+        }
         let aide_support = if self.theme.style == StyleTheme::Papier {
             "BOBINES GLISSER/RETENIR"
         } else {
@@ -6082,7 +6100,7 @@ impl Application for BinampApp {
                     self.planifier_sauvegarde(false);
                     return;
                 }
-                if self.geo_haut.barre.contient(x, y) {
+                if self.geo_haut.barre.contient(x, y) && !fenetre_decoree() {
                     let maintenant = Instant::now();
                     if self.dernier_clic_barre.is_some_and(|t| maintenant.duration_since(t).as_millis() < 360) {
                         self.dernier_clic_barre = None;
@@ -6611,6 +6629,11 @@ impl Application for BinampApp {
     /* ——— Fenêtres filles détachables (BVue hote::Application::filles) ——— */
 
     fn filles(&self) -> Vec<FilleDeclaree> {
+        let decorations = if self.decorations.est_masque_auto() {
+            ModeDecorations::Sans
+        } else {
+            ModeDecorations::Adaptatif
+        };
         let mut liste = Vec::new();
         for pid in [PanneauId::Visu, PanneauId::Fx, PanneauId::Playlist] {
             if self.reglages.panneaux.etat(pid) == EtatPanneau::Detache {
@@ -6620,6 +6643,7 @@ impl Application for BinampApp {
                     taille: pid.taille_defaut(),
                     position: None,
                     premier_plan: self.reglages.est_fenetre_epinglee(pid),
+                    decorations,
                 });
             }
         }
@@ -6632,6 +6656,7 @@ impl Application for BinampApp {
                     taille: pid.taille_defaut(),
                     position: None,
                     premier_plan: self.reglages.est_fenetre_epinglee(pid),
+                    decorations,
                 });
             }
         }
@@ -6656,7 +6681,9 @@ impl Application for BinampApp {
         if let Some(jeu_m) = jeu_metal_fille {
             peindre_fond_alu(image, rep, Zone::new(0.0, 0.0, w, h), jeu_m, self.theme.mode, d);
         }
-        poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
+        if !fenetre_decoree() {
+            poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
+        }
         let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
         let masque_auto = self.decorations.est_masque_auto();
         let deco_visibles = self.decorations.visible_fille(id, t_deco);
@@ -7389,6 +7416,11 @@ impl Application for BinampApp {
     }
 
     fn zone_fille(&self, id: &str, q: [f32; 2]) -> ZoneFenetre {
+        // Quand l'OS affiche ses décorations natives (Windows, KDE classique…), il gère lui-même
+        // le déplacement par la barre de titre et le redimensionnement par les bords.
+        if fenetre_decoree() {
+            return ZoneFenetre::Cliente;
+        }
         let sur_bouton_entete = self
             .geo_fille_entete
             .get(id)
