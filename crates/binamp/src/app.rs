@@ -235,6 +235,7 @@ pub struct BinampApp {
     disque: EtatDisque,
     dernier_dt: f32,
     dt_en_attente: f32,
+    derniere_avancee_etat: Instant,
     demo: bool,
     temps_demo: f32,
     forme_demo: FormeOndePiste,
@@ -596,6 +597,7 @@ impl BinampApp {
             disque,
             dernier_dt: 1.0 / 60.0,
             dt_en_attente: 0.0,
+            derniere_avancee_etat: Instant::now(),
             demo: opts.mode_demo,
             temps_demo: 4.2,
             forme_demo: if opts.mode_demo {
@@ -1361,6 +1363,8 @@ impl BinampApp {
     /// Lance l'animation de motorisation physique des faders d'égaliseur vers `cible`.
     fn lancer_motorisation_eq(&mut self, cible: ReglageEq) {
         let mut depart = self.reglages.eq.clone();
+        let structure_changee =
+            depart.mode_bandes != cible.mode_bandes || depart.actif != cible.actif;
         if depart.mode_bandes != cible.mode_bandes {
             depart.changer_mode_bandes(cible.mode_bandes);
         }
@@ -1377,6 +1381,10 @@ impl BinampApp {
             self.reglages.eq = cible.clone();
             self.moteur.regler_eq(cible);
             return;
+        }
+        if structure_changee {
+            self.reglages.eq = depart.clone();
+            self.moteur.regler_eq(depart.clone());
         }
         self.anim_faders_eq = Some(AnimationFadersEq {
             depart,
@@ -1410,6 +1418,48 @@ impl BinampApp {
         }
         self.reglages.eq = final_eq.clone();
         self.moteur.regler_eq(final_eq);
+        if fini {
+            self.planifier_sauvegarde(false);
+        }
+    }
+
+    /// Avance l'état partagé entre fenêtre mère et fenêtres filles (MIDI, messages de fond, analyse audio,
+    /// horloge démo et motorisation des faders EQ).
+    ///
+    /// Appelée depuis `image()` avec le `dt` de l'hôte, ou en secours depuis `image_fille()` lorsque la mère
+    /// n'a pas encore avancé l'image (mère masquée, réduite ou encore en attente), sans jamais avancer deux fois
+    /// la même trame.
+    fn avancer_etat_partage(&mut self, dt_suggere: Option<f32>) -> (binamp_audio::InstantaneMoteur, f32) {
+        let anim_depart = self
+            .anim_faders_eq
+            .as_ref()
+            .is_some_and(|a| a.ecoule <= 0.0);
+        let dt_brut = match dt_suggere {
+            Some(dt) => Some(dt),
+            None => {
+                let ecoule = self.derniere_avancee_etat.elapsed().as_secs_f32();
+                if ecoule >= 0.006 || anim_depart {
+                    Some(ecoule.max(1.0 / 120.0))
+                } else {
+                    None
+                }
+            }
+        };
+        let Some(dt) = dt_brut else {
+            return (self.moteur.etat(), 0.0);
+        };
+        self.derniere_avancee_etat = Instant::now();
+        self.traiter_evenements_midi();
+        let etat = self.moteur.etat();
+        self.traiter_messages_fond(&etat);
+        self.synchroniser_analyse_moteur();
+        let dt_eff = (dt + std::mem::take(&mut self.dt_en_attente)).clamp(0.001, 0.05);
+        self.dernier_dt = dt_eff;
+        if self.demo {
+            self.temps_demo += dt_eff;
+        }
+        self.avancer_motorisation_eq(dt_eff);
+        (etat, dt_eff)
     }
 
     fn regler_vitesse_lecture(&mut self, v: f32) {
@@ -4393,16 +4443,7 @@ impl Application for BinampApp {
                 self.popover_vitesse = true;
             }
         }
-        self.traiter_evenements_midi();
-        let etat = self.moteur.etat();
-        self.traiter_messages_fond(&etat);
-        self.synchroniser_analyse_moteur();
-        let dt_eff = (dt + std::mem::take(&mut self.dt_en_attente)).clamp(0.001, 0.05);
-        self.dernier_dt = dt_eff;
-        if self.demo {
-            self.temps_demo += dt_eff;
-        }
-        self.avancer_motorisation_eq(dt_eff);
+        let (etat, dt_eff) = self.avancer_etat_partage(Some(dt));
 
         let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
         self.taille_fenetre = [w, h];
@@ -5301,24 +5342,22 @@ impl Application for BinampApp {
             }
         }
 
-        // Cadence stricte via `prochaine_image()` + `reprendre()` (sauf si fenêtre fille Visu détachée)
-        let _ = self.accum_dt_visu;
-        self.visible
-            && ((en_lecture_visu || self.visu_ambiance_active())
-                && self.reglages.panneaux.visu == EtatPanneau::Detache
-                || self.decorations.en_attente(t_deco))
+        // Cadence stricte et unifiée via `prochaine_image()` (respecte le budget graphique et évite toute famine entre fenêtres)
+        let _ = (self.accum_dt_visu, en_lecture_visu, t_deco);
+        false
     }
 
     fn prochaine_image(&self) -> Option<f32> {
         if !self.visible {
             return None;
         }
+        let ips_max = self.reglages.budget.ips_cible();
         let t_deco = self.inst_demarrage.elapsed().as_secs_f64();
         if self.decorations.en_attente(t_deco) {
             return Some(1.0 / 30.0);
         }
         if self.anim_faders_eq.is_some() {
-            return Some(1.0 / 60.0);
+            return Some(1.0 / ips_max.max(60.0));
         }
         if self.export_en_cours()
             || self.etat_maj_courant().est_occupe()
@@ -5328,11 +5367,19 @@ impl Application for BinampApp {
         }
         let en_lecture = self.demo || self.moteur.est_en_lecture();
         let disque_actif = self.disque.saisi || self.disque.vitesse_courante.abs() > 0.005;
-        let ips_max = self.reglages.budget.ips_cible();
         if !en_lecture && !disque_actif {
             return self.visu_ambiance_active().then(|| 1.0 / ips_max.min(60.0));
         }
+        let comp_visible_actif = self.reglages.effets.compresseur.actif
+            && (self.reglages.racks_fx.compresseur == AffichageRackFx::Detache
+                || (self.reglages.racks_fx.compresseur == AffichageRackFx::Visible
+                    && (self.reglages.panneaux.fx == EtatPanneau::Detache
+                        || (!self.reglages.mode_leger
+                            && !self.visu_plein_ecran
+                            && self.reglages.panneaux.fx == EtatPanneau::Ancre))));
         let besoin_haute_cadence = self.visu_visible_courante()
+            || self.rack_analyse_visible_courant()
+            || comp_visible_actif
             || disque_actif
             || (!self.reglages.mode_leger && self.reglages.mode_forme_onde != ModeFormeOnde::PisteComplete);
         let ips = if besoin_haute_cadence {
@@ -6697,7 +6744,7 @@ impl Application for BinampApp {
         } else {
             Zone::new(0.0, 28.0, w, (h - 28.0).max(20.0))
         };
-        let etat = self.moteur.etat();
+        let (etat, _) = self.avancer_etat_partage(None);
         let en_lecture = etat.etat == EtatLecture::EnLecture || self.demo;
         let gr_db = if self.demo && self.reglages.effets.compresseur.actif {
             -(3.5 + 3.2 * (self.temps_demo * 4.2).sin().abs())
@@ -6762,8 +6809,9 @@ impl Application for BinampApp {
                 } else {
                     GeometrieMenuVisu::default()
                 };
-                // Quand la fenêtre mère est visible, elle cadence déjà la fille à chaque image (évite d'affamer la mère).
-                !self.visible && en_lecture
+                // L'hôte cadence toutes les fenêtres via `prochaine_image()` (que la mère soit visible ou masquée) :
+                // ne jamais demander un redessin en boucle serrée sur une fille Mailbox.
+                false
             }
             PanneauId::Fx => {
                 let trame = self.trame_courante();
@@ -6788,12 +6836,7 @@ impl Application for BinampApp {
                     d,
                     sprites_hifi,
                 );
-                en_lecture
-                    && (self.reglages.racks_fx.egaliseur == AffichageRackFx::Visible
-                        || self.reglages.racks_fx.spatial == AffichageRackFx::Visible
-                        || self.reglages.racks_fx.tonalite == AffichageRackFx::Visible
-                        || (self.reglages.effets.compresseur.actif
-                            && self.reglages.racks_fx.compresseur == AffichageRackFx::Visible))
+                false
             }
             PanneauId::RackEq => {
                 let trame = self.trame_courante();
@@ -6817,7 +6860,7 @@ impl Application for BinampApp {
                     d,
                     sprites_hifi,
                 );
-                en_lecture
+                false
             }
             PanneauId::RackSpatial => {
                 let trame = self.trame_courante();
@@ -6839,7 +6882,7 @@ impl Application for BinampApp {
                     d,
                     sprites_hifi,
                 );
-                en_lecture
+                false
             }
             PanneauId::RackComp => {
                 let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
@@ -6860,7 +6903,7 @@ impl Application for BinampApp {
                     d,
                     sprites_hifi,
                 );
-                self.reglages.effets.compresseur.actif && en_lecture
+                false
             }
             PanneauId::RackTonalite => {
                 let trame = self.trame_courante();
@@ -6882,7 +6925,7 @@ impl Application for BinampApp {
                     d,
                     sprites_hifi,
                 );
-                en_lecture
+                false
             }
             PanneauId::Playlist => {
                 let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
@@ -7036,7 +7079,8 @@ impl Application for BinampApp {
                 .insert(id.to_string(), (z_ent, z_epingle, z_ancrer, z_fermer));
         }
 
-        animer || self.decorations.en_attente(t_deco)
+        let _ = animer;
+        false
     }
 
     fn evenement_fille(&mut self, id: &str, e: &Evenement) {
@@ -7768,4 +7812,115 @@ fn lancer_dialogue_exporter_visu(nom_defaut: &str) -> Option<PathBuf> {
         ]);
 
     choisir(&demande).premier().cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use binamp_audio::PrereglageEq;
+    use hote::compter_images;
+    use std::time::Duration;
+
+    fn construire_app_test() -> Option<BinampApp> {
+        let fabrique = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            opts.mode_demo = true;
+            opts.detacher_initial = vec![PanneauId::Fx, PanneauId::Playlist];
+            BinampApp::nouvelle(toile, opts)
+        };
+        match compter_images(fabrique, 960, 620, 1.0, 0.05, 60.0, &[]) {
+            Ok((app, _)) => Some(app),
+            Err(e) => {
+                eprintln!("sans adaptateur GPU pour test hors écran : {e}");
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn preset_eq_depuis_fille_motorise_faders_sans_toucher_corps() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        // Mettre l'EQ à plat d'abord pour garantir un vrai déplacement vers Rock
+        let plat = PrereglageEq::Plat.reglage_pour_mode(app.reglages.eq.mode_bandes);
+        app.reglages.eq = plat.clone();
+        app.moteur.regler_eq(plat);
+        app.anim_faders_eq = None;
+        app.demo = false;
+
+        // Simuler la sélection du preset Rock depuis la fenêtre fille FX (sans jamais toucher la mère)
+        app.appliquer_action_menu_contextuel(
+            ActionMenuContextuel::ChargerPresetEqIntegre(PrereglageEq::Rock),
+            true,
+        );
+        assert!(app.anim_faders_eq.is_some(), "la motorisation EQ doit démarrer");
+        assert!(
+            app.prochaine_image().is_some(),
+            "prochaine_image doit rester armé pendant la motorisation EQ même hors lecture"
+        );
+
+        let attendu = PrereglageEq::Rock.reglage_pour_mode(app.reglages.eq.mode_bandes);
+        // Premier pas immédiat côté fille (sans attendre de toucher le corps)
+        let _ = app.avancer_etat_partage(None);
+        assert!(
+            app.reglages
+                .eq
+                .gains_actifs()
+                .iter()
+                .any(|g| g.abs() > 0.01),
+            "les faders doivent commencer à bouger dès la première image fille"
+        );
+
+        // Avancer ~0,6 s par pas de 20 ms uniquement côté fille
+        for _ in 0..35 {
+            app.derniere_avancee_etat = Instant::now() - Duration::from_millis(20);
+            let _ = app.avancer_etat_partage(None);
+        }
+        assert!(
+            app.anim_faders_eq.is_none(),
+            "la motorisation EQ doit se terminer proprement"
+        );
+        for (a, b) in app
+            .reglages
+            .eq
+            .gains_actifs()
+            .iter()
+            .zip(attendu.gains_actifs().iter())
+        {
+            assert!(
+                (a - b).abs() < 1e-3,
+                "fader attendu {b} dB, obtenu {a} dB"
+            );
+        }
+    }
+
+    #[test]
+    fn focus_fille_ne_stoppe_pas_les_animations_du_corps_ni_des_effets() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        assert_eq!(app.reglages.panneaux.visu, EtatPanneau::Ancre);
+        assert_eq!(app.reglages.panneaux.fx, EtatPanneau::Detache);
+        assert_eq!(app.reglages.panneaux.playlist, EtatPanneau::Detache);
+
+        // Perte de focus de la mère quand la souris passe sur Effets ou Playlist détachés
+        app.focus(false);
+        assert!(
+            app.prochaine_image().is_some(),
+            "les animations doivent continuer quand la mère perd le focus au profit d'une fille"
+        );
+
+        // Retour de focus sur la fille
+        app.focus(true);
+        assert!(app.prochaine_image().is_some());
+
+        // Quand tout est caché (mère ET filles), le rendu s'arrête bien
+        app.visible(false);
+        assert!(app.prochaine_image().is_none());
+        // Dès qu'une partie redevient visible, les animations reprennent
+        app.visible(true);
+        assert!(app.prochaine_image().is_some());
+    }
 }
