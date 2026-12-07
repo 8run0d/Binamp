@@ -606,6 +606,18 @@ impl ReglagesDecorations {
     }
 }
 
+/// Emplacement et dimensions mémorisés d'une fenêtre détachée (coordonnées logiques relatives
+/// à la fenêtre mère ; systématiquement validés contre les écrans connectés avant ouverture).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GeometrieFilleMemorisee {
+    #[serde(default)]
+    pub x: Option<f32>,
+    #[serde(default)]
+    pub y: Option<f32>,
+    pub largeur: f32,
+    pub hauteur: f32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReglagesBinamp {
     #[serde(default)]
@@ -707,6 +719,9 @@ pub struct ReglagesBinamp {
     /// Préférences de codecs et moteurs de décodage (Système › Codecs).
     #[serde(default)]
     pub codecs: ConfigCodecs,
+    /// Emplacements et tailles mémorisés de chaque fenêtre détachée (clé = `id_fille`).
+    #[serde(default)]
+    pub geometrie_filles: HashMap<String, GeometrieFilleMemorisee>,
 }
 
 impl Default for ReglagesBinamp {
@@ -758,6 +773,7 @@ impl Default for ReglagesBinamp {
             decorations: ReglagesDecorations::default(),
             fenetres_epinglees: Vec::new(),
             codecs: ConfigCodecs::default(),
+            geometrie_filles: HashMap::new(),
         }
     }
 }
@@ -765,6 +781,80 @@ impl Default for ReglagesBinamp {
 impl ReglagesBinamp {
     pub fn est_fenetre_epinglee(&self, id: PanneauId) -> bool {
         self.fenetres_epinglees.contains(&id)
+    }
+
+    /// Mémorise la position d'une fenêtre détachée (en px logiques relatifs à la fenêtre mère).
+    /// Retourne `true` si la position a évolué d'au moins 1 px.
+    pub fn memoriser_position_fille(
+        &mut self,
+        id: &str,
+        x: f32,
+        y: f32,
+        taille_defaut: [f32; 2],
+    ) -> bool {
+        if !x.is_finite() || !y.is_finite() || x.abs() > 16_000.0 || y.abs() > 16_000.0 {
+            return false;
+        }
+        let entree = self
+            .geometrie_filles
+            .entry(id.to_string())
+            .or_insert(GeometrieFilleMemorisee {
+                x: None,
+                y: None,
+                largeur: taille_defaut[0],
+                hauteur: taille_defaut[1],
+            });
+        let change = entree.x.is_none_or(|ox| (ox - x).abs() >= 1.0)
+            || entree.y.is_none_or(|oy| (oy - y).abs() >= 1.0);
+        if change {
+            entree.x = Some(x.round());
+            entree.y = Some(y.round());
+        }
+        change
+    }
+
+    /// Mémorise la taille d'une fenêtre détachée (bornée à des dimensions raisonnables).
+    pub fn memoriser_taille_fille(&mut self, id: &str, largeur: f32, hauteur: f32) -> bool {
+        if !largeur.is_finite() || !hauteur.is_finite() || largeur < 180.0 || hauteur < 120.0 {
+            return false;
+        }
+        let l = largeur.clamp(220.0, 3840.0).round();
+        let h = hauteur.clamp(140.0, 2160.0).round();
+        let entree = self
+            .geometrie_filles
+            .entry(id.to_string())
+            .or_insert(GeometrieFilleMemorisee {
+                x: None,
+                y: None,
+                largeur: l,
+                hauteur: h,
+            });
+        let change = (entree.largeur - l).abs() >= 1.0 || (entree.hauteur - h).abs() >= 1.0;
+        if change {
+            entree.largeur = l;
+            entree.hauteur = h;
+        }
+        change
+    }
+
+    pub fn position_fille_memorisee(&self, id: &str) -> Option<[f32; 2]> {
+        let g = self.geometrie_filles.get(id)?;
+        let (x, y) = (g.x?, g.y?);
+        if x.is_finite() && y.is_finite() && x.abs() <= 16_000.0 && y.abs() <= 16_000.0 {
+            Some([x, y])
+        } else {
+            None
+        }
+    }
+
+    pub fn taille_fille_memorisee(&self, id: &str, defaut: [f32; 2]) -> [f32; 2] {
+        match self.geometrie_filles.get(id) {
+            Some(g) if g.largeur.is_finite() && g.hauteur.is_finite() => [
+                g.largeur.clamp(220.0, 3840.0),
+                g.hauteur.clamp(140.0, 2160.0),
+            ],
+            _ => defaut,
+        }
     }
 
     pub fn basculer_epingle_fenetre(&mut self, id: PanneauId) -> bool {
@@ -1875,5 +1965,24 @@ mod tests {
         assert!(noms.contains("binamp classique"));
         assert!(noms.contains("papier"));
         assert!(noms.contains("hi-fi"));
+    }
+
+    #[test]
+    fn memoire_geometrie_filles_persiste_et_filtre_aberrations() {
+        let mut r = ReglagesBinamp::default();
+        assert_eq!(r.position_fille_memorisee("fx"), None);
+        assert_eq!(r.taille_fille_memorisee("fx", [560.0, 420.0]), [560.0, 420.0]);
+
+        assert!(r.memoriser_position_fille("fx", 1420.4, 80.2, [560.0, 420.0]));
+        assert_eq!(r.position_fille_memorisee("fx"), Some([1420.0, 80.0]));
+        assert!(!r.memoriser_position_fille("fx", 1420.2, 80.1, [560.0, 420.0]));
+
+        assert!(r.memoriser_taille_fille("fx", 720.0, 500.0));
+        assert_eq!(r.taille_fille_memorisee("fx", [560.0, 420.0]), [720.0, 500.0]);
+
+        // Valeurs aberrantes rejetées
+        assert!(!r.memoriser_position_fille("fx", f32::NAN, 10.0, [560.0, 420.0]));
+        assert!(!r.memoriser_position_fille("fx", 99_999.0, 10.0, [560.0, 420.0]));
+        assert_eq!(r.position_fille_memorisee("fx"), Some([1420.0, 80.0]));
     }
 }

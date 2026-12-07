@@ -92,8 +92,9 @@ pub use theme::{
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{
-    peindre_barre_legere, peindre_popover_vitesse, peindre_transport, vitesse_depuis_x,
-    DonneesTransport, GeometrieLegere, GeometriePopoverVitesse, GeometrieTransport,
+    echantillonner_pochette_oled_16x16, peindre_barre_legere, peindre_popover_vitesse,
+    peindre_transport, vitesse_depuis_x, DonneesTransport, GeometrieLegere,
+    GeometriePopoverVitesse, GeometrieTransport,
 };
 pub use visu::{
     peindre_barre_navigation, peindre_forme_onde_piste, peindre_mini_spectre, peindre_module_visu,

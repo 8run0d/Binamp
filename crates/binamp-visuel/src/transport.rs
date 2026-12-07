@@ -52,6 +52,52 @@ pub struct DonneesTransport<'a> {
     pub minutage_restant: bool,
     pub minutage_millisecondes: bool,
     pub vitesse_lecture: f32,
+    /// Miniature couleur 16×16 pixels de la pochette de la piste (affichée sur l'écran OLED Hi-Fi).
+    pub pochette_oled: Option<&'a [[u8; 3]; 256]>,
+}
+
+/// Échantillonne une pochette RGBA carrée en une matrice couleur 16×16 nette (style écran OLED couleur).
+pub fn echantillonner_pochette_oled_16x16(
+    rgba: &[u8],
+    largeur: u32,
+    hauteur: u32,
+) -> [[u8; 3]; 256] {
+    let mut out = [[18u8, 22u8, 28u8]; 256];
+    if largeur == 0 || hauteur == 0 || rgba.len() < (largeur as usize * hauteur as usize * 4) {
+        return out;
+    }
+    let lw = largeur as usize;
+    let lh = hauteur as usize;
+    for gy in 0..16usize {
+        let y0 = (gy * lh) / 16;
+        let y1 = (((gy + 1) * lh) / 16).max(y0 + 1).min(lh);
+        for gx in 0..16usize {
+            let x0 = (gx * lw) / 16;
+            let x1 = (((gx + 1) * lw) / 16).max(x0 + 1).min(lw);
+            let mut sr = 0u64;
+            let mut sg = 0u64;
+            let mut sb = 0u64;
+            let mut n = 0u64;
+            for y in y0..y1 {
+                let row = y * lw;
+                for x in x0..x1 {
+                    let i = (row + x) * 4;
+                    sr += rgba[i] as u64;
+                    sg += rgba[i + 1] as u64;
+                    sb += rgba[i + 2] as u64;
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                // Légère quantification & éclat OLED pour renforcer l'aspect écran couleur matriciel
+                let r = (((sr / n) as u8 / 12) * 12).saturating_add(8);
+                let g = (((sg / n) as u8 / 12) * 12).saturating_add(8);
+                let b = (((sb / n) as u8 / 12) * 12).saturating_add(8);
+                out[gy * 16 + gx] = [r, g, b];
+            }
+        }
+    }
+    out
 }
 
 /// Zones cliquables du panneau de lecture.
@@ -63,6 +109,8 @@ pub struct GeometrieTransport {
     pub disque_secondaire: Option<GeometrieDisque>,
     /// Boîte englobante de la cassette (thème Papier, pour le clic droit).
     pub zone_cassette: Zone,
+    /// Boîte englobante de l'écran OLED (thème Hi-Fi, pour ouvrir le choix VU-mètre au clic droit).
+    pub zone_ecran_oled: Zone,
     pub zone_titre: Zone,
     pub zone_minutage: Zone,
     pub badge_vitesse: Zone,
@@ -138,7 +186,7 @@ pub fn peindre_transport(
     if disp.mode == DispositionTransport::MarantzCd70 {
         if let Some(sprites) = sprites_hifi {
             return peindre_transport_marantz(
-                toile, img, rep, theme, z, d, &disp, sprites, survol, densite,
+                toile, img, rep, theme, z, d, forme, trame, &disp, sprites, survol, densite,
             );
         }
     }
@@ -1580,6 +1628,8 @@ fn peindre_transport_marantz(
     theme: &ThemeBinamp,
     z: Zone,
     d: &DonneesTransport<'_>,
+    forme: &FormeOndePiste,
+    trame: &TrameAnalyse,
     disp: &DispositionTransportPerso,
     sprites: &JeuSpritesHifi,
     survol: Option<[f32; 2]>,
@@ -1999,18 +2049,19 @@ fn peindre_transport_marantz(
     );
 
     // Contenu de l'écran OLED en VRAIE police matricielle pixel LED 5×7
-    let pad_e = 10.0;
+    geo.zone_ecran_oled = z_ecran;
+    let pad_e = 9.0;
     let z_oled_int = Zone::new(
         z_ecran.x + pad_e,
-        z_ecran.y + h_fente + 7.0,
+        z_ecran.y + h_fente + 6.0,
         (z_ecran.l - 2.0 * pad_e).max(60.0),
-        (z_ecran.h - h_fente - 12.0).max(38.0),
+        (z_ecran.h - h_fente - 11.0).max(38.0),
     );
     let c_led_principal = Couleur([232, 238, 246, 245]); // Blanc-glacé OLED fidèle au CD 70
     let c_led_dim = Couleur([146, 158, 174, 210]);
     let c_led_accent = melanger(c_led_principal, theme.accent, 0.55);
 
-    // Ligne 1 : État (▶ / ‖ / ■) + Titre en dot-matrix LED
+    // Ligne 1 (pleine largeur OLED) : État (> / ‖ / ■) + Titre en dot-matrix LED
     let prefixe_etat = match d.etat {
         EtatLecture::EnLecture => "> ",
         EtatLecture::EnPause => "‖ ",
@@ -2018,12 +2069,12 @@ fn peindre_transport_marantz(
     };
     let titre_affiche = if d.titre.is_empty() {
         "BINAMP CD 70  PRET".to_string()
-    } else if !d.artiste.is_empty() && z_oled_int.l >= 260.0 {
+    } else if !d.artiste.is_empty() && z_oled_int.l >= 230.0 {
         format!("{prefixe_etat}{} - {}", d.titre, d.artiste)
     } else {
         format!("{prefixe_etat}{}", d.titre)
     };
-    let pas_titre = if z_oled_int.h >= 66.0 { 1.85 } else { 1.55 };
+    let pas_titre = if z_oled_int.h >= 72.0 { 1.60 } else { 1.40 };
     peindre_texte_dot_matrix(
         img,
         rep,
@@ -2035,11 +2086,33 @@ fn peindre_transport_marantz(
         0.55,
         z_oled_int.l,
     );
-    geo.zone_titre = Zone::new(z_oled_int.x, z_oled_int.y - 2.0, z_oled_int.l, pas_titre * 8.0 + 4.0);
+    geo.zone_titre = Zone::new(
+        z_oled_int.x,
+        z_oled_int.y - 2.0,
+        z_oled_int.l,
+        pas_titre * 8.0 + 3.0,
+    );
 
-    // Ligne 2 : Minutage en grands pixels LED façon « 05:15 / 08:42 » (exactement le style du CD 70 !)
-    let y_temps = z_oled_int.y + pas_titre * 7.0 + (z_oled_int.h * 0.14).clamp(6.0, 12.0);
-    let pas_temps = if z_oled_int.h >= 72.0 { 2.45 } else { 2.0 };
+    // Corps bas de l'écran OLED : miniature pochette couleur 16×16 à gauche + minutage & VU-mètre à droite
+    let y_bas = z_oled_int.y + pas_titre * 7.0 + 5.0;
+    let h_bas = (z_oled_int.bas() - y_bas).max(32.0);
+    let z_txt_oled = if z_oled_int.l >= 210.0 && h_bas >= 36.0 {
+        let cote = h_bas.clamp(38.0, 62.0);
+        let z_art = Zone::new(
+            z_oled_int.x,
+            y_bas + (h_bas - cote) * 0.5,
+            cote,
+            cote,
+        );
+        peindre_miniature_pochette_oled(img, rep, z_art, d.pochette_oled, c_led_accent, c_led_dim);
+        let x_d = z_art.droite() + 9.0;
+        Zone::new(x_d, y_bas, (z_oled_int.droite() - x_d).max(80.0), h_bas)
+    } else {
+        Zone::new(z_oled_int.x, y_bas, z_oled_int.l, h_bas)
+    };
+
+    // Ligne 2 (haut de la zone droite) : Codec + mode à gauche (si place) et minutage COMPLET à droite
+    let y_temps = z_txt_oled.y;
     let sec_affichee = if d.minutage_restant && d.duree_sec > 0.01 {
         (d.duree_sec - d.position_sec).max(0.0)
     } else {
@@ -2050,25 +2123,36 @@ fn peindre_transport_marantz(
     let str_dur = formater_duree(d.duree_sec.max(0.0));
     let str_temps = format!("{str_pos} / {str_dur}");
 
-    // À gauche : codec / fréquence discret en petits pixels LED ; au centre-droit : le minutage LED
+    // Adapter le pas des pixels LED pour que le minutage complet ne soit jamais tronqué
+    let pas_max_largeur = (z_txt_oled.l / (str_temps.chars().count().max(10) as f32 * 6.1)).min(1.95);
+    let pas_temps = pas_max_largeur.clamp(1.25, 1.95);
+
+    let etiquette_vu = match d.mode_forme_onde {
+        ModeFormeOnde::PisteComplete => "PISTE",
+        ModeFormeOnde::OndeHorizontale => "ONDE",
+        ModeFormeOnde::OndeStereo => "STEREO",
+        ModeFormeOnde::Vumetre => "VU",
+        ModeFormeOnde::BarresDynamiques => "SPEC",
+    };
     let info_flux = if !d.infos.codec.is_empty() && d.infos.frequence_hz > 0 {
         format!("{} {}K", d.infos.codec, d.infos.frequence_hz / 1000)
     } else {
-        "PCM 44K".to_string()
+        etiquette_vu.to_string()
     };
     let w_temps = largeur_texte_dot_matrix(&str_temps, pas_temps);
-    let x_temps = (z_oled_int.droite() - w_temps).max(z_oled_int.x);
-    if x_temps - z_oled_int.x > 68.0 {
+    let x_temps = (z_txt_oled.droite() - w_temps).max(z_txt_oled.x);
+    let espace_gauche = x_temps - z_txt_oled.x - 6.0;
+    if espace_gauche > 44.0 {
         peindre_texte_dot_matrix(
             img,
             rep,
             &info_flux,
-            z_oled_int.x,
-            y_temps + (pas_temps - 1.4) * 3.0,
-            1.4,
+            z_txt_oled.x,
+            y_temps + (pas_temps - 1.15).max(0.0) * 3.0,
+            1.15,
             c_led_dim,
             0.25,
-            x_temps - z_oled_int.x - 8.0,
+            espace_gauche,
         );
     }
     peindre_texte_dot_matrix(
@@ -2080,60 +2164,354 @@ fn peindre_transport_marantz(
         pas_temps,
         c_led_principal,
         0.70,
-        z_oled_int.l,
+        z_txt_oled.l,
     );
     geo.zone_minutage = Zone::new(x_temps - 4.0, y_temps - 2.0, w_temps + 8.0, pas_temps * 7.5 + 4.0);
 
     // Badge vitesse si != 1.0×
     if (d.vitesse_lecture - 1.0).abs() > 0.02 {
         let vit_txt = format!("{:.2}×", d.vitesse_lecture);
-        let z_vit = Zone::new(z_oled_int.x, y_temps - 2.0, 56.0, 16.0);
+        let z_vit = Zone::new(z_txt_oled.x, y_temps - 2.0, 52.0, 14.0);
         peindre_texte_dot_matrix(
             img,
             rep,
             &vit_txt,
             z_vit.x,
-            y_temps + 2.0,
-            1.45,
+            y_temps + 1.0,
+            1.2,
             c_led_accent,
             0.55,
-            56.0,
+            52.0,
         );
         geo.badge_vitesse = z_vit;
     }
 
-    // Ligne 3 : Barre de progression matricielle LED interactive (cliquable et glissable !)
-    let h_prog = 10.0;
-    let y_prog = (z_oled_int.bas() - h_prog).max(y_temps + pas_temps * 7.0 + 4.0);
-    let z_prog = Zone::new(z_oled_int.x, y_prog, z_oled_int.l, h_prog);
+    // Ligne 3 : Afficheur VU-mètre / forme d'onde au choix en pur graphisme matriciel OLED LED
+    // (clic droit pour choisir le mode, clic gauche / glisser pour le seek).
+    let y_vu = y_temps + pas_temps * 7.0 + 5.0;
+    let h_vu = (z_txt_oled.bas() - y_vu).max(16.0);
+    let z_vu = Zone::new(z_txt_oled.x, y_vu, z_txt_oled.l, h_vu);
     let prog = if d.duree_sec > 0.01 {
         (d.position_sec / d.duree_sec).clamp(0.0, 1.0) as f32
     } else {
         0.0
     };
-    let nb_seg = ((z_prog.l / 5.0).floor() as usize).clamp(16, 84);
-    let pas_seg = z_prog.l / nb_seg as f32;
-    let l_seg = (pas_seg - 1.6).max(1.5);
-    let segs_actifs = (prog * nb_seg as f32).round() as usize;
-    for i in 0..nb_seg {
-        let sx = z_prog.x + i as f32 * pas_seg;
-        let allume = i < segs_actifs;
-        let est_tete = i == segs_actifs && prog > 0.002;
-        let c = if est_tete {
-            c_led_principal
-        } else if allume {
-            c_led_accent
-        } else {
-            Couleur([34, 40, 48, 200])
-        };
-        let hh = if est_tete { 6.0 } else { 4.0 };
-        let sy = z_prog.y + (h_prog - hh) * 0.5;
-        rect(img, rep, Zone::new(sx, sy, l_seg, hh), c);
-    }
-    if sur(z_prog) {
-        cadre(img, rep, z_prog.retrait(-1.0), Couleur::TRANSPARENT, c_led_accent.alpha(0.45), 1.0);
-    }
-    geo.forme_onde = z_prog;
+    peindre_afficheur_oled_marantz(
+        img,
+        rep,
+        z_vu,
+        d.mode_forme_onde,
+        forme,
+        trame,
+        prog,
+        c_led_principal,
+        c_led_accent,
+        c_led_dim,
+        sur(z_vu),
+    );
+    geo.forme_onde = z_vu;
 
     geo
+}
+
+/// Peint la miniature carrée statique de la pochette dans l'écran OLED Hi-Fi sous forme de
+/// matrice couleur pixélisée 16×16 (petit écran OLED couleur avec grille inter-pixels).
+fn peindre_miniature_pochette_oled(
+    img: &mut Image,
+    rep: u32,
+    z: Zone,
+    pixels: Option<&[[u8; 3]; 256]>,
+    c_accent: Couleur,
+    c_dim: Couleur,
+) {
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur([3, 4, 6, 255]),
+        Couleur([54, 62, 74, 210]),
+        1.0,
+    );
+    let inner = z.retrait(2.0);
+    let pas = inner.l / 16.0;
+    let gap = (pas * 0.18).clamp(0.4, 1.0);
+    let cote_px = (pas - gap).max(1.2);
+
+    if let Some(grille) = pixels {
+        for gy in 0..16usize {
+            let py = inner.y + gy as f32 * pas + gap * 0.5;
+            for gx in 0..16usize {
+                let px = inner.x + gx as f32 * pas + gap * 0.5;
+                let [r, g, b] = grille[gy * 16 + gx];
+                rect(
+                    img,
+                    rep,
+                    Zone::new(px, py, cote_px, cote_px),
+                    Couleur([r, g, b, 245]),
+                );
+            }
+        }
+    } else {
+        // Motif pixel-art discret de disque OLED lorsqu'aucune pochette n'est disponible
+        for gy in 0..16usize {
+            let py = inner.y + gy as f32 * pas + gap * 0.5;
+            let dy = gy as f32 - 7.5;
+            for gx in 0..16usize {
+                let px = inner.x + gx as f32 * pas + gap * 0.5;
+                let dx = gx as f32 - 7.5;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let col = if dist < 2.1 {
+                    c_accent
+                } else if (dist - 5.6).abs() < 1.15 {
+                    c_dim.alpha(0.75)
+                } else if dist < 6.8 {
+                    Couleur([24, 30, 38, 220])
+                } else {
+                    Couleur([10, 13, 18, 210])
+                };
+                rect(img, rep, Zone::new(px, py, cote_px, cote_px), col);
+            }
+        }
+    }
+    // Micro reflet de verre en haut de l'écran couleur
+    rect(
+        img,
+        rep,
+        Zone::new(inner.x, inner.y, inner.l, (inner.h * 0.14).max(3.0)),
+        Couleur([255, 255, 255, 16]),
+    );
+}
+
+/// Peint l'afficheur VU-mètre / forme d'onde au choix dans l'écran OLED Hi-Fi, en conservant
+/// strictement l'esthétique matricielle pixel LED (blocs discrets, crêtes blanc-glacé, piste seek).
+#[allow(clippy::too_many_arguments)]
+fn peindre_afficheur_oled_marantz(
+    img: &mut Image,
+    rep: u32,
+    z: Zone,
+    mode: ModeFormeOnde,
+    forme: &FormeOndePiste,
+    trame: &TrameAnalyse,
+    prog: f32,
+    c_blanc: Couleur,
+    c_accent: Couleur,
+    c_dim: Couleur,
+    survole: bool,
+) {
+    let c_eteint = Couleur([24, 30, 38, 190]);
+    let c_vert_oled = Couleur([86, 224, 152, 240]);
+    let c_rouge_oled = Couleur([244, 84, 78, 245]);
+
+    // Réserver 4 px en bas pour la fine piste de progression LED (sauf en mode PisteComplete qui l'intègre)
+    let h_piste = if mode == ModeFormeOnde::PisteComplete { 0.0 } else { 4.5 };
+    let z_visu = Zone::new(z.x, z.y, z.l, (z.h - h_piste - if h_piste > 0.0 { 2.0 } else { 0.0 }).max(10.0));
+
+    match mode {
+        ModeFormeOnde::PisteComplete => {
+            let nb_col = ((z_visu.l / 4.2).floor() as usize).clamp(24, 96);
+            let pas_x = z_visu.l / nb_col as f32;
+            let l_px = (pas_x - 1.3).max(1.5);
+            let nb_rangees = ((z_visu.h / 3.4).floor() as usize).clamp(4, 10);
+            let pas_y = z_visu.h / nb_rangees as f32;
+            let h_px = (pas_y - 1.0).max(1.3);
+            let col_tete = (prog * nb_col as f32).round() as usize;
+            let mid = nb_rangees as f32 * 0.5;
+
+            for c in 0..nb_col {
+                let amp = if !forme.pics.is_empty() {
+                    let idx = (c * forme.pics.len()) / nb_col.max(1);
+                    forme.pics.get(idx).copied().unwrap_or(0.2).clamp(0.08, 1.0)
+                } else {
+                    0.18 + 0.12 * ((c as f32 * 0.45).sin().abs())
+                };
+                let demi = (amp * mid).max(0.6);
+                let est_tete = c == col_tete && prog > 0.002;
+                let lu = c < col_tete;
+                let x = z_visu.x + c as f32 * pas_x;
+                for r in 0..nb_rangees {
+                    let d_mid = ((r as f32 + 0.5) - mid).abs();
+                    let allume = d_mid <= demi || est_tete;
+                    let col = if est_tete {
+                        c_blanc
+                    } else if allume {
+                        if lu { c_accent } else { c_dim.alpha(0.65) }
+                    } else {
+                        c_eteint.alpha(0.45)
+                    };
+                    rect(img, rep, Zone::new(x, z_visu.y + r as f32 * pas_y, l_px, h_px), col);
+                }
+            }
+        }
+        ModeFormeOnde::Vumetre => {
+            // Double VU-mètre stéréo L / R en segments LED OLED classiques (vert -> accent -> rouge + peak hold)
+            let w_lbl = 12.0;
+            let x_bar = z_visu.x + w_lbl;
+            let w_bar = (z_visu.l - w_lbl).max(40.0);
+            let gap_lr = 3.0;
+            let h_bar = ((z_visu.h - gap_lr) * 0.5).max(4.0);
+            let nb_seg = ((w_bar / 5.2).floor() as usize).clamp(18, 64);
+            let pas_s = w_bar / nb_seg as f32;
+            let l_s = (pas_s - 1.5).max(1.8);
+
+            let canaux = [
+                ("L", trame.rms_g.clamp(0.0, 1.0), trame.crete_g.clamp(0.0, 1.0)),
+                ("R", trame.rms_d.clamp(0.0, 1.0), trame.crete_d.clamp(0.0, 1.0)),
+            ];
+            for (ci, (lbl, rms, crete)) in canaux.into_iter().enumerate() {
+                let y = z_visu.y + ci as f32 * (h_bar + gap_lr);
+                peindre_texte_dot_matrix(
+                    img,
+                    rep,
+                    lbl,
+                    z_visu.x,
+                    y + (h_bar - 6.0).max(0.0) * 0.5,
+                    1.0,
+                    c_dim,
+                    0.2,
+                    w_lbl,
+                );
+                let n_rms = (rms * nb_seg as f32).round() as usize;
+                let idx_peak = ((crete * nb_seg as f32).round() as usize).min(nb_seg.saturating_sub(1));
+                for s in 0..nb_seg {
+                    let frac = s as f32 / nb_seg.max(1) as f32;
+                    let est_peak = crete > 0.03 && s == idx_peak;
+                    let col = if est_peak {
+                        c_blanc
+                    } else if s < n_rms {
+                        if frac > 0.86 {
+                            c_rouge_oled
+                        } else if frac > 0.65 {
+                            c_accent
+                        } else {
+                            c_vert_oled
+                        }
+                    } else {
+                        c_eteint
+                    };
+                    rect(img, rep, Zone::new(x_bar + s as f32 * pas_s, y, l_s, h_bar), col);
+                }
+            }
+        }
+        ModeFormeOnde::BarresDynamiques => {
+            // Analyseur de spectre en colonnes de briques LED OLED + pics tombants blanc-glacé
+            let nb_col = ((z_visu.l / 6.5).floor() as usize).clamp(16, 48);
+            let pas_x = z_visu.l / nb_col as f32;
+            let l_b = (pas_x - 1.8).max(2.2);
+            let nb_etages = ((z_visu.h / 3.4).floor() as usize).clamp(5, 10);
+            let pas_y = z_visu.h / nb_etages as f32;
+            let h_b = (pas_y - 1.1).max(1.4);
+
+            for c in 0..nb_col {
+                let idx = (c * trame.bandes.len()) / nb_col.max(1);
+                let val = trame.bandes.get(idx).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                let pic = trame.pics.get(idx).copied().unwrap_or(val).clamp(0.0, 1.0);
+                let h_val = (val * nb_etages as f32).round() as usize;
+                let h_pic = ((pic * nb_etages as f32).round() as usize).min(nb_etages);
+                let x = z_visu.x + c as f32 * pas_x;
+                for e in 0..nb_etages {
+                    let y = z_visu.bas() - (e + 1) as f32 * pas_y;
+                    let frac = e as f32 / nb_etages.max(1) as f32;
+                    let col = if h_pic > 0 && e + 1 == h_pic && pic > 0.05 {
+                        c_blanc
+                    } else if e < h_val {
+                        if frac > 0.80 {
+                            c_rouge_oled
+                        } else if frac > 0.55 {
+                            c_accent
+                        } else {
+                            c_vert_oled
+                        }
+                    } else {
+                        c_eteint.alpha(0.55)
+                    };
+                    rect(img, rep, Zone::new(x, y, l_b, h_b), col);
+                }
+            }
+        }
+        ModeFormeOnde::OndeHorizontale => {
+            // Oscilloscope matriciel LED OLED mono/somme
+            let nb_col = ((z_visu.l / 4.0).floor() as usize).clamp(28, 96);
+            let pas_x = z_visu.l / nb_col as f32;
+            let l_px = (pas_x - 1.2).max(1.6);
+            let nb_r = ((z_visu.h / 3.2).floor() as usize).clamp(6, 11);
+            let pas_y = z_visu.h / nb_r as f32;
+            let h_px = (pas_y - 1.0).max(1.4);
+            let mid_r = (nb_r as f32 - 1.0) * 0.5;
+
+            // Ligne médiane très discrète
+            rect(
+                img,
+                rep,
+                Zone::new(z_visu.x, z_visu.y + z_visu.h * 0.5 - 0.5, z_visu.l, 1.0),
+                c_eteint,
+            );
+            let n_osc = trame.oscillo_g.len().max(1);
+            for c in 0..nb_col {
+                let idx = (c * n_osc) / nb_col.max(1);
+                let v = (trame.oscillo_g[idx] + trame.oscillo_d[idx]) * 0.5;
+                let cible = (mid_r - v.clamp(-1.0, 1.0) * mid_r).round() as isize;
+                let x = z_visu.x + c as f32 * pas_x;
+                for r in 0..nb_r {
+                    let dist = (r as isize - cible).abs();
+                    if dist == 0 {
+                        rect(img, rep, Zone::new(x, z_visu.y + r as f32 * pas_y, l_px, h_px), c_blanc);
+                    } else if dist == 1 {
+                        rect(
+                            img,
+                            rep,
+                            Zone::new(x, z_visu.y + r as f32 * pas_y, l_px, h_px),
+                            c_accent.alpha(0.65),
+                        );
+                    }
+                }
+            }
+        }
+        ModeFormeOnde::OndeStereo => {
+            // Double oscilloscope stéréo L / R en pixels LED OLED
+            let gap_lr = 2.0;
+            let h_demi = ((z_visu.h - gap_lr) * 0.5).max(5.0);
+            let nb_col = ((z_visu.l / 4.0).floor() as usize).clamp(28, 96);
+            let pas_x = z_visu.l / nb_col as f32;
+            let l_px = (pas_x - 1.2).max(1.6);
+            let n_osc = trame.oscillo_g.len().max(1);
+
+            for (ci, (buf, col)) in [(&trame.oscillo_g, c_accent), (&trame.oscillo_d, c_blanc)]
+                .into_iter()
+                .enumerate()
+            {
+                let y0 = z_visu.y + ci as f32 * (h_demi + gap_lr);
+                let ym = y0 + h_demi * 0.5;
+                rect(img, rep, Zone::new(z_visu.x, ym - 0.5, z_visu.l, 1.0), c_eteint);
+                for c in 0..nb_col {
+                    let idx = (c * n_osc) / nb_col.max(1);
+                    let v = buf[idx].clamp(-1.0, 1.0);
+                    let py = (ym - v * (h_demi * 0.44) - 1.2).clamp(y0, y0 + h_demi - 2.4);
+                    rect(img, rep, Zone::new(z_visu.x + c as f32 * pas_x, py, l_px, 2.4), col);
+                }
+            }
+        }
+    }
+
+    // Fine piste de progression LED en bas pour les modes temps réel (cliquable / glissable)
+    if h_piste > 0.0 {
+        let z_p = Zone::new(z.x, z.bas() - h_piste, z.l, h_piste);
+        let nb_seg = ((z_p.l / 5.0).floor() as usize).clamp(18, 84);
+        let pas_s = z_p.l / nb_seg as f32;
+        let l_s = (pas_s - 1.4).max(1.5);
+        let actifs = (prog * nb_seg as f32).round() as usize;
+        for i in 0..nb_seg {
+            let col = if i == actifs && prog > 0.002 {
+                c_blanc
+            } else if i < actifs {
+                c_accent
+            } else {
+                c_eteint
+            };
+            rect(img, rep, Zone::new(z_p.x + i as f32 * pas_s, z_p.y + 1.0, l_s, 2.5), col);
+        }
+    }
+
+    if survole {
+        cadre(img, rep, z.retrait(-1.0), Couleur::TRANSPARENT, c_accent.alpha(0.45), 1.0);
+    }
 }

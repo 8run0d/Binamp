@@ -51,23 +51,22 @@ use binamp_audio::{
 use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_materiel, cadre_theme, clic_droit_panneau_fx, clic_panneau_fx,
-    clic_rack_fx_seul, enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur,
-    glisser_potard_effet, grip_perfore, ligne, lueur_rect, mettre_a_jour_textures_metal,
-    mettre_a_jour_textures_papier, molette_egaliseur, molette_rack_effets, ombre_portee_theme,
-    onglet_minimal, peindre_barre_legere, peindre_brossage_plaque_hifi, peindre_calques_media,
-    peindre_finition_plaque_hifi, peindre_fond_alu, peindre_fond_media,
-    peindre_logo_binamp, peindre_lumiere_papier, peindre_module_visu, peindre_neuf_tranches,
-    peindre_panneau_fx,
-    peindre_pate_papier, peindre_popover_vitesse, peindre_rack_fx_seul, peindre_relief_papier,
-    peindre_transport, poignet_redim_perfore, rect, rect_theme, texte, texte_centre,
-    valeur_norm_effet, vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx,
-    BanqueMediasGpu, BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport,
-    EtatDisque, EtatRacksFx, EtatVisualiseur, FichierTheme, GeometrieLegere, GeometriePanneauFx,
-    GeometriePopoverVitesse, GeometrieRackSeul, GeometrieTransport, GeometrieVisu,
-    JeuTexturesMetal, JeuTexturesPapier, ModeFormeOnde, ModeRotationVisu, ModeTheme,
-    ModeVisualiseur, NiveauPapier, OptionsDisque, PaletteVisu, PlanCalque, RackFxId,
-    StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration, Zone, EXTENSION_DECO, EXTENSION_FX,
-    EXTENSION_THEME, EXTENSION_VISU,
+    clic_rack_fx_seul, echantillonner_pochette_oled_16x16, enregistrer_polices, entete_modale,
+    entete_panneau, glisser_egaliseur, glisser_potard_effet, grip_perfore, ligne, lueur_rect,
+    mettre_a_jour_textures_metal, mettre_a_jour_textures_papier, molette_egaliseur,
+    molette_rack_effets, ombre_portee_theme, onglet_minimal, peindre_barre_legere,
+    peindre_brossage_plaque_hifi, peindre_calques_media, peindre_finition_plaque_hifi,
+    peindre_fond_alu, peindre_fond_media, peindre_logo_binamp, peindre_lumiere_papier,
+    peindre_module_visu, peindre_neuf_tranches, peindre_panneau_fx, peindre_pate_papier,
+    peindre_popover_vitesse, peindre_rack_fx_seul, peindre_relief_papier, peindre_transport,
+    poignet_redim_perfore, rect, rect_theme, texte, texte_centre, valeur_norm_effet,
+    vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx, BanqueMediasGpu,
+    BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
+    EtatVisualiseur, FichierTheme, GeometrieLegere, GeometriePanneauFx, GeometriePopoverVitesse,
+    GeometrieRackSeul, GeometrieTransport, GeometrieVisu, JeuTexturesMetal, JeuTexturesPapier,
+    ModeFormeOnde, ModeRotationVisu, ModeTheme, ModeVisualiseur, NiveauPapier, OptionsDisque,
+    PaletteVisu, PlanCalque, RackFxId, StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration,
+    Zone, EXTENSION_DECO, EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -291,6 +290,7 @@ pub struct BinampApp {
     // Cache GPU unique pour la pochette d'album circulaire du disque
     texture_pochette: Option<Texture>,
     texture_pochette_carree: Option<Texture>,
+    pochette_oled_pixels: Option<[[u8; 3]; 256]>,
     a_pochette_courante: bool,
     pochette_chemin: Option<PathBuf>,
     // Cache GPU des 3 textures papier (pâte + relief vélin + relief toilé, thème Papier)
@@ -673,6 +673,7 @@ impl BinampApp {
             presse_papiers: None,
             texture_pochette: None,
             texture_pochette_carree: None,
+            pochette_oled_pixels: None,
             a_pochette_courante: false,
             pochette_chemin: None,
             textures_papier: None,
@@ -2308,6 +2309,11 @@ impl BinampApp {
                     }
                 };
                 toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
+                self.pochette_oled_pixels = Some(echantillonner_pochette_oled_16x16(
+                    &poch.rgba_carre,
+                    poch.largeur,
+                    poch.hauteur,
+                ));
                 self.a_pochette_courante = true;
             }
             return;
@@ -2319,6 +2325,7 @@ impl BinampApp {
         }
         self.pochette_chemin = chemin_actuel.clone();
         self.a_pochette_courante = false;
+        self.pochette_oled_pixels = None;
 
         let Some(chemin) = chemin_actuel else {
             return;
@@ -2352,6 +2359,11 @@ impl BinampApp {
                 }
             };
             toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
+            self.pochette_oled_pixels = Some(echantillonner_pochette_oled_16x16(
+                &poch.rgba_carre,
+                poch.largeur,
+                poch.hauteur,
+            ));
             self.a_pochette_courante = true;
         }
     }
@@ -5073,6 +5085,7 @@ impl Application for BinampApp {
 
         let options_disque = self.options_disque_courantes();
         let palette_deco = self.reglages.palette_deco_active().cloned();
+        let pochette_oled = self.pochette_oled_pixels;
         let donnees = DonneesTransport {
             titre: &titre,
             artiste: &artiste,
@@ -5096,6 +5109,7 @@ impl Application for BinampApp {
             minutage_restant: self.reglages.minutage_restant,
             minutage_millisecondes: self.reglages.minutage_millisecondes,
             vitesse_lecture: self.vitesse_lecture,
+            pochette_oled: pochette_oled.as_ref(),
         };
 
         // Mode plein écran immersif de la visualisation (double-clic ou menu clic droit)
@@ -6358,7 +6372,10 @@ impl Application for BinampApp {
                         self.menu_ctx = MenuContextuel::Disque { ancre: [x, y] };
                         return;
                     }
-                    if self.geo_transport.forme_onde.contient(x, y) {
+                    if self.geo_transport.forme_onde.contient(x, y)
+                        || (self.geo_transport.zone_ecran_oled.contient(x, y)
+                            && !self.geo_transport.zone_minutage.contient(x, y))
+                    {
                         self.menu_visu.fermer();
                         self.menu_ctx = MenuContextuel::FormeOnde { ancre: [x, y] };
                         return;
@@ -7316,11 +7333,12 @@ impl Application for BinampApp {
         let mut liste = Vec::new();
         for pid in [PanneauId::Visu, PanneauId::Fx, PanneauId::Playlist] {
             if self.reglages.panneaux.etat(pid) == EtatPanneau::Detache {
+                let id_f = pid.id_fille();
                 liste.push(FilleDeclaree {
-                    id: pid.id_fille().into(),
+                    id: id_f.into(),
                     titre: pid.titre_fenetre().into(),
-                    taille: pid.taille_defaut(),
-                    position: None,
+                    taille: self.reglages.taille_fille_memorisee(id_f, pid.taille_defaut()),
+                    position: self.reglages.position_fille_memorisee(id_f),
                     premier_plan: self.reglages.est_fenetre_epinglee(pid),
                     decorations,
                 });
@@ -7329,11 +7347,12 @@ impl Application for BinampApp {
         for rack in RackFxId::TOUS {
             if self.reglages.racks_fx.affichage(rack) == AffichageRackFx::Detache {
                 let pid = PanneauId::depuis_rack(rack);
+                let id_f = pid.id_fille();
                 liste.push(FilleDeclaree {
-                    id: pid.id_fille().into(),
+                    id: id_f.into(),
                     titre: pid.titre_fenetre().into(),
-                    taille: pid.taille_defaut(),
-                    position: None,
+                    taille: self.reglages.taille_fille_memorisee(id_f, pid.taille_defaut()),
+                    position: self.reglages.position_fille_memorisee(id_f),
                     premier_plan: self.reglages.est_fenetre_epinglee(pid),
                     decorations,
                 });
@@ -7343,8 +7362,8 @@ impl Application for BinampApp {
             liste.push(FilleDeclaree {
                 id: ID_FENETRE_THEMES.into(),
                 titre: "Binamp — Catalogue des thèmes".into(),
-                taille: [680.0, 560.0],
-                position: None,
+                taille: self.reglages.taille_fille_memorisee(ID_FENETRE_THEMES, [680.0, 560.0]),
+                position: self.reglages.position_fille_memorisee(ID_FENETRE_THEMES),
                 premier_plan: false,
                 decorations,
             });
@@ -7776,6 +7795,9 @@ impl Application for BinampApp {
                 Evenement::Taille(t) => {
                     self.taille_filles
                         .insert(id.to_string(), [t.largeur, t.hauteur]);
+                    if self.reglages.memoriser_taille_fille(id, t.largeur, t.hauteur) {
+                        self.planifier_sauvegarde(false);
+                    }
                 }
                 Evenement::Pointeur { x, y } => {
                     self.survol_fille.insert(id.to_string(), [*x, *y]);
@@ -7841,6 +7863,9 @@ impl Application for BinampApp {
             Evenement::Taille(t) => {
                 self.taille_filles
                     .insert(id.to_string(), [t.largeur, t.hauteur]);
+                if self.reglages.memoriser_taille_fille(id, t.largeur, t.hauteur) {
+                    self.planifier_sauvegarde(false);
+                }
             }
             Evenement::Pointeur { x, y } => {
                 self.survol_fille.insert(id.to_string(), [*x, *y]);
@@ -8281,6 +8306,22 @@ impl Application for BinampApp {
             };
         }
         Curseur::Defaut
+    }
+
+    fn position_fille(&mut self, id: &str, x: f32, y: f32) {
+        let taille_defaut = if id == ID_FENETRE_THEMES {
+            [680.0, 560.0]
+        } else {
+            PanneauId::depuis_id_fille(id)
+                .map(PanneauId::taille_defaut)
+                .unwrap_or([540.0, 420.0])
+        };
+        if self
+            .reglages
+            .memoriser_position_fille(id, x, y, taille_defaut)
+        {
+            self.planifier_sauvegarde(false);
+        }
     }
 
     fn fermer_fille(&mut self, id: &str) {
