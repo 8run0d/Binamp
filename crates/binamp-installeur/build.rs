@@ -8,9 +8,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const MANIFESTE: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+const MANIFESTE_GABARIT: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="0.1.0.0" processorArchitecture="*" name="bdp.Binamp.Setup" type="win32"/>
+  <assemblyIdentity version="__VER4__" processorArchitecture="*" name="bdp.Binamp.Setup" type="win32"/>
   <description>Programme d'installation de Binamp</description>
   <dependency>
     <dependentAssembly>
@@ -150,9 +150,20 @@ fn main() {
     }
     let Some(rc_exe) = trouver_rc() else { return };
 
+    let pkg_ver = env!("CARGO_PKG_VERSION");
+    let parts: Vec<u16> = pkg_ver
+        .split('.')
+        .map(|p| p.split('-').next().unwrap_or("0").parse::<u16>().unwrap_or(0))
+        .collect();
+    let v0 = parts.first().copied().unwrap_or(0);
+    let v1 = parts.get(1).copied().unwrap_or(0);
+    let v2 = parts.get(2).copied().unwrap_or(0);
+    let ver4 = format!("{v0}.{v1}.{v2}.0");
+    let manifeste = MANIFESTE_GABARIT.replace("__VER4__", &ver4);
+
     let mut rc_contenu = String::new();
     let manifest_out = out.join("app.manifest");
-    if fs::write(&manifest_out, MANIFESTE).is_ok() {
+    if fs::write(&manifest_out, manifeste).is_ok() {
         rc_contenu.push_str("1 24 \"app.manifest\"\n");
     }
     if ico.is_file() {
@@ -161,6 +172,33 @@ fn main() {
             rc_contenu.push_str("1 ICON \"app.ico\"\n");
         }
     }
+    rc_contenu.push_str(&format!(
+        "1 VERSIONINFO\n\
+         FILEVERSION {v0},{v1},{v2},0\n\
+         PRODUCTVERSION {v0},{v1},{v2},0\n\
+         FILEOS 0x40004L\n\
+         FILETYPE 0x1L\n\
+         BEGIN\n\
+           BLOCK \"StringFileInfo\"\n\
+           BEGIN\n\
+             BLOCK \"040C04B0\"\n\
+             BEGIN\n\
+               VALUE \"CompanyName\", \"Binamp\"\n\
+               VALUE \"FileDescription\", \"Programme d'installation de Binamp\"\n\
+               VALUE \"FileVersion\", \"{ver4}\"\n\
+               VALUE \"InternalName\", \"Binamp-Setup\"\n\
+               VALUE \"LegalCopyright\", \"0BSD\"\n\
+               VALUE \"OriginalFilename\", \"Binamp-Setup.exe\"\n\
+               VALUE \"ProductName\", \"Binamp\"\n\
+               VALUE \"ProductVersion\", \"{pkg_ver}\"\n\
+             END\n\
+           END\n\
+           BLOCK \"VarFileInfo\"\n\
+           BEGIN\n\
+             VALUE \"Translation\", 0x040C, 1200\n\
+           END\n\
+         END\n"
+    ));
     if rc_contenu.is_empty() {
         return;
     }

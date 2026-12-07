@@ -305,6 +305,24 @@ pub fn executer_mise_a_jour(dossier_explicite: Option<&Path>) -> Result<PathBuf,
         }
     }
 
+    // Mettre à jour les catégories de packs déjà installées (sans en imposer aux installations minimales)
+    let racine_packs = dossier.join("packs");
+    let mut octets_packs = 0_u64;
+    for (blob, sous) in [
+        (PACK_THEMES_ZLIB, "themes"),
+        (PACK_DECOS_ZLIB, "decos"),
+        (PACK_VISUS_ZLIB, "visus"),
+        (PACK_FX_ZLIB, "fx"),
+    ] {
+        let cible = racine_packs.join(sous);
+        if cible.is_dir() {
+            if let Ok((_, o)) = extraire_pack_categorie(blob, &cible) {
+                octets_packs = octets_packs.saturating_add(o);
+            }
+        }
+    }
+    let octets = octets.saturating_add(octets_packs);
+
     #[cfg(windows)]
     {
         let taille_ko = (octets / 1024).max(1) as u32;
