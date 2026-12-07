@@ -272,13 +272,13 @@ pub fn peindre_fond_jaquette_full_theme(
                 lecture: Lecture::Image as u32,
             },
         );
-        // Voile chromatique assorti pour fondre la jaquette dans le mode choisi (sombre ou clair)
+        // Voile chromatique léger pour laisser la jaquette bien nette et reconnaissable tout en protégeant la lisibilité
         let alpha_voile = match (theme.mode, theme.style) {
-            (ModeTheme::Sombre, StyleTheme::Hifi) => 0.48,
-            (ModeTheme::Sombre, StyleTheme::Papier) => 0.54,
-            (ModeTheme::Sombre, StyleTheme::Classique) => 0.52,
-            (ModeTheme::Clair, StyleTheme::Papier) => 0.62,
-            (ModeTheme::Clair, _) => 0.58,
+            (ModeTheme::Sombre, StyleTheme::Hifi) => 0.24,
+            (ModeTheme::Sombre, StyleTheme::Papier) => 0.30,
+            (ModeTheme::Sombre, StyleTheme::Classique) => 0.28,
+            (ModeTheme::Clair, StyleTheme::Papier) => 0.40,
+            (ModeTheme::Clair, _) => 0.36,
         };
         rect(img, rep, zone, theme.fond.alpha(alpha_voile));
     } else {
@@ -317,7 +317,7 @@ pub fn coins_visee(img: &mut Image, rep: u32, z: Zone, c: Couleur, taille: f32, 
 /// la lisibilité, les bordures, biseaux et ombres du thème choisi.
 pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, fond: Couleur) {
     let fond = if theme.full_theme_actif() && fond.0[3] == 255 {
-        let alpha = if theme.mode == ModeTheme::Clair { 0.80 } else { 0.74 };
+        let alpha = if theme.mode == ModeTheme::Clair { 0.48 } else { 0.44 };
         fond.alpha(alpha)
     } else {
         fond

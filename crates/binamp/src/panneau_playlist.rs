@@ -159,38 +159,48 @@ pub fn peindre_playlist(
         );
     }
 
-    // Fond de liste adapté au style de thème et au climat (sombre ou clair)
-    let (fond_liste, fond_pair, fond_sel, texte_courant) = match (theme.style, theme.mode) {
-        (StyleTheme::Papier, ModeTheme::Clair) => (
-            Couleur([252, 249, 242, 255]),
-            Couleur([244, 238, 224, 255]),
-            Couleur([232, 223, 202, 255]),
+    // Fond de liste adapté au style de thème et au climat (sombre ou clair) ;
+    // en FullTheme, la liste reste translucide pour laisser apparaître la jaquette en fond.
+    let (fond_liste, fond_pair, fond_sel, texte_courant) = if theme.full_theme_actif() {
+        (
+            theme.surface_ecran.alpha(0.46),
+            theme.surface.alpha(0.32),
+            theme.surface_haute.alpha(0.72),
             theme.texte,
-        ),
-        (StyleTheme::Papier, ModeTheme::Sombre) => (
-            Couleur([30, 32, 38, 255]),
-            Couleur([38, 41, 48, 255]),
-            Couleur([56, 60, 70, 255]),
-            theme.texte,
-        ),
-        (StyleTheme::Classique, ModeTheme::Sombre) => (
-            theme.surface_ecran,
-            Couleur([11, 13, 17, 255]),
-            Couleur([28, 32, 40, 255]),
-            Couleur([255, 255, 255, 255]),
-        ),
-        (StyleTheme::Classique, ModeTheme::Clair) => (
-            theme.surface_ecran,
-            Couleur([210, 206, 198, 255]),
-            Couleur([190, 186, 178, 255]),
-            theme.texte,
-        ),
-        (StyleTheme::Hifi, _) => (
-            Couleur([9, 11, 15, 255]),
-            Couleur([14, 17, 23, 255]),
-            Couleur([30, 34, 44, 255]),
-            Couleur([250, 244, 230, 255]),
-        ),
+        )
+    } else {
+        match (theme.style, theme.mode) {
+            (StyleTheme::Papier, ModeTheme::Clair) => (
+                Couleur([252, 249, 242, 255]),
+                Couleur([244, 238, 224, 255]),
+                Couleur([232, 223, 202, 255]),
+                theme.texte,
+            ),
+            (StyleTheme::Papier, ModeTheme::Sombre) => (
+                Couleur([30, 32, 38, 255]),
+                Couleur([38, 41, 48, 255]),
+                Couleur([56, 60, 70, 255]),
+                theme.texte,
+            ),
+            (StyleTheme::Classique, ModeTheme::Sombre) => (
+                theme.surface_ecran,
+                Couleur([11, 13, 17, 255]),
+                Couleur([28, 32, 40, 255]),
+                Couleur([255, 255, 255, 255]),
+            ),
+            (StyleTheme::Classique, ModeTheme::Clair) => (
+                theme.surface_ecran,
+                Couleur([210, 206, 198, 255]),
+                Couleur([190, 186, 178, 255]),
+                theme.texte,
+            ),
+            (StyleTheme::Hifi, _) => (
+                Couleur([9, 11, 15, 255]),
+                Couleur([14, 17, 23, 255]),
+                Couleur([30, 34, 44, 255]),
+                Couleur([250, 244, 230, 255]),
+            ),
+        }
     };
 
     // Champ de filtre
@@ -530,27 +540,27 @@ pub fn peindre_playlist(
 fn peindre_boitier_crt_noir(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone) -> Zone {
     let ft = theme.full_theme_actif();
     let c_boitier = if ft {
-        theme.surface.alpha(0.84)
+        theme.surface.alpha(0.54)
     } else {
         Couleur([20, 21, 24, 255])
     };
     let c_laiton = if ft {
-        theme.accent.alpha(0.82)
+        theme.accent.alpha(0.86)
     } else {
         Couleur([172, 152, 112, 225])
     };
     let c_laiton_sombre = if ft {
-        theme.bord_fort.alpha(0.80)
+        theme.bord_fort.alpha(0.82)
     } else {
         Couleur([110, 96, 68, 210])
     };
     let c_lunette = if ft {
-        theme.fond.alpha(0.88)
+        theme.fond.alpha(0.58)
     } else {
         Couleur([8, 9, 11, 255])
     };
     let c_tube = if ft {
-        theme.surface_ecran.alpha(0.88)
+        theme.surface_ecran.alpha(0.46)
     } else {
         Couleur([22, 29, 28, 255])
     };
@@ -655,12 +665,12 @@ fn peindre_boitier_moniteur_blanc(
     densite: f32,
 ) -> Zone {
     let ft = theme.full_theme_actif();
-    let c_beige = if ft { theme.surface.alpha(0.86) } else { Couleur([205, 199, 189, 255]) };
-    let c_beige_clair = if ft { theme.surface_haute } else { Couleur([226, 222, 214, 255]) };
+    let c_beige = if ft { theme.surface.alpha(0.56) } else { Couleur([205, 199, 189, 255]) };
+    let c_beige_clair = if ft { theme.surface_haute.alpha(0.85) } else { Couleur([226, 222, 214, 255]) };
     let c_beige_ombre = if ft { theme.bord_fort } else { Couleur([146, 140, 130, 255]) };
-    let c_biseau_ext = if ft { theme.bord } else { Couleur([64, 65, 68, 255]) };
-    let c_biseau_int = if ft { theme.bord_fort } else { Couleur([42, 43, 46, 255]) };
-    let c_tube = if ft { theme.surface_ecran } else { Couleur([20, 26, 27, 255]) };
+    let c_biseau_ext = if ft { theme.bord.alpha(0.75) } else { Couleur([64, 65, 68, 255]) };
+    let c_biseau_int = if ft { theme.bord_fort.alpha(0.75) } else { Couleur([42, 43, 46, 255]) };
+    let c_tube = if ft { theme.surface_ecran.alpha(0.50) } else { Couleur([20, 26, 27, 255]) };
 
     let h_bandeau_bas = (z.h * 0.135).clamp(44.0, 62.0);
     let z_haut = Zone::new(z.x, z.y, z.l, (z.h - h_bandeau_bas).max(90.0));

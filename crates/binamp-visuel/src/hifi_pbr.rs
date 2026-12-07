@@ -10,10 +10,58 @@ use crate::theme::ModeTheme;
 use std::f32::consts::{PI, TAU};
 use toile::{Couleur, FormatTexture, Image, Texture, Toile, Vignette};
 
+/// Source pixels RGBA de la jaquette de la piste courante, incrustée dans les façades PBR en `FullTheme`.
+#[derive(Clone, Copy)]
+pub struct SourceJaquette<'a> {
+    pub rgba: &'a [u8],
+    pub largeur: u32,
+    pub hauteur: u32,
+}
+
+/// Échantillonnage bilinéaire propre d'une jaquette RGBA normalisée dans `(0.0..=1.0, 0.0..=1.0)`.
+#[inline]
+fn echantillonner_jaquette(src: SourceJaquette<'_>, u: f32, v: f32) -> [f32; 3] {
+    let l = src.largeur.max(1) as usize;
+    let h = src.hauteur.max(1) as usize;
+    if src.rgba.len() < l * h * 4 {
+        return [0.25, 0.25, 0.28];
+    }
+    let fx = (u.clamp(0.0, 1.0) * (l.saturating_sub(1)) as f32).clamp(0.0, (l - 1) as f32);
+    let fy = (v.clamp(0.0, 1.0) * (h.saturating_sub(1)) as f32).clamp(0.0, (h - 1) as f32);
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(l - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+
+    let lire = |x: usize, y: usize| -> [f32; 3] {
+        let i = (y * l + x) * 4;
+        [
+            src.rgba[i] as f32 / 255.0,
+            src.rgba[i + 1] as f32 / 255.0,
+            src.rgba[i + 2] as f32 / 255.0,
+        ]
+    };
+    let c00 = lire(x0, y0);
+    let c10 = lire(x1, y0);
+    let c01 = lire(x0, y1);
+    let c11 = lire(x1, y1);
+    let mut out = [0.0_f32; 3];
+    for k in 0..3 {
+        let top = c00[k] + (c10[k] - c00[k]) * tx;
+        let bot = c01[k] + (c11[k] - c01[k]) * tx;
+        out[k] = top + (bot - top) * ty;
+    }
+    out
+}
+
 /// Banque complète de textures et sprites photoréalistes du thème Hi-Fi.
 #[derive(Clone, Copy, Debug)]
 pub struct JeuSpritesHifi {
     pub mode: ModeTheme,
+    /// Vrai lorsque la jaquette de la piste courante est directement incrustée dans les façades PBR.
+    pub a_jaquette: bool,
     /// Aile gauche guillochée diamant façon Marantz CD 70.
     pub aile_marantz_g: Texture,
     /// Aile droite guillochée diamant façon Marantz CD 70.
@@ -116,7 +164,10 @@ fn melanger_sur_px(buf: &mut [u8], w: usize, x: i32, y: i32, h: usize, r: f32, g
 /// Génère une aile guillochée diamant façon Marantz CD 70 (gauche ou droite).
 /// Le relief en vagues soyeuses de facettes losanges douces s'estompe vers le bord externe
 /// arrondi et reçoit l'ombre portée de la façade centrale flottante sur son bord intérieur.
-fn pixels_aile_marantz(clair: bool, cote_droit: bool) -> Vec<u8> {
+/// Génère une aile latérale guillochée diamant Marantz CD 70 (256×256) avec normales 3D et spéculaire.
+/// Lorsque `jaquette` est fournie (`FullTheme`), l'image de la piste est échantillonnée et réellement
+/// déformée optiquement par la normale 3D de chaque facette diamant, puis illuminée par les reflets.
+fn pixels_aile_marantz(clair: bool, cote_droit: bool, jaquette: Option<SourceJaquette<'_>>) -> Vec<u8> {
     let w = 256usize;
     let h = 256usize;
     let mut buf = vec![0u8; w * h * 4];
@@ -194,9 +245,29 @@ fn pixels_aile_marantz(clair: bool, cote_droit: bool) -> Vec<u8> {
             let ar_bas = (1.0 - smoothstep(0.0, 0.03, 1.0 - v)) * if clair { 0.11 } else { 0.14 };
 
             let lum = (0.54 + 0.36 * l1 + 0.22 * l2) * studio_y * ombre_facade;
-            let r = (base_r * lum + spec + ar_haut - ar_bas + grain).clamp(0.0, 1.0);
-            let g = (base_g * lum + spec + ar_haut - ar_bas + grain).clamp(0.0, 1.0);
-            let b = (base_b * lum + spec * 1.02 + ar_haut - ar_bas + grain).clamp(0.0, 1.0);
+            let (surf_r, surf_g, surf_b, mul_spec) = if let Some(src) = jaquette {
+                // Tranche continue gauche (0.00..0.16) ou droite (0.84..1.00) de la jaquette,
+                // réellement déformée par les normales 3D des facettes diamant guillochées.
+                let u_base = if cote_droit {
+                    0.84 + u * 0.16
+                } else {
+                    u * 0.16
+                };
+                let v_base = 0.16 + v * 0.68;
+                let u_def = (u_base + nx * 0.095).clamp(0.0, 1.0);
+                let v_def = (v_base + ny * 0.175).clamp(0.0, 1.0);
+                let [jr, jg, jb] = echantillonner_jaquette(src, u_def, v_def);
+                if clair {
+                    (0.28 + 0.66 * jr, 0.28 + 0.66 * jg, 0.28 + 0.66 * jb, 1.30)
+                } else {
+                    (0.10 + 0.74 * jr, 0.10 + 0.74 * jg, 0.10 + 0.74 * jb, 1.60)
+                }
+            } else {
+                (base_r, base_g, base_b, 1.0)
+            };
+            let r = (surf_r * lum + spec * mul_spec + ar_haut - ar_bas + grain).clamp(0.0, 1.0);
+            let g = (surf_g * lum + spec * mul_spec + ar_haut - ar_bas + grain).clamp(0.0, 1.0);
+            let b = (surf_b * lum + spec * mul_spec * 1.02 + ar_haut - ar_bas + grain).clamp(0.0, 1.0);
             poser_px(&mut buf, w, x, y, r, g, b, 1.0);
         }
     }
@@ -204,7 +275,9 @@ fn pixels_aile_marantz(clair: bool, cote_droit: bool) -> Vec<u8> {
 }
 
 /// Génère la façade centrale lisse microbillée du Marantz CD 70 (Noir mat profond ou Argent clair).
-fn pixels_plaque_marantz(clair: bool) -> Vec<u8> {
+/// Lorsque `jaquette` est fournie (`FullTheme`), la tranche centrale de l'image passe directement
+/// sous tous les boutons et autour de l'écran OLED en continuité exacte avec les deux ailes diamant.
+fn pixels_plaque_marantz(clair: bool, jaquette: Option<SourceJaquette<'_>>) -> Vec<u8> {
     let w = 256usize;
     let h = 128usize;
     let mut buf = vec![0u8; w * h * 4];
@@ -224,9 +297,22 @@ fn pixels_plaque_marantz(clair: bool) -> Vec<u8> {
             let centre_x = 1.0 + (1.0 - ((u - 0.5) * 2.0).powi(2)) * if clair { 0.035 } else { 0.045 };
             // Fin microbillage anodisé
             let micro = (bruit_01(x as u32, y as u32, 0x2202) - 0.5) * if clair { 0.015 } else { 0.012 };
-            let r = (br * grad_y * centre_x + ar_haut - ar_bas + micro).clamp(0.0, 1.0);
-            let g = (bg * grad_y * centre_x + ar_haut - ar_bas + micro).clamp(0.0, 1.0);
-            let b = (bb * grad_y * centre_x + ar_haut - ar_bas + micro).clamp(0.0, 1.0);
+            let (sr, sg, sb) = if let Some(src) = jaquette {
+                // Tranche centrale continue [0.15..0.85] × [0.16..0.84], alignée avec les deux ailes
+                let u_j = 0.15 + u * 0.70;
+                let v_j = 0.16 + v * 0.68;
+                let [jr, jg, jb] = echantillonner_jaquette(src, u_j, v_j);
+                if clair {
+                    (0.36 + 0.54 * jr, 0.36 + 0.54 * jg, 0.36 + 0.54 * jb)
+                } else {
+                    (0.07 + 0.58 * jr, 0.07 + 0.58 * jg, 0.07 + 0.58 * jb)
+                }
+            } else {
+                (br, bg, bb)
+            };
+            let r = (sr * grad_y * centre_x + ar_haut - ar_bas + micro).clamp(0.0, 1.0);
+            let g = (sg * grad_y * centre_x + ar_haut - ar_bas + micro).clamp(0.0, 1.0);
+            let b = (sb * grad_y * centre_x + ar_haut - ar_bas + micro).clamp(0.0, 1.0);
             poser_px(&mut buf, w, x, y, r, g, b, 1.0);
         }
     }
@@ -402,7 +488,14 @@ fn pixels_bouton_marantz(clair: bool, grand: bool) -> Vec<u8> {
 }
 
 /// Génère une façade aluminium brossé horizontal de studio (BRIK Argent/Noir, 1176LN, ou Rack 500).
-fn pixels_facade_brossee(base: [f32; 3], amp_stries: f32, reflet_studio: f32, graine: u32) -> Vec<u8> {
+fn pixels_facade_brossee(
+    base: [f32; 3],
+    amp_stries: f32,
+    reflet_studio: f32,
+    graine: u32,
+    clair: bool,
+    jaquette: Option<SourceJaquette<'_>>,
+) -> Vec<u8> {
     let w = 256usize;
     let h = 128usize;
     let mut buf = vec![0u8; w * h * 4];
@@ -427,9 +520,22 @@ fn pixels_facade_brossee(base: [f32; 3], amp_stries: f32, reflet_studio: f32, gr
             let lum_x = 1.0 + reflet_studio * (1.0 - ((u - 0.44) * 1.8).powi(2)).clamp(-0.3, 1.0);
             let lum_y = 1.04 - 0.09 * v;
             let l = lum_x * lum_y;
-            let r = (base[0] * l + d + ar_haut - ar_bas).clamp(0.0, 1.0);
-            let g = (base[1] * l + d + ar_haut - ar_bas).clamp(0.0, 1.0);
-            let b = (base[2] * l + d + ar_haut - ar_bas).clamp(0.0, 1.0);
+            let surf = if let Some(src) = jaquette {
+                // Jaquette brossée dans l'aluminium (léger cisaillement le long des stries horizontales)
+                let u_j = (u + d * 0.42).clamp(0.0, 1.0);
+                let v_j = 0.20 + v * 0.60;
+                let [jr, jg, jb] = echantillonner_jaquette(src, u_j, v_j);
+                if clair {
+                    [0.34 + 0.54 * jr, 0.34 + 0.54 * jg, 0.34 + 0.54 * jb]
+                } else {
+                    [0.08 + 0.54 * jr, 0.08 + 0.54 * jg, 0.08 + 0.54 * jb]
+                }
+            } else {
+                base
+            };
+            let r = (surf[0] * l + d * 1.30 + ar_haut - ar_bas).clamp(0.0, 1.0);
+            let g = (surf[1] * l + d * 1.30 + ar_haut - ar_bas).clamp(0.0, 1.0);
+            let b = (surf[2] * l + d * 1.30 + ar_haut - ar_bas).clamp(0.0, 1.0);
             poser_px(&mut buf, w, x, y, r, g, b, 1.0);
         }
     }
@@ -880,17 +986,20 @@ fn charger_tex(toile: &mut Toile, existant: Option<Texture>, w: u32, h: u32, px:
 }
 
 /// Crée ou met à jour l'ensemble des sprites PBR du thème Hi-Fi pour le climat donné.
+/// Si `jaquette` est fournie (`FullTheme`), la jaquette est directement incrustée dans les façades
+/// (ailes diamant réfractives, plaque centrale satinée et façades brossées des racks).
 pub fn mettre_a_jour_sprites_hifi(
     toile: &mut Toile,
     existant: Option<JeuSpritesHifi>,
     mode: ModeTheme,
+    jaquette: Option<SourceJaquette<'_>>,
 ) -> JeuSpritesHifi {
     let clair = mode == ModeTheme::Clair;
     let e = existant;
 
-    let aile_g = pixels_aile_marantz(clair, false);
-    let aile_d = pixels_aile_marantz(clair, true);
-    let plaque_m = pixels_plaque_marantz(clair);
+    let aile_g = pixels_aile_marantz(clair, false, jaquette);
+    let aile_d = pixels_aile_marantz(clair, true, jaquette);
+    let plaque_m = pixels_plaque_marantz(clair, jaquette);
     let knob_vol = pixels_knob_marantz_vol(clair);
     let knob_pan = pixels_knob_marantz_pan(clair);
     let btn_gros = pixels_bouton_marantz(clair, true);
@@ -898,18 +1007,18 @@ pub fn mettre_a_jour_sprites_hifi(
 
     // Façade BRIK : aluminium argenté clair brossé (mode Clair) ou anodisé noir brossé (mode Sombre)
     let facade_brik = if clair {
-        pixels_facade_brossee([0.80, 0.81, 0.82], 0.042, 0.09, 0x7101)
+        pixels_facade_brossee([0.80, 0.81, 0.82], 0.042, 0.09, 0x7101, clair, jaquette)
     } else {
-        pixels_facade_brossee([0.155, 0.165, 0.180], 0.032, 0.10, 0x7102)
+        pixels_facade_brossee([0.155, 0.165, 0.180], 0.032, 0.10, 0x7102, clair, jaquette)
     };
     let fader_brik = pixels_fader_brik(clair);
     let knob_brik = pixels_knob_brik_pre(clair);
 
     // Façade 1176LN : aluminium noir brossé profond (ou argent brossé en mode Clair)
     let facade_1176 = if clair {
-        pixels_facade_brossee([0.74, 0.755, 0.775], 0.038, 0.08, 0x8101)
+        pixels_facade_brossee([0.74, 0.755, 0.775], 0.038, 0.08, 0x8101, clair, jaquette)
     } else {
-        pixels_facade_brossee([0.115, 0.120, 0.130], 0.036, 0.09, 0x8102)
+        pixels_facade_brossee([0.115, 0.120, 0.130], 0.036, 0.09, 0x8102, clair, jaquette)
     };
     let knob_1176_g = pixels_knob_1176(true);
     let knob_1176_p = pixels_knob_1176(false);
@@ -917,9 +1026,9 @@ pub fn mettre_a_jour_sprites_hifi(
 
     // Façade série 500 façon Sound Skulptor CP554 / CP4500 (bleu-ardoise anodisé studio)
     let facade_r500 = if clair {
-        pixels_facade_brossee([0.74, 0.78, 0.82], 0.028, 0.07, 0x9101)
+        pixels_facade_brossee([0.74, 0.78, 0.82], 0.028, 0.07, 0x9101, clair, jaquette)
     } else {
-        pixels_facade_brossee([0.145, 0.205, 0.265], 0.026, 0.09, 0x9102)
+        pixels_facade_brossee([0.145, 0.205, 0.265], 0.026, 0.09, 0x9102, clair, jaquette)
     };
     let knob_sk_r = pixels_knob_skulptor(true);
     let knob_sk_n = pixels_knob_skulptor(false);
@@ -928,6 +1037,7 @@ pub fn mettre_a_jour_sprites_hifi(
 
     JeuSpritesHifi {
         mode,
+        a_jaquette: jaquette.is_some(),
         aile_marantz_g: charger_tex(toile, e.map(|j| j.aile_marantz_g), 256, 256, &aile_g),
         aile_marantz_d: charger_tex(toile, e.map(|j| j.aile_marantz_d), 256, 256, &aile_d),
         plaque_marantz: charger_tex(toile, e.map(|j| j.plaque_marantz), 256, 128, &plaque_m),

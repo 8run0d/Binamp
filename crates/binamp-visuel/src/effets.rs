@@ -1392,7 +1392,12 @@ fn peindre_compresseur_1176(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // 1. Façade brossée 1176LN + vis cruciformes réalistes aux 4 coins
-    peindre_sprite_teinte(img, rep, sprites.facade_1176, z, theme.teinte_sprite_facade());
+    let teinte_fac = if sprites.a_jaquette {
+        Couleur([255, 255, 255, 255])
+    } else {
+        theme.teinte_sprite_facade()
+    };
+    peindre_sprite_teinte(img, rep, sprites.facade_1176, z, teinte_fac);
     cadre(
         img,
         rep,
@@ -1772,7 +1777,12 @@ fn peindre_spatial_rack500(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // 1. Façade bleu-ardoise anodisé série 500 + 4 vis cruciformes
-    peindre_sprite_teinte(img, rep, sprites.facade_rack500, z, theme.teinte_sprite_facade());
+    let teinte_fac = if sprites.a_jaquette {
+        Couleur([255, 255, 255, 255])
+    } else {
+        theme.teinte_sprite_facade()
+    };
+    peindre_sprite_teinte(img, rep, sprites.facade_rack500, z, teinte_fac);
     cadre(
         img,
         rep,

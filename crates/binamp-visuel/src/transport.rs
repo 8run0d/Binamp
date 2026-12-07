@@ -1683,7 +1683,13 @@ fn peindre_transport_marantz(
 
     let clair = theme.mode == ModeTheme::Clair;
     let ft = theme.full_theme_actif();
-    let teinte_fac = theme.teinte_sprite_facade();
+    // Si la jaquette est déjà incrustée dans les textures PBR (diamants + plaque centrale),
+    // on peint en blanc pur afin de préserver toutes les couleurs et les reflets réfractifs de l'image.
+    let teinte_fac = if sprites.a_jaquette {
+        Couleur([255, 255, 255, 255])
+    } else {
+        theme.teinte_sprite_facade()
+    };
     let teinte_ctl = theme.teinte_sprite_controle();
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
@@ -1736,14 +1742,14 @@ fn peindre_transport_marantz(
 
     // Sérigraphies de façade en haut (façon Marantz CD 70 : logo or centré, modèle à gauche, titre à droite)
     let c_or = if ft {
-        theme.accent
+        theme.accent_vif
     } else if clair {
         Couleur([174, 146, 98, 240])
     } else {
         Couleur([198, 168, 114, 240])
     };
     let c_serig = if ft {
-        theme.texte_secondaire
+        theme.texte
     } else if clair {
         Couleur([78, 84, 94, 210])
     } else {

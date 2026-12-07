@@ -57,7 +57,7 @@ pub use eq::{
 pub use fx_fichier::{CiblePackFx, FichierFx, EXTENSION_FX, VERSION_SCHEMA_FX};
 pub use hifi_pbr::{
     largeur_texte_dot_matrix, mettre_a_jour_sprites_hifi, peindre_sprite, peindre_sprite_teinte,
-    peindre_texte_dot_matrix, JeuSpritesHifi,
+    peindre_texte_dot_matrix, JeuSpritesHifi, SourceJaquette,
 };
 pub use lecteur_vertical::{peindre_lecteur_vertical, GeometrieLecteurVertical};
 pub use metal::{

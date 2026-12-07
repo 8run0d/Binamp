@@ -5,7 +5,7 @@
 //! - écrans verre noir OLED/Marantz et cadre téléviseur Ultra HD contemporain.
 
 use crate::dessin::{cadre, cadre_arrondi, ligne, rect, rect_arrondi, Zone};
-use crate::hifi_pbr::{mettre_a_jour_sprites_hifi, JeuSpritesHifi};
+use crate::hifi_pbr::{mettre_a_jour_sprites_hifi, JeuSpritesHifi, SourceJaquette};
 use crate::theme::{melanger, ModeTheme, ThemeBinamp};
 use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile, Vignette};
 
@@ -116,9 +116,10 @@ pub fn mettre_a_jour_textures_metal(
     existant: Option<JeuTexturesMetal>,
     base: Couleur,
     mode: ModeTheme,
+    jaquette: Option<SourceJaquette<'_>>,
 ) -> JeuTexturesMetal {
     let n = TAILLE_TUILE_METAL;
-    let sprites = mettre_a_jour_sprites_hifi(toile, existant.map(|j| j.sprites), mode);
+    let sprites = mettre_a_jour_sprites_hifi(toile, existant.map(|j| j.sprites), mode, jaquette);
     let jeu = match existant {
         Some(mut j) => {
             j.sprites = sprites;
@@ -212,8 +213,8 @@ pub fn peindre_fond_alu_alpha(
     if alpha >= 0.99 {
         paver_metal(img, rep, jeu.plaque, zone, 1.0, 1.0, densite);
     } else {
-        paver_metal(img, rep, jeu.plaque, zone, 1.0, alpha * 0.45, densite);
-        paver_metal(img, rep, jeu.brossage, zone, 0.90, 0.85, densite);
+        // En FullTheme : conserver la jaquette nette en dessous et appliquer uniquement les stries brossées
+        paver_metal(img, rep, jeu.brossage, zone, 0.88, 1.0, densite);
     }
     // Reflet spéculaire rasant subtil traversant la façade (lumière studio haut-gauche)
     let a_reflet = if mode == ModeTheme::Clair { 26 } else { 15 };

@@ -50,7 +50,7 @@ use binamp_audio::{
 };
 use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
-    adoucir_jaquette_fond, bouton_texte, cadre, cadre_materiel, cadre_theme,
+    bouton_texte, cadre, cadre_materiel, cadre_theme,
     clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, echantillonner_pochette_oled_16x16,
     enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur, glisser_potard_effet,
     grip_perfore, ligne, lueur_rect, mettre_a_jour_textures_metal, mettre_a_jour_textures_papier,
@@ -67,8 +67,8 @@ use binamp_visuel::{
     GeometriePopoverVitesse, GeometrieRackSeul, GeometrieTransport, GeometrieVisu,
     JeuTexturesMetal, JeuTexturesPapier, ModeFormeOnde, ModeRotationVisu, ModeTheme,
     ModeVisualiseur, NiveauPapier, OptionsDisque, PalettePiste, PaletteVisu, PlanCalque, RackFxId,
-    StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration, Zone, EXTENSION_DECO, EXTENSION_FX,
-    EXTENSION_THEME, EXTENSION_VISU,
+    SourceJaquette, StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration, Zone, EXTENSION_DECO,
+    EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -289,10 +289,11 @@ pub struct BinampApp {
     modale_aide: bool,
     message_statut: Option<(String, Instant)>,
     presse_papiers: Option<Box<dyn PressePapiers>>,
-    // Cache GPU unique pour la pochette d'album circulaire du disque et le fond Full Thème
+    // Cache GPU unique pour la pochette d'album circulaire du disque et le fond/façades Full Thème
     texture_pochette: Option<Texture>,
     texture_pochette_carree: Option<Texture>,
-    texture_fond_full_theme: Option<Texture>,
+    pochette_rgba_carre: Option<(Vec<u8>, u32, u32)>,
+    version_pochette: u64,
     pochette_oled_pixels: Option<[[u8; 3]; 256]>,
     palette_piste: Option<PalettePiste>,
     a_pochette_courante: bool,
@@ -300,9 +301,9 @@ pub struct BinampApp {
     // Cache GPU des 3 textures papier (pâte + relief vélin + relief toilé, thème Papier)
     textures_papier: Option<JeuTexturesPapier>,
     clef_texture_papier: Option<([u8; 4], ModeTheme, u8)>,
-    // Cache GPU des textures aluminium brossé anodisé (thème Hi-Fi)
+    // Cache GPU des textures aluminium brossé anodisé (thème Hi-Fi, incluant la version de jaquette FullTheme)
     textures_metal: Option<JeuTexturesMetal>,
-    clef_texture_metal: Option<([u8; 4], ModeTheme)>,
+    clef_texture_metal: Option<([u8; 4], ModeTheme, bool, u64)>,
     // Banques GPU des médias déclaratifs embarqués dans les paquets ZIP v3 (thème, déco, visu, FX)
     banque_media_theme: BanqueMediasGpu,
     banque_media_deco: BanqueMediasGpu,
@@ -677,7 +678,8 @@ impl BinampApp {
             presse_papiers: None,
             texture_pochette: None,
             texture_pochette_carree: None,
-            texture_fond_full_theme: None,
+            pochette_rgba_carre: None,
+            version_pochette: 0,
             pochette_oled_pixels: None,
             palette_piste: None,
             a_pochette_courante: false,
@@ -2315,22 +2317,13 @@ impl BinampApp {
                     }
                 };
                 toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
-                let (fond_rgba, fl, fh) =
-                    adoucir_jaquette_fond(&poch.rgba_carre, poch.largeur, poch.hauteur);
-                let tex_f = match self.texture_fond_full_theme {
-                    Some(t) => t,
-                    None => {
-                        let t = toile.creer_texture(fl, fh, FormatTexture::Couleur, false);
-                        self.texture_fond_full_theme = Some(t);
-                        t
-                    }
-                };
-                toile.ecrire_texture(tex_f, [0, 0, fl, fh], &fond_rgba);
                 let grille = echantillonner_pochette_oled_16x16(
                     &poch.rgba_carre,
                     poch.largeur,
                     poch.hauteur,
                 );
+                self.pochette_rgba_carre = Some((poch.rgba_carre, poch.largeur, poch.hauteur));
+                self.version_pochette = self.version_pochette.wrapping_add(1);
                 self.pochette_oled_pixels = Some(grille);
                 self.palette_piste = Some(PalettePiste::depuis_grille_oled(&grille));
                 self.a_pochette_courante = true;
@@ -2346,6 +2339,8 @@ impl BinampApp {
         self.pochette_chemin = chemin_actuel.clone();
         self.a_pochette_courante = false;
         self.pochette_oled_pixels = None;
+        self.pochette_rgba_carre = None;
+        self.version_pochette = self.version_pochette.wrapping_add(1);
 
         let Some(chemin) = chemin_actuel else {
             self.palette_piste = None;
@@ -2381,22 +2376,12 @@ impl BinampApp {
                 }
             };
             toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
-            let (fond_rgba, fl, fh) =
-                adoucir_jaquette_fond(&poch.rgba_carre, poch.largeur, poch.hauteur);
-            let tex_f = match self.texture_fond_full_theme {
-                Some(t) => t,
-                None => {
-                    let t = toile.creer_texture(fl, fh, FormatTexture::Couleur, false);
-                    self.texture_fond_full_theme = Some(t);
-                    t
-                }
-            };
-            toile.ecrire_texture(tex_f, [0, 0, fl, fh], &fond_rgba);
             let grille = echantillonner_pochette_oled_16x16(
                 &poch.rgba_carre,
                 poch.largeur,
                 poch.hauteur,
             );
+            self.pochette_rgba_carre = Some((poch.rgba_carre, poch.largeur, poch.hauteur));
             self.pochette_oled_pixels = Some(grille);
             self.palette_piste = Some(PalettePiste::depuis_grille_oled(&grille));
             self.a_pochette_courante = true;
@@ -2437,15 +2422,33 @@ impl BinampApp {
         if self.theme.style != StyleTheme::Hifi {
             return None;
         }
-        let clef = (self.theme.fond.0, self.theme.mode);
+        let ft = self.theme.full_theme_actif();
+        let ver_jaq = if ft && self.a_pochette_courante {
+            self.version_pochette
+        } else {
+            0
+        };
+        let clef = (self.theme.fond.0, self.theme.mode, ft, ver_jaq);
         if self.clef_texture_metal == Some(clef) && self.textures_metal.is_some() {
             return self.textures_metal;
         }
+        let source_jaq = if ft && self.a_pochette_courante {
+            self.pochette_rgba_carre
+                .as_ref()
+                .map(|(rgba, l, h)| SourceJaquette {
+                    rgba,
+                    largeur: *l,
+                    hauteur: *h,
+                })
+        } else {
+            None
+        };
         let jeu = mettre_a_jour_textures_metal(
             toile,
             self.textures_metal,
             self.theme.fond,
             self.theme.mode,
+            source_jaq,
         );
         self.textures_metal = Some(jeu);
         self.clef_texture_metal = Some(clef);
@@ -3678,7 +3681,16 @@ impl BinampApp {
     ) {
         let h = 34.0;
         let z = Zone::new(0.0, 0.0, w, h);
-        rect(img, rep, z, self.theme.surface);
+        rect(
+            img,
+            rep,
+            z,
+            if self.theme.full_theme_actif() {
+                self.theme.surface.alpha(0.56)
+            } else {
+                self.theme.surface
+            },
+        );
         ligne(img, rep, 0.0, h, w, h, self.theme.bord_fort, 1.0);
         // Repère vertical d'accent en Classique ; en Papier, identité épurée sans bande militaire
         if self.theme.style != StyleTheme::Papier {
@@ -4338,7 +4350,7 @@ impl BinampApp {
                 rep,
                 z_ecran,
                 if self.a_pochette_courante {
-                    self.texture_fond_full_theme
+                    self.texture_pochette_carree
                 } else {
                     None
                 },
@@ -4354,7 +4366,7 @@ impl BinampApp {
                 rep,
                 z_ecran,
                 jeu,
-                if self.theme.full_theme_actif() { 0.28 } else { 1.0 },
+                if self.theme.full_theme_actif() { 0.14 } else { 1.0 },
                 d,
             );
         }
@@ -5131,7 +5143,7 @@ impl Application for BinampApp {
                 rep,
                 z_ecran_fond,
                 if self.a_pochette_courante {
-                    self.texture_fond_full_theme
+                    self.texture_pochette_carree
                 } else {
                     None
                 },
@@ -5145,7 +5157,7 @@ impl Application for BinampApp {
                 rep,
                 z_ecran_fond,
                 jeu,
-                if self.theme.full_theme_actif() { 0.26 } else { 1.0 },
+                if self.theme.full_theme_actif() { 0.14 } else { 1.0 },
                 d,
             );
         }
@@ -7520,6 +7532,7 @@ impl Application for BinampApp {
         let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
         let survol = self.survol_fille.get(id).copied();
 
+        self.synchroniser_pochette(toile);
         let z_fille_fond = Zone::new(0.0, 0.0, w, h);
         rect(image, rep, z_fille_fond, self.theme.fond);
         if self.theme.full_theme_actif() {
@@ -7528,14 +7541,15 @@ impl Application for BinampApp {
                 rep,
                 z_fille_fond,
                 if self.a_pochette_courante {
-                    self.texture_fond_full_theme
+                    self.texture_pochette_carree
                 } else {
                     None
                 },
                 &self.theme,
             );
+        } else {
+            cadre_materiel(image, rep, &self.theme, z_fille_fond, self.theme.surface);
         }
-        cadre_materiel(image, rep, &self.theme, z_fille_fond, self.theme.surface);
         let jeu_fille = self.synchroniser_textures_papier(toile);
         if let Some(jeu) = jeu_fille {
             peindre_pate_papier_alpha(
@@ -7543,7 +7557,7 @@ impl Application for BinampApp {
                 rep,
                 z_fille_fond,
                 jeu,
-                if self.theme.full_theme_actif() { 0.26 } else { 1.0 },
+                if self.theme.full_theme_actif() { 0.14 } else { 1.0 },
                 d,
             );
         }

@@ -431,7 +431,12 @@ fn peindre_tonalite_rack500(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // Façade série 500 + 4 vis cruciformes
-    peindre_sprite_teinte(img, rep, sprites.facade_rack500, z, theme.teinte_sprite_facade());
+    let teinte_fac = if sprites.a_jaquette {
+        Couleur([255, 255, 255, 255])
+    } else {
+        theme.teinte_sprite_facade()
+    };
+    peindre_sprite_teinte(img, rep, sprites.facade_rack500, z, teinte_fac);
     cadre(
         img,
         rep,
