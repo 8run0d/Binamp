@@ -29,9 +29,9 @@ use crate::modale_tags::{
 };
 use crate::mpris::{self, CommandeMpris, EtatMpris};
 use crate::panneau_parametres::{
-    budget_depuis_x, peindre_modale_gestion_themes, peindre_modale_info_theme, peindre_parametres,
-    EtatUiParametres, GeometrieModaleInfoTheme, GeometrieModaleThemes, GeometrieParametres,
-    ModeSelecteurThemes, OngletParametres,
+    budget_depuis_x, peindre_fenetre_catalogue_themes, peindre_modale_info_theme,
+    peindre_parametres, EtatUiParametres, GeometrieModaleInfoTheme, GeometrieModaleThemes,
+    GeometrieParametres, OngletParametres,
 };
 use crate::panneau_playlist::{peindre_playlist, EtatPlaylistUi, GeometriePlaylist};
 use crate::reglages::{
@@ -84,6 +84,8 @@ use std::thread;
 use std::time::Instant;
 use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile};
 
+const ID_FENETRE_THEMES: &str = "catalogue-themes";
+
 /// Options de création de l'application (réelle ou capture hors écran).
 #[derive(Clone, Debug, Default)]
 pub struct OptionsApp {
@@ -93,7 +95,7 @@ pub struct OptionsApp {
     pub ouvrir_parametres: bool,
     pub onglet_params_initial: u8,
     pub ouvrir_modale_themes: bool,
-    pub ouvrir_liste_themes: bool,
+    pub mode_catalogue_themes_seul: bool,
     pub ouvrir_info_theme: Option<usize>,
     pub ouvrir_codecs: bool,
     pub ouvrir_popover_vitesse: bool,
@@ -317,6 +319,8 @@ pub struct BinampApp {
     geo_params: GeometrieParametres,
     geo_modale_themes: GeometrieModaleThemes,
     geo_modale_info_theme: GeometrieModaleInfoTheme,
+    fenetre_themes_info: Option<usize>,
+    mode_catalogue_themes_seul: bool,
     params_ui: EtatUiParametres,
     geo_boite_params: Zone,
     geo_entete_params: Zone,
@@ -342,7 +346,6 @@ pub struct BinampApp {
     geo_fille_rack_tonalite: GeometrieRackSeul,
     geo_fille_playlist: GeometriePlaylist,
     geo_fille_params: GeometrieParametres,
-    geo_fille_modale_themes: GeometrieModaleThemes,
     geo_fille_modale_info_theme: GeometrieModaleInfoTheme,
     /// Zones d'en-tête en surimpression des fenêtres filles : (barre_titre, epingle, ancrer, fermer).
     geo_fille_entete: HashMap<String, (Zone, Zone, Zone, Zone)>,
@@ -692,16 +695,13 @@ impl BinampApp {
             geo_params: GeometrieParametres::default(),
             geo_modale_themes: GeometrieModaleThemes::default(),
             geo_modale_info_theme: GeometrieModaleInfoTheme::default(),
+            fenetre_themes_info: None,
+            mode_catalogue_themes_seul: opts.mode_catalogue_themes_seul,
             params_ui: EtatUiParametres {
                 onglet: match opts.onglet_params_initial {
                     1 => OngletParametres::ControlesMidi,
                     2 => OngletParametres::Systeme,
                     _ => OngletParametres::Apparence,
-                },
-                mode_selecteur_themes: if opts.ouvrir_liste_themes {
-                    ModeSelecteurThemes::Liste
-                } else {
-                    ModeSelecteurThemes::Carrousel
                 },
                 modale_themes_ouverte: opts.ouvrir_modale_themes,
                 info_theme_ouvert: opts.ouvrir_info_theme,
@@ -743,7 +743,6 @@ impl BinampApp {
             geo_fille_rack_tonalite: GeometrieRackSeul::default(),
             geo_fille_playlist: GeometriePlaylist::default(),
             geo_fille_params: GeometrieParametres::default(),
-            geo_fille_modale_themes: GeometrieModaleThemes::default(),
             geo_fille_modale_info_theme: GeometrieModaleInfoTheme::default(),
             geo_fille_entete: HashMap::new(),
             decorations: RegleDecorations::new(deco_cfg_init),
@@ -2274,7 +2273,6 @@ impl BinampApp {
             || self.modale_export.ouverte
             || self.modale_aide
             || self.params_ui.info_theme_ouvert.is_some()
-            || self.params_ui.modale_themes_ouverte
             || self.reglages.panneaux.parametres != EtatPanneau::Masque
     }
 
@@ -3095,10 +3093,6 @@ impl BinampApp {
         }
         if self.params_ui.info_theme_ouvert.is_some() {
             self.params_ui.info_theme_ouvert = None;
-            return true;
-        }
-        if self.params_ui.modale_themes_ouverte {
-            self.params_ui.modale_themes_ouverte = false;
             return true;
         }
         if self.reglages.panneaux.parametres != EtatPanneau::Masque {
@@ -3976,9 +3970,7 @@ impl BinampApp {
             );
         }
         let z_ent = Zone::new(z_pan.x, z_pan.y + 2.0, z_pan.l, 28.0);
-        let survol_par = if self.params_ui.modale_themes_ouverte
-            || self.params_ui.info_theme_ouvert.is_some()
-        {
+        let survol_par = if self.params_ui.info_theme_ouvert.is_some() {
             None
         } else {
             self.survol
@@ -4027,26 +4019,6 @@ impl BinampApp {
                     d,
                 );
             }
-        }
-        if self.params_ui.modale_themes_ouverte {
-            let survol_mt = if self.params_ui.info_theme_ouvert.is_some() {
-                None
-            } else {
-                self.survol
-            };
-            self.geo_modale_themes = peindre_modale_gestion_themes(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_ecran,
-                &self.reglages,
-                &mut self.params_ui,
-                survol_mt,
-                d,
-            );
-        } else {
-            self.geo_modale_themes = GeometrieModaleThemes::default();
         }
         if let Some(idx_info) = self.params_ui.info_theme_ouvert {
             if let Some(entree) = self.params_ui.catalogue_themes.get(idx_info).cloned() {
@@ -4180,12 +4152,20 @@ impl BinampApp {
         geo: &GeometrieModaleInfoTheme,
         x: f32,
         y: f32,
+        dans_fenetre_catalogue: bool,
     ) {
+        let fermer = |app: &mut Self| {
+            if dans_fenetre_catalogue {
+                app.fenetre_themes_info = None;
+            } else {
+                app.params_ui.info_theme_ouvert = None;
+            }
+        };
         if geo.bouton_fermer.contient(x, y)
             || geo.bouton_fermer_bas.contient(x, y)
             || !geo.boite.contient(x, y)
         {
-            self.params_ui.info_theme_ouvert = None;
+            fermer(self);
             return;
         }
         if geo.bouton_appliquer.l > 0.0 && geo.bouton_appliquer.contient(x, y) {
@@ -4194,16 +4174,14 @@ impl BinampApp {
                     self.appliquer_entree_theme(&entree);
                 }
             }
-            self.params_ui.info_theme_ouvert = None;
+            fermer(self);
         }
     }
 
-    fn traiter_clic_modale_themes(&mut self, geo: &GeometrieModaleThemes, x: f32, y: f32) {
-        if geo.bouton_fermer.contient(x, y)
-            || geo.bouton_fermer_bas.contient(x, y)
-            || !geo.boite.contient(x, y)
-        {
+    fn traiter_clic_fenetre_catalogue_themes(&mut self, geo: &GeometrieModaleThemes, x: f32, y: f32) {
+        if geo.bouton_fermer.contient(x, y) || geo.bouton_fermer_bas.contient(x, y) {
             self.params_ui.modale_themes_ouverte = false;
+            self.fenetre_themes_info = None;
             return;
         }
         if geo.bouton_importer.l > 0.0 && geo.bouton_importer.contient(x, y) {
@@ -4220,7 +4198,7 @@ impl BinampApp {
         }
         for &(zi, idx) in &geo.lignes_info {
             if zi.contient(x, y) {
-                self.params_ui.info_theme_ouvert = Some(idx);
+                self.fenetre_themes_info = Some(idx);
                 return;
             }
         }
@@ -4256,6 +4234,101 @@ impl BinampApp {
                 return;
             }
         }
+        for &(zc, idx) in &geo.lignes_carte {
+            if zc.contient(x, y) {
+                if let Some(entree) = self.params_ui.catalogue_themes.get(idx).cloned() {
+                    self.appliquer_entree_theme(&entree);
+                }
+                return;
+            }
+        }
+    }
+
+    fn peindre_contenu_fenetre_themes(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        w: f32,
+        h: f32,
+        d: f32,
+        survol: Option<[f32; 2]>,
+        afficher_entete: bool,
+    ) {
+        let z_ecran = Zone::new(0.0, 0.0, w, h);
+        cadre_materiel(image, rep, &self.theme, z_ecran, self.theme.surface);
+        let jeu_fille = self.synchroniser_textures_papier(toile);
+        if let Some(jeu) = jeu_fille {
+            peindre_pate_papier(image, rep, z_ecran, jeu, d);
+        }
+        let jeu_metal_fille = self.synchroniser_textures_metal(toile);
+        if let Some(jeu_m) = jeu_metal_fille {
+            peindre_fond_alu(image, rep, z_ecran, jeu_m, self.theme.mode, d);
+        }
+        let corps = if afficher_entete {
+            let z_ent = Zone::new(0.0, 0.0, w, 28.0);
+            let z_fermer = entete_modale(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "05T",
+                "[ CATALOGUE DES THÈMES ]",
+                if self.fenetre_themes_info.is_some() { None } else { survol },
+                d,
+            );
+            self.geo_fille_entete.insert(
+                ID_FENETRE_THEMES.to_string(),
+                (z_ent, Zone::default(), Zone::default(), z_fermer),
+            );
+            Zone::new(0.0, 28.0, w, (h - 28.0).max(40.0))
+        } else {
+            self.geo_fille_entete.remove(ID_FENETRE_THEMES);
+            z_ecran
+        };
+
+        let survol_cat = if self.fenetre_themes_info.is_some() {
+            None
+        } else {
+            survol
+        };
+        let prev_info = self.params_ui.info_theme_ouvert;
+        self.params_ui.info_theme_ouvert = self.fenetre_themes_info;
+        self.geo_modale_themes = peindre_fenetre_catalogue_themes(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            corps,
+            &self.reglages,
+            &mut self.params_ui,
+            survol_cat,
+            d,
+        );
+        self.params_ui.info_theme_ouvert = prev_info;
+
+        if let Some(idx_info) = self.fenetre_themes_info {
+            if let Some(entree) = self.params_ui.catalogue_themes.get(idx_info).cloned() {
+                self.geo_fille_modale_info_theme = peindre_modale_info_theme(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ecran,
+                    &self.reglages,
+                    &entree,
+                    idx_info,
+                    survol,
+                    d,
+                );
+            } else {
+                self.fenetre_themes_info = None;
+                self.geo_fille_modale_info_theme = GeometrieModaleInfoTheme::default();
+            }
+        } else {
+            self.geo_fille_modale_info_theme = GeometrieModaleInfoTheme::default();
+        }
     }
 
     fn traiter_clic_parametres(&mut self, geo: &GeometrieParametres, x: f32, y: f32) -> bool {
@@ -4273,40 +4346,21 @@ impl BinampApp {
                 return true;
             }
         }
-        for (zm, mode_sel) in geo.boutons_mode_themes {
-            if zm.l > 0.0 && zm.contient(x, y) {
-                self.params_ui.mode_selecteur_themes = mode_sel;
-                self.params_ui.catalogue_themes = lister_catalogue_themes();
-                return true;
-            }
-        }
         if geo.bouton_importer_theme.l > 0.0 && geo.bouton_importer_theme.contient(x, y) {
             self.ouvrir_selecteur_importer_theme();
             return true;
         }
         if geo.bouton_gerer_themes.l > 0.0 && geo.bouton_gerer_themes.contient(x, y) {
             self.params_ui.catalogue_themes = lister_catalogue_themes();
-            self.params_ui.modale_themes_ouverte = true;
+            self.params_ui.modale_themes_ouverte = !self.params_ui.modale_themes_ouverte;
+            if !self.params_ui.modale_themes_ouverte {
+                self.fenetre_themes_info = None;
+            }
             return true;
         }
         if let Some((zi, idx)) = geo.bouton_info_theme_centre {
             if zi.contient(x, y) {
                 self.params_ui.info_theme_ouvert = Some(idx);
-                return true;
-            }
-        }
-        // En mode Liste sociale : vérifier d'abord le bouton `i` (dans la carte), puis la carte entière
-        for &(zi, idx) in &geo.lignes_liste_themes_info {
-            if zi.contient(x, y) {
-                self.params_ui.info_theme_ouvert = Some(idx);
-                return true;
-            }
-        }
-        for &(zc, idx) in &geo.lignes_liste_themes_choisir {
-            if zc.contient(x, y) {
-                if let Some(entree) = self.params_ui.catalogue_themes.get(idx).cloned() {
-                    self.appliquer_entree_theme(&entree);
-                }
                 return true;
             }
         }
@@ -4958,6 +5012,10 @@ impl Application for BinampApp {
         self.taille_fenetre = [w, h];
         let ecran_mat = orthographic(0.0, w, h, 0.0, -1.0, 1.0);
         let rep = image.repere(ecran_mat);
+        if self.mode_catalogue_themes_seul {
+            self.peindre_contenu_fenetre_themes(toile, image, rep, w, h, d, self.survol, true);
+            return false;
+        }
         rect(image, rep, Zone::new(0.0, 0.0, w, h), self.theme.fond);
         let jeu_papier = self.synchroniser_textures_papier(toile);
         if let Some(jeu) = jeu_papier {
@@ -6464,17 +6522,10 @@ impl Application for BinampApp {
                     return;
                 }
 
-                // Fiche locale « Info auteur & métadonnées » d'un thème (au-dessus de tout)
+                // Fiche locale « Info auteur & métadonnées » d'un thème (au-dessus de Paramètres)
                 if self.params_ui.info_theme_ouvert.is_some() {
                     let geo_it = self.geo_modale_info_theme.clone();
-                    self.traiter_clic_modale_info_theme(&geo_it, x, y);
-                    return;
-                }
-
-                // Sous-modale dédiée de gestion des thèmes installés (au-dessus de Paramètres)
-                if self.params_ui.modale_themes_ouverte {
-                    let geo_mt = self.geo_modale_themes.clone();
-                    self.traiter_clic_modale_themes(&geo_mt, x, y);
+                    self.traiter_clic_modale_info_theme(&geo_it, x, y, false);
                     return;
                 }
 
@@ -6483,7 +6534,6 @@ impl Application for BinampApp {
                     if self.geo_entetes.par_mas.contient(x, y)
                         || !self.geo_boite_params.contient(x, y)
                     {
-                        self.params_ui.modale_themes_ouverte = false;
                         self.reglages.panneaux.definir(PanneauId::Parametres, EtatPanneau::Masque);
                         self.planifier_sauvegarde(false);
                         return;
@@ -6928,19 +6978,6 @@ impl Application for BinampApp {
                 if self.params_ui.info_theme_ouvert.is_some() {
                     return;
                 }
-                if self.params_ui.modale_themes_ouverte {
-                    if self.geo_modale_themes.zone_liste.contient(*x, *y) {
-                        self.params_ui.defilement_modale_themes += *dy;
-                    }
-                    return;
-                }
-                if self.reglages.panneaux.parametres != EtatPanneau::Masque
-                    && self.geo_params.zone_liste_themes_apparence.l > 0.0
-                    && self.geo_params.zone_liste_themes_apparence.contient(*x, *y)
-                {
-                    self.params_ui.defilement_liste_themes_apparence += *dy;
-                    return;
-                }
                 if self.reglages.panneaux.parametres != EtatPanneau::Masque
                     && self.geo_params.zone_liste_apparence.contient(*x, *y)
                 {
@@ -7302,10 +7339,29 @@ impl Application for BinampApp {
                 });
             }
         }
+        if self.params_ui.modale_themes_ouverte {
+            liste.push(FilleDeclaree {
+                id: ID_FENETRE_THEMES.into(),
+                titre: "Binamp — Catalogue des thèmes".into(),
+                taille: [680.0, 560.0],
+                position: None,
+                premier_plan: false,
+                decorations,
+            });
+        }
         liste
     }
 
     fn image_fille(&mut self, id: &str, toile: &mut Toile, image: &mut Image, taille: Taille) -> bool {
+        if id == ID_FENETRE_THEMES {
+            let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+            self.taille_filles.insert(id.to_string(), [w, h]);
+            let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
+            let survol = self.survol_fille.get(id).copied();
+            let afficher_entete = !self.decorations.est_masque_auto();
+            self.peindre_contenu_fenetre_themes(toile, image, rep, w, h, d, survol, afficher_entete);
+            return false;
+        }
         let Some(pid) = PanneauId::depuis_id_fille(id) else {
             return false;
         };
@@ -7551,9 +7607,7 @@ impl Application for BinampApp {
             PanneauId::Parametres => {
                 let etat_maj = self.etat_maj_courant();
                 let etat_midi = self.midi.etat();
-                let survol_par = if self.params_ui.modale_themes_ouverte
-                    || self.params_ui.info_theme_ouvert.is_some()
-                {
+                let survol_par = if self.params_ui.info_theme_ouvert.is_some() {
                     None
                 } else {
                     survol_contenu
@@ -7571,26 +7625,6 @@ impl Application for BinampApp {
                     survol_par,
                     d,
                 );
-                if self.params_ui.modale_themes_ouverte {
-                    let survol_mt = if self.params_ui.info_theme_ouvert.is_some() {
-                        None
-                    } else {
-                        survol
-                    };
-                    self.geo_fille_modale_themes = peindre_modale_gestion_themes(
-                        toile,
-                        image,
-                        rep,
-                        &self.theme,
-                        Zone::new(0.0, 0.0, w, h),
-                        &self.reglages,
-                        &mut self.params_ui,
-                        survol_mt,
-                        d,
-                    );
-                } else {
-                    self.geo_fille_modale_themes = GeometrieModaleThemes::default();
-                }
                 if let Some(idx_info) = self.params_ui.info_theme_ouvert {
                     if let Some(entree) = self.params_ui.catalogue_themes.get(idx_info).cloned() {
                         self.geo_fille_modale_info_theme = peindre_modale_info_theme(
@@ -7737,6 +7771,69 @@ impl Application for BinampApp {
     }
 
     fn evenement_fille(&mut self, id: &str, e: &Evenement) {
+        if id == ID_FENETRE_THEMES {
+            match e {
+                Evenement::Taille(t) => {
+                    self.taille_filles
+                        .insert(id.to_string(), [t.largeur, t.hauteur]);
+                }
+                Evenement::Pointeur { x, y } => {
+                    self.survol_fille.insert(id.to_string(), [*x, *y]);
+                }
+                Evenement::Quitte => {
+                    self.survol_fille.remove(id);
+                }
+                Evenement::SurvolFichier(oui) => {
+                    self.survol_depot_fichier = *oui;
+                }
+                Evenement::FichierDepose(chemin) => {
+                    self.survol_depot_fichier = false;
+                    self.deposer_chemin(chemin.clone());
+                }
+                Evenement::Molette { dy, x, y, .. } => {
+                    if self.fenetre_themes_info.is_some() {
+                        return;
+                    }
+                    if self.geo_modale_themes.zone_liste.contient(*x, *y) {
+                        self.params_ui.defilement_modale_themes += *dy;
+                    }
+                }
+                Evenement::Appui {
+                    bouton: Bouton::Gauche,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let (x, y) = (*x, *y);
+                    if self.fenetre_themes_info.is_some() {
+                        let geo_it = self.geo_fille_modale_info_theme.clone();
+                        self.traiter_clic_modale_info_theme(&geo_it, x, y, true);
+                        return;
+                    }
+                    if let Some(&(_, _, _, z_fermer)) = self.geo_fille_entete.get(id) {
+                        if z_fermer.contient(x, y) {
+                            self.params_ui.modale_themes_ouverte = false;
+                            self.fenetre_themes_info = None;
+                            return;
+                        }
+                    }
+                    let geo_cat = self.geo_modale_themes.clone();
+                    self.traiter_clic_fenetre_catalogue_themes(&geo_cat, x, y);
+                }
+                Evenement::Touche {
+                    nommee: Some(Nommee::Echap),
+                    ..
+                } => {
+                    if self.fenetre_themes_info.is_some() {
+                        self.fenetre_themes_info = None;
+                    } else {
+                        self.params_ui.modale_themes_ouverte = false;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(pid) = PanneauId::depuis_id_fille(id) else {
             return;
         };
@@ -7972,12 +8069,7 @@ impl Application for BinampApp {
                     PanneauId::Parametres => {
                         if self.params_ui.info_theme_ouvert.is_some() {
                             let geo_it = self.geo_fille_modale_info_theme.clone();
-                            self.traiter_clic_modale_info_theme(&geo_it, x, y);
-                            return;
-                        }
-                        if self.params_ui.modale_themes_ouverte {
-                            let geo_mt = self.geo_fille_modale_themes.clone();
-                            self.traiter_clic_modale_themes(&geo_mt, x, y);
+                            self.traiter_clic_modale_info_theme(&geo_it, x, y, false);
                             return;
                         }
                         let geo = self.geo_fille_params.clone();
@@ -8082,15 +8174,7 @@ impl Application for BinampApp {
                     if self.params_ui.info_theme_ouvert.is_some() {
                         return;
                     }
-                    if self.params_ui.modale_themes_ouverte {
-                        if self.geo_fille_modale_themes.zone_liste.contient(*x, *y) {
-                            self.params_ui.defilement_modale_themes += *dy;
-                        }
-                    } else if self.geo_fille_params.zone_liste_themes_apparence.l > 0.0
-                        && self.geo_fille_params.zone_liste_themes_apparence.contient(*x, *y)
-                    {
-                        self.params_ui.defilement_liste_themes_apparence += *dy;
-                    } else if self.geo_fille_params.zone_liste_apparence.contient(*x, *y) {
+                    if self.geo_fille_params.zone_liste_apparence.contient(*x, *y) {
                         self.params_ui.defilement_apparence += *dy;
                     } else if self.geo_fille_params.zone_liste_systeme.contient(*x, *y) {
                         self.params_ui.defilement_systeme += *dy;
@@ -8112,10 +8196,6 @@ impl Application for BinampApp {
                 if pid == PanneauId::Parametres && *nommee == Some(Nommee::Echap) {
                     if self.params_ui.info_theme_ouvert.is_some() {
                         self.params_ui.info_theme_ouvert = None;
-                        return;
-                    }
-                    if self.params_ui.modale_themes_ouverte {
-                        self.params_ui.modale_themes_ouverte = false;
                         return;
                     }
                 }
@@ -8204,6 +8284,11 @@ impl Application for BinampApp {
     }
 
     fn fermer_fille(&mut self, id: &str) {
+        if id == ID_FENETRE_THEMES {
+            self.params_ui.modale_themes_ouverte = false;
+            self.fenetre_themes_info = None;
+            return;
+        }
         if let Some(pid) = PanneauId::depuis_id_fille(id) {
             // Fermer une fenêtre fille la réancre proprement dans la fenêtre mère
             if let Some(rack) = pid.vers_rack() {
@@ -8515,6 +8600,8 @@ mod tests {
     use std::time::Duration;
 
     fn construire_app_test() -> Option<BinampApp> {
+        static VERROU_GPU_TEST: Mutex<()> = Mutex::new(());
+        let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let fabrique = |toile: &mut Toile, _| {
             let mut opts = OptionsApp::default();
             opts.sans_services = true;
@@ -8615,5 +8702,18 @@ mod tests {
         // Dès qu'une partie redevient visible, les animations reprennent
         app.visible(true);
         assert!(app.prochaine_image().is_some());
+    }
+
+    #[test]
+    fn fenetre_catalogue_themes_souvre_et_se_ferme_comme_fille() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_THEMES));
+        app.params_ui.modale_themes_ouverte = true;
+        assert!(app.filles().iter().any(|f| f.id == ID_FENETRE_THEMES));
+        app.fermer_fille(ID_FENETRE_THEMES);
+        assert!(!app.params_ui.modale_themes_ouverte);
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_THEMES));
     }
 }

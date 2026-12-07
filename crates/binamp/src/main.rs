@@ -136,10 +136,8 @@ fn main() {
                 opts.onglet_params_initial = 0;
                 opts.ouvrir_modale_themes = true;
             }
-            "--params-liste-themes" => {
-                opts.ouvrir_parametres = true;
-                opts.onglet_params_initial = 0;
-                opts.ouvrir_liste_themes = true;
+            "--catalogue-themes" => {
+                opts.mode_catalogue_themes_seul = true;
             }
             "--info-theme" => {
                 opts.ouvrir_parametres = true;
