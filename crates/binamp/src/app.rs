@@ -21,11 +21,11 @@ use crate::menus_contextuels::{
 };
 use crate::midi::{EvenementMidi, ServiceMidi};
 use crate::modale_export::{
-    clic_modale_export, peindre_modale_export, ActionModaleExport, EtatModaleExport,
-    GeometrieModaleExport, PorteeExport, ProgresExport,
+    clic_modale_export, formater_taille_si, peindre_fenetre_export, ActionModaleExport,
+    EtatModaleExport, GeometrieModaleExport, InfosSourceExport, PorteeExport, ProgresExport,
 };
 use crate::modale_tags::{
-    peindre_modale_aide, peindre_modale_tags, EtatModaleTags, GeometrieModaleTags,
+    peindre_fenetre_apropos, peindre_modale_tags, EtatModaleTags, GeometrieModaleTags,
 };
 use crate::mpris::{self, CommandeMpris, EtatMpris};
 use crate::panneau_parametres::{
@@ -43,10 +43,11 @@ use crate::reglages::{
     SauvegardeDifferee, SourceTheme, ZoneAncrage,
 };
 use binamp_audio::{
-    appliquer_config_codecs, exporter_piste, forme_onde_demonstration, nom_fichier_export,
-    trame_demonstration, trouver_ffmpeg, EtatLecture, FormeOndePiste, FormatExportAudio,
-    InfosFlux, InstantaneMoteur, ModeBandesEq, MoteurAudio, OptionsExport, PreferenceDecodeur,
-    PrereglageEq, PresetCompresseur, ReglageEq, TrameAnalyse,
+    appliquer_config_codecs, est_conteneur_video, exporter_piste_detaille,
+    forme_onde_demonstration, nom_fichier_export, trame_demonstration, trouver_ffmpeg,
+    EtapeExport, EtatLecture, FormeOndePiste, FormatExportAudio, InfosFlux, InstantaneMoteur,
+    ModeBandesEq, MoteurAudio, OptionsExport, PreferenceDecodeur, PrereglageEq, PresetCompresseur,
+    ReglageEq, TrameAnalyse,
 };
 use binamp_biblio::{
     appliquer_masque_disque_cd, charger_pochette_disque, est_fichier_video, extraire_boucle_video,
@@ -89,6 +90,8 @@ use std::time::Instant;
 use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile};
 
 const ID_FENETRE_THEMES: &str = "catalogue-themes";
+const ID_FENETRE_EXPORT: &str = "enregistrer-sous";
+const ID_FENETRE_APROPOS: &str = "a-propos";
 
 /// Options de création de l'application (réelle ou capture hors écran).
 #[derive(Clone, Debug, Default)]
@@ -100,6 +103,9 @@ pub struct OptionsApp {
     pub onglet_params_initial: u8,
     pub ouvrir_modale_themes: bool,
     pub mode_catalogue_themes_seul: bool,
+    pub mode_export_seul: bool,
+    pub mode_apropos_seul: bool,
+    pub ouvrir_menu_app: bool,
     pub ouvrir_info_theme: Option<usize>,
     pub ouvrir_codecs: bool,
     pub ouvrir_popover_vitesse: bool,
@@ -141,6 +147,7 @@ enum ResultatDialogue {
     SauverPlaylist(PathBuf),
     ExporterPiste(PathBuf),
     ExporterPlaylist(PathBuf),
+    ChoisirSourceExport(PathBuf),
     ImporterTheme(PathBuf),
     ExporterTheme(PathBuf),
     ImporterDeco(PathBuf),
@@ -224,11 +231,11 @@ enum CibleDock {
 #[derive(Clone, Debug, Default)]
 struct ZonesBarreHaut {
     barre: Zone,
+    menu_app: Zone,
     visu: Zone,
     fx: Zone,
     playlist: Zone,
     params: Zone,
-    aide: Zone,
     leger: Zone,
     reduire: Zone,
     agrandir: Zone,
@@ -336,6 +343,8 @@ pub struct BinampApp {
     geo_modale_info_theme: GeometrieModaleInfoTheme,
     fenetre_themes_info: Option<usize>,
     mode_catalogue_themes_seul: bool,
+    mode_export_seul: bool,
+    mode_apropos_seul: bool,
     params_ui: EtatUiParametres,
     geo_boite_params: Zone,
     geo_entete_params: Zone,
@@ -587,7 +596,11 @@ impl BinampApp {
             menu_visu.ouvrir(420.0, 260.0);
         }
 
-        let menu_ctx = if opts.ouvrir_presets_eq {
+        let menu_ctx = if opts.ouvrir_menu_app {
+            MenuContextuel::MenuApp {
+                ancre: [6.0, 36.0],
+            }
+        } else if opts.ouvrir_presets_eq {
             MenuContextuel::PresetsEq {
                 ancre: [160.0, 460.0],
                 defilement: 0.0,
@@ -723,6 +736,8 @@ impl BinampApp {
             geo_modale_info_theme: GeometrieModaleInfoTheme::default(),
             fenetre_themes_info: None,
             mode_catalogue_themes_seul: opts.mode_catalogue_themes_seul,
+            mode_export_seul: opts.mode_export_seul,
+            mode_apropos_seul: opts.mode_apropos_seul,
             params_ui: EtatUiParametres {
                 onglet: match opts.onglet_params_initial {
                     1 => OngletParametres::ControlesMidi,
@@ -2100,6 +2115,8 @@ impl BinampApp {
             if !p.en_cours {
                 p.erreur = None;
                 p.message_fin = None;
+                p.detail_fin = None;
+                p.annulation_demandee = false;
             }
         }
         self.modale_export.portee = match portee_preferee {
@@ -2107,16 +2124,104 @@ impl BinampApp {
             None => {
                 if self.piste_cible_export().is_some() {
                     PorteeExport::PisteCourante
-                } else {
+                } else if !self.playlist.est_vide() {
                     PorteeExport::PlaylistComplete
+                } else if self.modale_export.fichier_externe.is_some() {
+                    PorteeExport::FichierExterne
+                } else {
+                    PorteeExport::PisteCourante
                 }
             }
         };
         self.modale_export.ouverte = true;
-        self.modale_aide = false;
-        self.modale_tags.ouverte = false;
-        if self.reglages.panneaux.parametres == EtatPanneau::Ancre {
-            self.reglages.panneaux.parametres = EtatPanneau::Masque;
+    }
+
+    fn infos_source_export_active(&self) -> Option<InfosSourceExport> {
+        match self.modale_export.portee {
+            PorteeExport::PlaylistComplete => None,
+            PorteeExport::FichierExterne => {
+                let ch = self.modale_export.fichier_externe.as_ref()?;
+                let nom = ch
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| ch.display().to_string());
+                let taille = std::fs::metadata(ch).ok().map(|m| m.len());
+                Some(InfosSourceExport {
+                    nom,
+                    est_video: est_conteneur_video(ch),
+                    taille_octets: taille,
+                    duree_sec: 0.0,
+                })
+            }
+            PorteeExport::PisteCourante => {
+                let p = self.piste_cible_export()?;
+                let nom = if !p.titre.is_empty() {
+                    if p.artiste.is_empty() {
+                        p.titre.clone()
+                    } else {
+                        format!("{} — {}", p.artiste, p.titre)
+                    }
+                } else {
+                    p.chemin
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                };
+                let taille = std::fs::metadata(&p.chemin).ok().map(|m| m.len());
+                Some(InfosSourceExport {
+                    nom,
+                    est_video: est_conteneur_video(&p.chemin),
+                    taille_octets: taille,
+                    duree_sec: p.duree_sec,
+                })
+            }
+        }
+    }
+
+    fn ouvrir_selecteur_source_export(&mut self) {
+        let tx = self.tx_fichiers.clone();
+        let reveil = self.reveil.clone();
+        let _ = thread::Builder::new()
+            .name("binamp-dlg-src-export".into())
+            .spawn(move || {
+                let chemins = lancer_dialogue_systeme(false);
+                if let Some(ch) = chemins.into_iter().next() {
+                    let _ = tx.send(ResultatDialogue::ChoisirSourceExport(ch));
+                    if let Some(r) = reveil {
+                        r.reveiller();
+                    }
+                }
+            });
+    }
+
+    fn chemin_source_export_unique(&self) -> Option<(PathBuf, String)> {
+        match self.modale_export.portee {
+            PorteeExport::FichierExterne => {
+                let ch = self.modale_export.fichier_externe.clone()?;
+                let base = ch
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "audio".into());
+                Some((ch, base))
+            }
+            PorteeExport::PisteCourante => {
+                let piste = self.piste_cible_export()?;
+                let base = if !piste.titre.is_empty() {
+                    if piste.artiste.is_empty() {
+                        piste.titre.clone()
+                    } else {
+                        format!("{} - {}", piste.artiste, piste.titre)
+                    }
+                } else {
+                    piste
+                        .chemin
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "piste".into())
+                };
+                Some((piste.chemin, base))
+            }
+            PorteeExport::PlaylistComplete => None,
         }
     }
 
@@ -2149,25 +2254,12 @@ impl BinampApp {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
         match self.modale_export.portee {
-            PorteeExport::PisteCourante => {
-                let Some(piste) = self.piste_cible_export() else {
-                    self.notifier_statut("AUCUNE PISTE À EXPORTER");
+            PorteeExport::PisteCourante | PorteeExport::FichierExterne => {
+                let Some((chemin_src, base)) = self.chemin_source_export_unique() else {
+                    self.notifier_statut("AUCUN FICHIER SOURCE À EXPORTER");
                     return;
                 };
-                let depart = piste.chemin.parent().map(PathBuf::from);
-                let base = if !piste.titre.is_empty() {
-                    if piste.artiste.is_empty() {
-                        piste.titre.clone()
-                    } else {
-                        format!("{} - {}", piste.artiste, piste.titre)
-                    }
-                } else {
-                    piste
-                        .chemin
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "piste".into())
-                };
+                let depart = chemin_src.parent().map(PathBuf::from);
                 let nom_defaut = nom_fichier_export(None, &base, fmt);
                 let _ = thread::Builder::new()
                     .name("binamp-dlg-export".into())
@@ -2220,14 +2312,23 @@ impl BinampApp {
         let annule = Arc::clone(&self.modale_export.annule);
         annule.store(false, Ordering::Relaxed);
         let total = taches.len();
+        let est_vid0 = est_conteneur_video(&taches[0].0);
         if let Ok(mut p) = progres.lock() {
             *p = ProgresExport {
                 en_cours: true,
+                annulation_demandee: false,
                 index_piste: 0,
                 total_pistes: total,
                 nom_piste: taches[0].2.clone(),
-                progression_piste: 0.0,
+                etape: EtapeExport::Ouverture,
+                progression_piste: Some(0.0),
+                duree_traitee_sec: 0.0,
+                duree_totale_sec: 0.0,
+                octets_ecrits: 0,
+                vitesse_x: 0.0,
+                est_video: est_vid0,
                 message_fin: None,
+                detail_fin: None,
                 erreur: None,
             };
         }
@@ -2235,43 +2336,71 @@ impl BinampApp {
         let _ = thread::Builder::new()
             .name("binamp-export".into())
             .spawn(move || {
+                let debut_lot = Instant::now();
                 let mut reussies = 0usize;
+                let mut octets_totaux: u64 = 0;
+                let mut dernier_nom_dst = String::new();
                 let mut derniere_erreur: Option<String> = None;
                 for (idx, (src, dst, nom)) in taches.into_iter().enumerate() {
                     if annule.load(Ordering::Relaxed) {
-                        derniere_erreur = Some("Export annulé par l'utilisateur.".into());
+                        derniere_erreur = Some("Export annulé — fichier partiel nettoyé.".into());
                         break;
                     }
+                    let est_vid = est_conteneur_video(&src);
                     if let Ok(mut p) = progres.lock() {
                         p.index_piste = idx;
                         p.nom_piste = nom.clone();
-                        p.progression_piste = 0.0;
+                        p.etape = EtapeExport::Ouverture;
+                        p.progression_piste = Some(0.0);
+                        p.duree_traitee_sec = 0.0;
+                        p.duree_totale_sec = 0.0;
+                        p.octets_ecrits = 0;
+                        p.vitesse_x = 0.0;
+                        p.est_video = est_vid;
                     }
                     if let Some(ref r) = reveil {
                         r.reveiller();
                     }
                     let prog_cb = Arc::clone(&progres);
                     let rev_cb = reveil.clone();
-                    match exporter_piste(&src, &dst, &options, &annule, |part| {
+                    match exporter_piste_detaille(&src, &dst, &options, &annule, |av| {
                         if let Ok(mut p) = prog_cb.lock() {
-                            p.progression_piste = part;
+                            p.etape = av.etape;
+                            p.progression_piste = av.progression;
+                            p.duree_traitee_sec = av.duree_traitee_sec;
+                            p.duree_totale_sec = av.duree_totale_sec;
+                            p.octets_ecrits = av.octets_ecrits;
+                            p.vitesse_x = av.vitesse_x;
+                            p.est_video = av.est_video;
                         }
                         if let Some(ref r) = rev_cb {
                             r.reveiller();
                         }
                     }) {
-                        Ok(()) => reussies += 1,
+                        Ok(()) => {
+                            reussies += 1;
+                            octets_totaux += std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(0);
+                            dernier_nom_dst = dst
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                        }
                         Err(e) => {
-                            derniere_erreur = Some(format!("{nom} : {e}"));
                             if annule.load(Ordering::Relaxed) {
+                                derniere_erreur =
+                                    Some("Export annulé — fichier partiel nettoyé.".into());
                                 break;
                             }
+                            derniere_erreur = Some(format!("{nom} : {e}"));
                         }
                     }
                 }
+                let ecoule = debut_lot.elapsed().as_secs_f32();
                 if let Ok(mut p) = progres.lock() {
                     p.en_cours = false;
-                    p.progression_piste = 1.0;
+                    p.annulation_demandee = false;
+                    p.progression_piste = Some(1.0);
+                    p.etape = EtapeExport::Termine;
                     if let Some(err) = derniere_erreur {
                         p.erreur = Some(err);
                     } else if reussies == 1 {
@@ -2279,10 +2408,21 @@ impl BinampApp {
                             "EXPORT TERMINÉ ({})",
                             options.format.etiquette()
                         ));
+                        p.detail_fin = Some(format!(
+                            "{} ({}) en {:.1} s",
+                            dernier_nom_dst,
+                            formater_taille_si(octets_totaux),
+                            ecoule
+                        ));
                     } else {
                         p.message_fin = Some(format!(
                             "{reussies}/{total} PISTES EXPORTÉES ({})",
                             options.format.etiquette()
+                        ));
+                        p.detail_fin = Some(format!(
+                            "Volume total : {} en {:.1} s",
+                            formater_taille_si(octets_totaux),
+                            ecoule
                         ));
                     }
                 }
@@ -2296,8 +2436,6 @@ impl BinampApp {
         self.menu_visu.ouvert
             || self.menu_ctx.est_ouvert()
             || self.modale_tags.ouverte
-            || self.modale_export.ouverte
-            || self.modale_aide
             || self.params_ui.info_theme_ouvert.is_some()
             || self.reglages.panneaux.parametres != EtatPanneau::Masque
     }
@@ -2852,6 +2990,33 @@ impl BinampApp {
                     .definir(panneau.vers_id(), EtatPanneau::Masque);
                 menu.fermer();
                 self.planifier_sauvegarde(false);
+            }
+            ActionMenuContextuel::AppOuvrirFichiers => {
+                menu.fermer();
+                self.ouvrir_selecteur(false, true);
+            }
+            ActionMenuContextuel::AppEnregistrerSous => {
+                menu.fermer();
+                self.ouvrir_modale_export(Some(PorteeExport::PisteCourante));
+            }
+            ActionMenuContextuel::AppExporterPlaylist => {
+                menu.fermer();
+                self.ouvrir_modale_export(Some(PorteeExport::PlaylistComplete));
+            }
+            ActionMenuContextuel::AppParametres => {
+                menu.fermer();
+                if self.reglages.panneaux.parametres == EtatPanneau::Masque {
+                    self.reglages.panneaux.parametres = EtatPanneau::Ancre;
+                    self.planifier_sauvegarde(false);
+                }
+            }
+            ActionMenuContextuel::AppAPropos => {
+                menu.fermer();
+                self.modale_aide = true;
+            }
+            ActionMenuContextuel::AppQuitter => {
+                menu.fermer();
+                self.quitter = true;
             }
         }
     }
@@ -3570,17 +3735,19 @@ impl BinampApp {
                     if dest.extension().is_none() {
                         dest.set_extension(fmt.extension());
                     }
-                    if let Some(piste) = self.piste_cible_export() {
-                        let nom = if piste.titre.is_empty() {
-                            piste
-                                .chemin
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| "Piste".into())
-                        } else {
-                            piste.titre.clone()
-                        };
-                        self.lancer_tache_export(vec![(piste.chemin, dest, nom)]);
+                    if let Some((chemin_src, base)) = self.chemin_source_export_unique() {
+                        self.lancer_tache_export(vec![(chemin_src, dest, base)]);
+                    }
+                }
+                ResultatDialogue::ChoisirSourceExport(chemin) => {
+                    self.modale_export.fichier_externe = Some(chemin);
+                    self.modale_export.portee = PorteeExport::FichierExterne;
+                    if let Ok(mut p) = self.modale_export.progres.lock() {
+                        if !p.en_cours {
+                            p.erreur = None;
+                            p.message_fin = None;
+                            p.detail_fin = None;
+                        }
                     }
                 }
                 ResultatDialogue::ExporterPlaylist(dossier) => {
@@ -3842,9 +4009,32 @@ impl BinampApp {
             lueur_rect(img, rep, &self.theme, z_rep_haut, self.theme.accent, 0.75);
             rect(img, rep, z_rep_haut, self.theme.accent);
         }
+        let sur = |zone: Zone| self.survol.is_some_and(|[px, py]| zone.contient(px, py));
+        let z_menu_app = Zone::new(6.0, 4.0, 108.0, 26.0);
+        let menu_app_ouvert = matches!(self.menu_ctx, MenuContextuel::MenuApp { .. });
+        let surv_menu_app = sur(z_menu_app);
+        if menu_app_ouvert || surv_menu_app {
+            rect_theme(
+                img,
+                rep,
+                &self.theme,
+                z_menu_app,
+                if menu_app_ouvert {
+                    self.theme.accent_sombre_fond
+                } else {
+                    self.theme.surface_haute.alpha(0.75)
+                },
+                self.theme.rayon_bouton.min(6.0),
+            );
+        }
         peindre_logo_binamp(img, rep, &self.theme, Zone::new(10.0, 6.0, 30.0, 22.0));
 
-        // Logotype typographique (mono technique en Classique, éditorial sans-serif en Papier)
+        // Logotype typographique cliquable (ouvre le menu système d'application Binamp)
+        let c_titre_app = if menu_app_ouvert || surv_menu_app {
+            self.theme.accent
+        } else {
+            self.theme.texte
+        };
         if self.theme.style == StyleTheme::Papier {
             texte(
                 toile,
@@ -3852,11 +4042,11 @@ impl BinampApp {
                 rep,
                 "Binamp",
                 &self.theme.police_sans,
-                15.0,
+                14.5,
                 700.0,
-                46.0,
+                44.0,
                 8.0,
-                self.theme.texte,
+                c_titre_app,
                 densite,
             );
         } else {
@@ -3866,22 +4056,32 @@ impl BinampApp {
                 rep,
                 "BINAMP",
                 &self.theme.police_mono,
-                13.5,
+                13.0,
                 700.0,
-                46.0,
+                44.0,
                 9.0,
-                self.theme.texte,
+                c_titre_app,
                 densite,
             );
         }
+        // Petit chevron discret indiquant le menu d'application sur le logo BINAMP
+        let cx_ch = z_menu_app.droite() - 10.0;
+        let cy_ch = z_menu_app.y + z_menu_app.h * 0.5 + 0.5;
+        let c_ch = if menu_app_ouvert || surv_menu_app {
+            self.theme.accent
+        } else {
+            self.theme.texte_discret
+        };
+        ligne(img, rep, cx_ch - 3.2, cy_ch - 1.5, cx_ch, cy_ch + 1.8, c_ch, 1.35);
+        ligne(img, rep, cx_ch, cy_ch + 1.8, cx_ch + 3.2, cy_ch - 1.5, c_ch, 1.35);
 
-        let sur = |zone: Zone| self.survol.is_some_and(|[px, py]| zone.contient(px, py));
         let bh = 22.0;
         let by = 6.0;
-        let mut bx = 120.0;
+        let mut bx = 122.0;
 
         let mut gh = ZonesBarreHaut {
             barre: z,
+            menu_app: z_menu_app,
             ..Default::default()
         };
 
@@ -3954,22 +4154,6 @@ impl BinampApp {
             gh.leger = Zone::new(gh.reduire.x - 74.0, by, 68.0, bh);
         }
         let mut x_droite_barre = gh.leger.x;
-
-        if x_droite_barre - 28.0 > bx + 8.0 {
-            gh.aide = Zone::new(x_droite_barre - 28.0, by, 24.0, bh);
-            x_droite_barre = gh.aide.x;
-            onglet_minimal(
-                toile,
-                img,
-                rep,
-                &self.theme,
-                gh.aide,
-                "?",
-                self.modale_aide,
-                sur(gh.aide),
-                densite,
-            );
-        }
 
         let w_params = if x_droite_barre - 80.0 > bx + 8.0 {
             76.0
@@ -4472,6 +4656,195 @@ impl BinampApp {
                 }
                 return;
             }
+        }
+    }
+
+    fn peindre_fond_fenetre_dediee(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        w: f32,
+        h: f32,
+        d: f32,
+    ) {
+        let z_ecran = Zone::new(0.0, 0.0, w, h);
+        rect(image, rep, z_ecran, self.theme.fond);
+        if self.theme.full_theme_actif() {
+            peindre_fond_jaquette_full_theme(
+                image,
+                rep,
+                z_ecran,
+                if self.a_pochette_courante {
+                    self.texture_pochette_carree
+                } else {
+                    None
+                },
+                &self.theme,
+            );
+        } else {
+            cadre_materiel(image, rep, &self.theme, z_ecran, self.theme.surface);
+        }
+        let jeu_fille = self.synchroniser_textures_papier(toile);
+        if let Some(jeu) = jeu_fille {
+            peindre_pate_papier_alpha(
+                image,
+                rep,
+                z_ecran,
+                jeu,
+                if self.theme.full_theme_actif() { 0.14 } else { 1.0 },
+                d,
+            );
+        }
+        let jeu_metal_fille = self.synchroniser_textures_metal(toile);
+        if let Some(jeu_m) = jeu_metal_fille {
+            peindre_fond_alu_alpha(
+                image,
+                rep,
+                z_ecran,
+                jeu_m,
+                self.theme.mode,
+                if self.theme.full_theme_actif() { 0.55 } else { 1.0 },
+                d,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn peindre_contenu_fenetre_export(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        w: f32,
+        h: f32,
+        d: f32,
+        survol: Option<[f32; 2]>,
+        afficher_entete: bool,
+    ) {
+        self.peindre_fond_fenetre_dediee(toile, image, rep, w, h, d);
+        let corps = if afficher_entete {
+            let z_ent = Zone::new(0.0, 0.0, w, 28.0);
+            let z_fermer = entete_modale(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "EX",
+                "[ ENREGISTRER SOUS · CONVERTIR / EXTRAIRE AUDIO ]",
+                survol,
+                d,
+            );
+            self.geo_fille_entete.insert(
+                ID_FENETRE_EXPORT.to_string(),
+                (z_ent, Zone::default(), Zone::default(), z_fermer),
+            );
+            Zone::new(0.0, 28.0, w, (h - 28.0).max(80.0))
+        } else {
+            self.geo_fille_entete.remove(ID_FENETRE_EXPORT);
+            Zone::new(0.0, 0.0, w, h)
+        };
+        let src_info = self.infos_source_export_active();
+        let temps_anim = self.inst_demarrage.elapsed().as_secs_f32();
+        self.geo_export = peindre_fenetre_export(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            corps,
+            &self.modale_export,
+            src_info.as_ref(),
+            self.playlist.len(),
+            temps_anim,
+            survol,
+            d,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn peindre_contenu_fenetre_apropos(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        w: f32,
+        h: f32,
+        d: f32,
+        survol: Option<[f32; 2]>,
+        afficher_entete: bool,
+    ) {
+        self.peindre_fond_fenetre_dediee(toile, image, rep, w, h, d);
+        let corps = if afficher_entete {
+            let z_ent = Zone::new(0.0, 0.0, w, 28.0);
+            let z_fermer = entete_modale(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "IN",
+                "[ À PROPOS DE BINAMP & RACCOURCIS ]",
+                survol,
+                d,
+            );
+            self.geo_fille_entete.insert(
+                ID_FENETRE_APROPOS.to_string(),
+                (z_ent, Zone::default(), Zone::default(), z_fermer),
+            );
+            Zone::new(0.0, 28.0, w, (h - 28.0).max(80.0))
+        } else {
+            self.geo_fille_entete.remove(ID_FENETRE_APROPOS);
+            Zone::new(0.0, 0.0, w, h)
+        };
+        let backend = self.moteur.etat().backend;
+        peindre_fenetre_apropos(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            corps,
+            trouver_ffmpeg().is_some(),
+            &backend,
+            d,
+        );
+    }
+
+    fn traiter_action_export(&mut self, act: ActionModaleExport) {
+        let en_cours = self.export_en_cours();
+        match act {
+            ActionModaleExport::Aucune => {}
+            ActionModaleExport::Fermer => {
+                if en_cours {
+                    self.modale_export.annule.store(true, Ordering::Relaxed);
+                    if let Ok(mut p) = self.modale_export.progres.lock() {
+                        p.annulation_demandee = true;
+                    }
+                }
+                self.modale_export.ouverte = false;
+            }
+            ActionModaleExport::ChoisirPortee(p) if !en_cours => {
+                self.modale_export.portee = p;
+            }
+            ActionModaleExport::ParcourirFichierExterne if !en_cours => {
+                self.ouvrir_selecteur_source_export();
+            }
+            ActionModaleExport::ChoisirFormat(f) if !en_cours => {
+                self.modale_export.format = f;
+            }
+            ActionModaleExport::ChoisirFx(oui) if !en_cours => {
+                self.modale_export.appliquer_fx = oui;
+            }
+            ActionModaleExport::Lancer if !en_cours => {
+                self.ouvrir_selecteur_export();
+            }
+            ActionModaleExport::AnnulerExport => {
+                self.modale_export.annule.store(true, Ordering::Relaxed);
+                if let Ok(mut p) = self.modale_export.progres.lock() {
+                    p.annulation_demandee = true;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -5221,11 +5594,11 @@ impl Application for BinampApp {
             return Curseur::Texte;
         }
         let interactifs = [
+            self.geo_haut.menu_app,
             self.geo_haut.visu,
             self.geo_haut.fx,
             self.geo_haut.playlist,
             self.geo_haut.params,
-            self.geo_haut.aide,
             self.geo_haut.leger,
             self.geo_haut.reduire,
             self.geo_haut.agrandir,
@@ -5276,6 +5649,14 @@ impl Application for BinampApp {
         let rep = image.repere(ecran_mat);
         if self.mode_catalogue_themes_seul {
             self.peindre_contenu_fenetre_themes(toile, image, rep, w, h, d, self.survol, true);
+            return false;
+        }
+        if self.mode_export_seul {
+            self.peindre_contenu_fenetre_export(toile, image, rep, w, h, d, self.survol, true);
+            return self.export_en_cours();
+        }
+        if self.mode_apropos_seul {
+            self.peindre_contenu_fenetre_apropos(toile, image, rep, w, h, d, self.survol, true);
             return false;
         }
         self.synchroniser_pochette(toile);
@@ -5894,47 +6275,6 @@ impl Application for BinampApp {
                 &self.theme,
                 z_ecran,
                 &self.modale_tags,
-                self.survol,
-                d,
-            );
-        }
-
-        if self.modale_export.ouverte {
-            let nom_piste = self.piste_cible_export().map(|p| {
-                if !p.titre.is_empty() {
-                    if p.artiste.is_empty() {
-                        p.titre
-                    } else {
-                        format!("{} — {}", p.artiste, p.titre)
-                    }
-                } else {
-                    p.chemin
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                }
-            });
-            self.geo_export = peindre_modale_export(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_ecran,
-                &self.modale_export,
-                nom_piste.as_deref(),
-                self.playlist.len(),
-                self.survol,
-                d,
-            );
-        }
-
-        if self.modale_aide {
-            self.geo_aide = peindre_modale_aide(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_ecran,
                 self.survol,
                 d,
             );
@@ -6717,9 +7057,14 @@ impl Application for BinampApp {
                             demander_fenetre(DemandeFenetre::Agrandir(!fenetre_agrandie()));
                             return;
                         }
-                        if self.geo_haut.aide.contient(x, y) {
-                            self.decorations.cacher();
-                            self.modale_aide = !self.modale_aide;
+                        if self.geo_haut.menu_app.contient(x, y) {
+                            if matches!(self.menu_ctx, MenuContextuel::MenuApp { .. }) {
+                                self.menu_ctx.fermer();
+                            } else {
+                                self.menu_ctx = MenuContextuel::MenuApp {
+                                    ancre: [6.0, 36.0],
+                                };
+                            }
                             return;
                         }
                         if self.geo_haut.leger.contient(x, y) {
@@ -6945,44 +7290,6 @@ impl Application for BinampApp {
                 }
 
                 // ——— Hiérarchie de calques : les modales prennent tout en priorité ———
-                if self.modale_aide {
-                    let (boite, z_fermer) = self.geo_aide;
-                    if z_fermer.contient(x, y) || !boite.contient(x, y) {
-                        self.modale_aide = false;
-                    }
-                    return;
-                }
-
-                if self.modale_export.ouverte {
-                    let act = clic_modale_export(&self.geo_export, x, y);
-                    let en_cours = self.export_en_cours();
-                    match act {
-                        ActionModaleExport::Aucune => {}
-                        ActionModaleExport::Fermer => {
-                            if !en_cours {
-                                self.modale_export.ouverte = false;
-                            }
-                        }
-                        ActionModaleExport::ChoisirPortee(p) if !en_cours => {
-                            self.modale_export.portee = p;
-                        }
-                        ActionModaleExport::ChoisirFormat(f) if !en_cours => {
-                            self.modale_export.format = f;
-                        }
-                        ActionModaleExport::ChoisirFx(oui) if !en_cours => {
-                            self.modale_export.appliquer_fx = oui;
-                        }
-                        ActionModaleExport::Lancer if !en_cours => {
-                            self.ouvrir_selecteur_export();
-                        }
-                        ActionModaleExport::AnnulerExport => {
-                            self.modale_export.annule.store(true, Ordering::Relaxed);
-                        }
-                        _ => {}
-                    }
-                    return;
-                }
-
                 if self.modale_tags.ouverte {
                     let geo_t = self.geo_tags.clone();
                     if geo_t.fermer.contient(x, y) || !geo_t.boite.contient(x, y) {
@@ -7033,8 +7340,14 @@ impl Application for BinampApp {
                     demander_fenetre(DemandeFenetre::Agrandir(!fenetre_agrandie()));
                     return;
                 }
-                if self.geo_haut.aide.contient(x, y) {
-                    self.modale_aide = !self.modale_aide;
+                if self.geo_haut.menu_app.contient(x, y) {
+                    if matches!(self.menu_ctx, MenuContextuel::MenuApp { .. }) {
+                        self.menu_ctx.fermer();
+                    } else {
+                        self.menu_ctx = MenuContextuel::MenuApp {
+                            ancre: [6.0, 36.0],
+                        };
+                    }
                     return;
                 }
                 if self.geo_haut.leger.contient(x, y) {
@@ -7661,6 +7974,26 @@ impl Application for BinampApp {
                 decorations,
             });
         }
+        if self.modale_export.ouverte {
+            liste.push(FilleDeclaree {
+                id: ID_FENETRE_EXPORT.into(),
+                titre: "Binamp — Enregistrer sous / Convertir".into(),
+                taille: self.reglages.taille_fille_memorisee(ID_FENETRE_EXPORT, [560.0, 440.0]),
+                position: self.reglages.position_fille_memorisee(ID_FENETRE_EXPORT),
+                premier_plan: false,
+                decorations,
+            });
+        }
+        if self.modale_aide {
+            liste.push(FilleDeclaree {
+                id: ID_FENETRE_APROPOS.into(),
+                titre: format!("Binamp v{} — À propos", env!("CARGO_PKG_VERSION")),
+                taille: self.reglages.taille_fille_memorisee(ID_FENETRE_APROPOS, [560.0, 470.0]),
+                position: self.reglages.position_fille_memorisee(ID_FENETRE_APROPOS),
+                premier_plan: false,
+                decorations,
+            });
+        }
         liste
     }
 
@@ -7672,6 +8005,24 @@ impl Application for BinampApp {
             let survol = self.survol_fille.get(id).copied();
             let afficher_entete = !self.decorations.est_masque_auto();
             self.peindre_contenu_fenetre_themes(toile, image, rep, w, h, d, survol, afficher_entete);
+            return false;
+        }
+        if id == ID_FENETRE_EXPORT {
+            let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+            self.taille_filles.insert(id.to_string(), [w, h]);
+            let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
+            let survol = self.survol_fille.get(id).copied();
+            let afficher_entete = !self.decorations.est_masque_auto();
+            self.peindre_contenu_fenetre_export(toile, image, rep, w, h, d, survol, afficher_entete);
+            return self.export_en_cours();
+        }
+        if id == ID_FENETRE_APROPOS {
+            let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+            self.taille_filles.insert(id.to_string(), [w, h]);
+            let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
+            let survol = self.survol_fille.get(id).copied();
+            let afficher_entete = !self.decorations.est_masque_auto();
+            self.peindre_contenu_fenetre_apropos(toile, image, rep, w, h, d, survol, afficher_entete);
             return false;
         }
         let Some(pid) = PanneauId::depuis_id_fille(id) else {
@@ -8117,6 +8468,86 @@ impl Application for BinampApp {
     }
 
     fn evenement_fille(&mut self, id: &str, e: &Evenement) {
+        if id == ID_FENETRE_EXPORT {
+            match e {
+                Evenement::Taille(t) => {
+                    self.taille_filles
+                        .insert(id.to_string(), [t.largeur, t.hauteur]);
+                    if self.reglages.memoriser_taille_fille(id, t.largeur, t.hauteur) {
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                Evenement::Pointeur { x, y } => {
+                    self.survol_fille.insert(id.to_string(), [*x, *y]);
+                }
+                Evenement::Quitte => {
+                    self.survol_fille.remove(id);
+                }
+                Evenement::FichierDepose(chemin) => {
+                    if !self.export_en_cours() {
+                        self.modale_export.fichier_externe = Some(chemin.clone());
+                        self.modale_export.portee = PorteeExport::FichierExterne;
+                    }
+                }
+                Evenement::Appui {
+                    bouton: Bouton::Gauche,
+                    x,
+                    y,
+                    ..
+                } => {
+                    if let Some((z_ent, _, _, z_fermer)) = self.geo_fille_entete.get(id).copied() {
+                        if z_fermer.contient(*x, *y) {
+                            self.traiter_action_export(ActionModaleExport::Fermer);
+                            return;
+                        }
+                        if z_ent.contient(*x, *y) {
+                            demander_fenetre(DemandeFenetre::Deplacer);
+                            return;
+                        }
+                    }
+                    let act = clic_modale_export(&self.geo_export, *x, *y);
+                    self.traiter_action_export(act);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if id == ID_FENETRE_APROPOS {
+            match e {
+                Evenement::Taille(t) => {
+                    self.taille_filles
+                        .insert(id.to_string(), [t.largeur, t.hauteur]);
+                    if self.reglages.memoriser_taille_fille(id, t.largeur, t.hauteur) {
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                Evenement::Pointeur { x, y } => {
+                    self.survol_fille.insert(id.to_string(), [*x, *y]);
+                }
+                Evenement::Quitte => {
+                    self.survol_fille.remove(id);
+                }
+                Evenement::Appui {
+                    bouton: Bouton::Gauche,
+                    x,
+                    y,
+                    ..
+                } => {
+                    if let Some((z_ent, _, _, z_fermer)) = self.geo_fille_entete.get(id).copied() {
+                        if z_fermer.contient(*x, *y) {
+                            self.modale_aide = false;
+                            return;
+                        }
+                        if z_ent.contient(*x, *y) {
+                            demander_fenetre(DemandeFenetre::Deplacer);
+                            return;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if id == ID_FENETRE_THEMES {
             match e {
                 Evenement::Taille(t) => {
@@ -8638,6 +9069,10 @@ impl Application for BinampApp {
     fn position_fille(&mut self, id: &str, x: f32, y: f32) {
         let taille_defaut = if id == ID_FENETRE_THEMES {
             [680.0, 560.0]
+        } else if id == ID_FENETRE_EXPORT {
+            [560.0, 440.0]
+        } else if id == ID_FENETRE_APROPOS {
+            [560.0, 470.0]
         } else {
             PanneauId::depuis_id_fille(id)
                 .map(PanneauId::taille_defaut)
@@ -8655,6 +9090,14 @@ impl Application for BinampApp {
         if id == ID_FENETRE_THEMES {
             self.params_ui.modale_themes_ouverte = false;
             self.fenetre_themes_info = None;
+            return;
+        }
+        if id == ID_FENETRE_EXPORT {
+            self.traiter_action_export(ActionModaleExport::Fermer);
+            return;
+        }
+        if id == ID_FENETRE_APROPOS {
+            self.modale_aide = false;
             return;
         }
         if let Some(pid) = PanneauId::depuis_id_fille(id) {
@@ -9083,5 +9526,26 @@ mod tests {
         app.fermer_fille(ID_FENETRE_THEMES);
         assert!(!app.params_ui.modale_themes_ouverte);
         assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_THEMES));
+    }
+
+    #[test]
+    fn fenetres_export_et_apropos_souvrent_et_se_ferment_comme_filles() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_EXPORT));
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_APROPOS));
+
+        app.ouvrir_modale_export(Some(PorteeExport::PisteCourante));
+        assert!(app.filles().iter().any(|f| f.id == ID_FENETRE_EXPORT));
+        app.fermer_fille(ID_FENETRE_EXPORT);
+        assert!(!app.modale_export.ouverte);
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_EXPORT));
+
+        app.modale_aide = true;
+        assert!(app.filles().iter().any(|f| f.id == ID_FENETRE_APROPOS));
+        app.fermer_fille(ID_FENETRE_APROPOS);
+        assert!(!app.modale_aide);
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_APROPOS));
     }
 }

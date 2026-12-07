@@ -30,5 +30,8 @@ pub use dsp::{
     ReglageCompresseur, ReglageEffets, ReglageEq, ReglageSpatial, ETIQUETTES_EQ, ETIQUETTES_EQ_20,
     ETIQUETTES_EQ_5, FREQUENCES_EQ, FREQUENCES_EQ_20, FREQUENCES_EQ_5,
 };
-pub use export::{exporter_piste, nom_fichier_export, FormatExportAudio, OptionsExport};
+pub use export::{
+    exporter_piste, exporter_piste_detaille, nom_fichier_export, AvancementExport, EtapeExport,
+    FormatExportAudio, OptionsExport,
+};
 pub use moteur::{EtatLecture, InstantaneMoteur, MoteurAudio};

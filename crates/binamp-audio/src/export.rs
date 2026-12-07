@@ -4,13 +4,52 @@
 //! - `WAV 16 bits` et `WAV 24 bits` : encodage natif pur Rust (aucune dépendance externe).
 //! - `FLAC`, `MP3`, `OGG`, `OPUS`, `M4A` : encodage en flux continu via `ffmpeg` (`pipe:0`).
 
-use crate::decodeur::{trouver_ffmpeg, DecodeurAudio};
+use crate::decodeur::{est_conteneur_video, trouver_ffmpeg, DecodeurAudio};
 use crate::dsp::{ChaineDsp, ReglageEffets, ReglageEq};
 use std::fs::File;
-use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+/// Étape détaillée d'un export / conversion audio pour le retour utilisateur en temps réel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EtapeExport {
+    #[default]
+    Ouverture,
+    ExtractionVideo,
+    Encodage,
+    Finalisation,
+    Termine,
+}
+
+impl EtapeExport {
+    pub fn etiquette(self, format: FormatExportAudio) -> String {
+        match self {
+            Self::Ouverture => "Ouverture et analyse du fichier…".into(),
+            Self::ExtractionVideo => {
+                format!("Extraction audio vidéo → {}…", format.etiquette())
+            }
+            Self::Encodage => format!("Conversion et encodage {}…", format.etiquette()),
+            Self::Finalisation => "Finalisation et écriture des en-têtes…".into(),
+            Self::Termine => "Terminé".into(),
+        }
+    }
+}
+
+/// Instantané riche d'avancement d'une piste en cours d'export / conversion.
+#[derive(Clone, Debug, Default)]
+pub struct AvancementExport {
+    pub etape: EtapeExport,
+    /// `Some(0.0..=1.0)` si la durée totale est connue, `None` si flux à durée indéterminée.
+    pub progression: Option<f32>,
+    pub duree_traitee_sec: f64,
+    pub duree_totale_sec: f64,
+    pub octets_ecrits: u64,
+    pub vitesse_x: f32,
+    pub est_video: bool,
+}
 
 /// Format de sortie pris en charge par « Enregistrer sous… » et « Exporter la playlist ».
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,6 +58,7 @@ pub enum FormatExportAudio {
     Flac,
     Wav16,
     Wav24,
+    Aiff,
     Mp3,
     Ogg,
     Opus,
@@ -26,10 +66,11 @@ pub enum FormatExportAudio {
 }
 
 impl FormatExportAudio {
-    pub const TOUS: [Self; 7] = [
+    pub const TOUS: [Self; 8] = [
         Self::Flac,
         Self::Wav16,
         Self::Wav24,
+        Self::Aiff,
         Self::Mp3,
         Self::Ogg,
         Self::Opus,
@@ -41,6 +82,7 @@ impl FormatExportAudio {
             Self::Flac => "FLAC",
             Self::Wav16 => "WAV 16b",
             Self::Wav24 => "WAV 24b",
+            Self::Aiff => "AIFF",
             Self::Mp3 => "MP3 320k",
             Self::Ogg => "OGG",
             Self::Opus => "OPUS",
@@ -53,6 +95,7 @@ impl FormatExportAudio {
             Self::Flac => "Sans perte compressé (ffmpeg)",
             Self::Wav16 => "PCM 16 bits natif (sans dépendance)",
             Self::Wav24 => "PCM 24 bits studio natif (sans dépendance)",
+            Self::Aiff => "PCM 24 bits studio / Apple sans perte (ffmpeg)",
             Self::Mp3 => "MP3 320 kbps stéréo (ffmpeg)",
             Self::Ogg => "OGG Vorbis qualité 7 (ffmpeg)",
             Self::Opus => "OPUS 192 kbps transparent (ffmpeg)",
@@ -64,6 +107,7 @@ impl FormatExportAudio {
         match self {
             Self::Flac => "flac",
             Self::Wav16 | Self::Wav24 => "wav",
+            Self::Aiff => "aiff",
             Self::Mp3 => "mp3",
             Self::Ogg => "ogg",
             Self::Opus => "opus",
@@ -121,15 +165,44 @@ pub fn exporter_piste(
     annule: &AtomicBool,
     mut sur_progres: impl FnMut(f32),
 ) -> Result<(), String> {
+    exporter_piste_detaille(source, destination, opts, annule, |av| {
+        if let Some(p) = av.progression {
+            sur_progres(p);
+        }
+    })
+}
+
+/// Exporte ou convertit une piste audio (ou extrait directement l'audio d'un fichier vidéo) en flux
+/// continu adapté aux gros fichiers, avec télémétrie temps réel (`AvancementExport`) et annulation
+/// immédiate accompagnée du nettoyage du fichier partiel.
+pub fn exporter_piste_detaille(
+    source: &Path,
+    destination: &Path,
+    opts: &OptionsExport,
+    annule: &AtomicBool,
+    mut sur_avancement: impl FnMut(AvancementExport),
+) -> Result<(), String> {
     if annule.load(Ordering::Relaxed) {
         return Err("Export annulé".into());
     }
+    let est_video = est_conteneur_video(source);
+    sur_avancement(AvancementExport {
+        etape: EtapeExport::Ouverture,
+        progression: Some(0.0),
+        est_video,
+        ..Default::default()
+    });
+
     let mut dec = DecodeurAudio::ouvrir(source)
         .map_err(|e| format!("Impossible d'ouvrir {} : {e}", source.display()))?;
+    if annule.load(Ordering::Relaxed) {
+        return Err("Export annulé".into());
+    }
     let infos = dec.infos().clone();
     let fs = infos.frequence_hz.max(8_000);
-    let trames_estimees = if infos.duree_sec > 0.1 {
-        (infos.duree_sec * fs as f64) as u64
+    let duree_totale = infos.duree_sec.max(0.0);
+    let trames_estimees = if duree_totale > 0.1 {
+        (duree_totale * fs as f64) as u64
     } else {
         0
     };
@@ -163,8 +236,10 @@ pub fn exporter_piste(
             fs,
             16,
             trames_estimees,
+            duree_totale,
+            est_video,
             annule,
-            &mut sur_progres,
+            &mut sur_avancement,
         ),
         FormatExportAudio::Wav24 => exporter_wav(
             &mut dec,
@@ -173,8 +248,10 @@ pub fn exporter_piste(
             fs,
             24,
             trames_estimees,
+            duree_totale,
+            est_video,
             annule,
-            &mut sur_progres,
+            &mut sur_avancement,
         ),
         format => exporter_via_ffmpeg(
             &mut dec,
@@ -183,8 +260,10 @@ pub fn exporter_piste(
             fs,
             format,
             trames_estimees,
+            duree_totale,
+            est_video,
             annule,
-            &mut sur_progres,
+            &mut sur_avancement,
         ),
     }
 }
@@ -197,24 +276,36 @@ fn exporter_wav(
     fs: u32,
     bits: u16,
     trames_estimees: u64,
+    duree_totale: f64,
+    est_video: bool,
     annule: &AtomicBool,
-    sur_progres: &mut impl FnMut(f32),
+    sur_avancement: &mut impl FnMut(AvancementExport),
 ) -> Result<(), String> {
     let fichier = File::create(destination)
         .map_err(|e| format!("Création de {} impossible : {e}", destination.display()))?;
-    let mut w = BufWriter::with_capacity(128 * 1024, fichier);
+    let mut w = BufWriter::with_capacity(256 * 1024, fichier);
 
     // En-tête RIFF WAVE provisoire (44 octets), mis à jour en fin d'écriture
     ecrire_entete_wav(&mut w, fs, bits, 0).map_err(|e| format!("Écriture en-tête WAV : {e}"))?;
 
     let mut paquet = Vec::with_capacity(8192);
+    let mut tampon = Vec::with_capacity(8192 * 3);
     let mut octets_donnees: u64 = 0;
     let mut trames_lues: u64 = 0;
-    let mut dernier_pct = -1i32;
+    let debut = Instant::now();
+    let mut dernier_emit = Instant::now() - std::time::Duration::from_millis(200);
+    let etape_active = if est_video {
+        EtapeExport::ExtractionVideo
+    } else {
+        EtapeExport::Encodage
+    };
 
     while let Some(n) = dec
         .lire_paquet_stereo(&mut paquet)
-        .map_err(|e| format!("Erreur de décodage : {e}"))?
+        .map_err(|e| {
+            let _ = std::fs::remove_file(destination);
+            format!("Erreur de décodage : {e}")
+        })?
     {
         if annule.load(Ordering::Relaxed) {
             drop(w);
@@ -229,33 +320,60 @@ fn exporter_wav(
             d.traiter_stereo(tranche);
         }
 
+        tampon.clear();
         if bits == 16 {
+            tampon.reserve(n * 2);
             for &s in tranche.iter() {
                 let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                w.write_all(&v.to_le_bytes())
-                    .map_err(|e| format!("Écriture WAV : {e}"))?;
+                tampon.extend_from_slice(&v.to_le_bytes());
             }
             octets_donnees += (n * 2) as u64;
         } else {
+            tampon.reserve(n * 3);
             for &s in tranche.iter() {
                 let v = (s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
                 let le = v.to_le_bytes();
-                w.write_all(&le[..3])
-                    .map_err(|e| format!("Écriture WAV : {e}"))?;
+                tampon.extend_from_slice(&le[..3]);
             }
             octets_donnees += (n * 3) as u64;
         }
+        if let Err(e) = w.write_all(&tampon) {
+            drop(w);
+            let _ = std::fs::remove_file(destination);
+            return Err(format!("Écriture WAV : {e}"));
+        }
 
         trames_lues += (n / 2) as u64;
-        if trames_estimees > 0 {
-            let p = (trames_lues as f32 / trames_estimees as f32).clamp(0.0, 0.99);
-            let pct = (p * 100.0) as i32;
-            if pct != dernier_pct {
-                dernier_pct = pct;
-                sur_progres(p);
-            }
+        if dernier_emit.elapsed().as_millis() >= 75 {
+            dernier_emit = Instant::now();
+            let duree_traitee = trames_lues as f64 / fs as f64;
+            let ecoule = debut.elapsed().as_secs_f64().max(0.01);
+            let prog = if trames_estimees > 0 {
+                Some((trames_lues as f32 / trames_estimees as f32).clamp(0.0, 0.99))
+            } else {
+                None
+            };
+            sur_avancement(AvancementExport {
+                etape: etape_active,
+                progression: prog,
+                duree_traitee_sec: duree_traitee,
+                duree_totale_sec: duree_totale,
+                octets_ecrits: octets_donnees + 44,
+                vitesse_x: (duree_traitee / ecoule) as f32,
+                est_video,
+            });
         }
     }
+
+    sur_avancement(AvancementExport {
+        etape: EtapeExport::Finalisation,
+        progression: Some(0.99),
+        duree_traitee_sec: trames_lues as f64 / fs as f64,
+        duree_totale_sec: duree_totale,
+        octets_ecrits: octets_donnees + 44,
+        vitesse_x: (trames_lues as f64 / fs as f64 / debut.elapsed().as_secs_f64().max(0.01)) as f32,
+        est_video,
+    });
 
     w.flush().map_err(|e| format!("Flush WAV : {e}"))?;
     let mut f = w.into_inner().map_err(|e| format!("Fermeture WAV : {e}"))?;
@@ -264,7 +382,15 @@ fn exporter_wav(
     let taille_u32 = octets_donnees.min(u32::MAX as u64 - 36) as u32;
     ecrire_entete_wav(&mut f, fs, bits, taille_u32)
         .map_err(|e| format!("Mise à jour en-tête WAV : {e}"))?;
-    sur_progres(1.0);
+    sur_avancement(AvancementExport {
+        etape: EtapeExport::Termine,
+        progression: Some(1.0),
+        duree_traitee_sec: trames_lues as f64 / fs as f64,
+        duree_totale_sec: duree_totale.max(trames_lues as f64 / fs as f64),
+        octets_ecrits: octets_donnees + 44,
+        vitesse_x: (trames_lues as f64 / fs as f64 / debut.elapsed().as_secs_f64().max(0.01)) as f32,
+        est_video,
+    });
     Ok(())
 }
 
@@ -297,8 +423,10 @@ fn exporter_via_ffmpeg(
     fs: u32,
     format: FormatExportAudio,
     trames_estimees: u64,
+    duree_totale: f64,
+    est_video: bool,
     annule: &AtomicBool,
-    sur_progres: &mut impl FnMut(f32),
+    sur_avancement: &mut impl FnMut(AvancementExport),
 ) -> Result<(), String> {
     let ffmpeg = trouver_ffmpeg().ok_or_else(|| {
         format!(
@@ -310,6 +438,7 @@ fn exporter_via_ffmpeg(
     let mut cmd = Command::new(ffmpeg);
     cmd.args([
         "-y",
+        "-nostdin",
         "-hide_banner",
         "-loglevel",
         "error",
@@ -326,6 +455,9 @@ fn exporter_via_ffmpeg(
     match format {
         FormatExportAudio::Flac => {
             cmd.args(["-c:a", "flac", "-compression_level", "5"]);
+        }
+        FormatExportAudio::Aiff => {
+            cmd.args(["-c:a", "pcm_s24be"]);
         }
         FormatExportAudio::Mp3 => {
             cmd.args(["-c:a", "libmp3lame", "-b:a", "320k"]);
@@ -359,15 +491,34 @@ fn exporter_via_ffmpeg(
         .stdin
         .take()
         .ok_or_else(|| "Entrée ffmpeg indisponible".to_string())?;
+    // Drainer stderr dans un thread léger dédié pour éviter tout blocage de pipe sur les très gros fichiers
+    let stderr_handle = enfant.stderr.take().map(|mut err| {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = err.read_to_string(&mut s);
+            s
+        })
+    });
 
     let mut paquet = Vec::with_capacity(8192);
     let mut octets = Vec::with_capacity(8192 * 4);
     let mut trames_lues: u64 = 0;
-    let mut dernier_pct = -1i32;
+    let debut = Instant::now();
+    let mut dernier_emit = Instant::now() - std::time::Duration::from_millis(200);
+    let etape_active = if est_video {
+        EtapeExport::ExtractionVideo
+    } else {
+        EtapeExport::Encodage
+    };
 
     while let Some(n) = dec
         .lire_paquet_stereo(&mut paquet)
-        .map_err(|e| format!("Erreur de décodage : {e}"))?
+        .map_err(|e| {
+            let _ = enfant.kill();
+            let _ = enfant.wait();
+            let _ = std::fs::remove_file(destination);
+            format!("Erreur de décodage : {e}")
+        })?
     {
         if annule.load(Ordering::Relaxed) {
             drop(stdin);
@@ -392,32 +543,91 @@ fn exporter_via_ffmpeg(
             drop(stdin);
             let _ = enfant.kill();
             let _ = enfant.wait();
-            return Err(format!("Écriture vers ffmpeg interrompue : {e}"));
+            let _ = std::fs::remove_file(destination);
+            let detail_err = stderr_handle
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
+            let detail_err = detail_err.trim();
+            return Err(if detail_err.is_empty() {
+                format!("Écriture vers ffmpeg interrompue : {e}")
+            } else {
+                format!("ffmpeg : {detail_err}")
+            });
         }
         trames_lues += (n / 2) as u64;
-        if trames_estimees > 0 {
-            let p = (trames_lues as f32 / trames_estimees as f32).clamp(0.0, 0.99);
-            let pct = (p * 100.0) as i32;
-            if pct != dernier_pct {
-                dernier_pct = pct;
-                sur_progres(p);
-            }
+        if dernier_emit.elapsed().as_millis() >= 75 {
+            dernier_emit = Instant::now();
+            let duree_traitee = trames_lues as f64 / fs as f64;
+            let ecoule = debut.elapsed().as_secs_f64().max(0.01);
+            let prog = if trames_estimees > 0 {
+                Some((trames_lues as f32 / trames_estimees as f32).clamp(0.0, 0.98))
+            } else {
+                None
+            };
+            let taille_actuelle = std::fs::metadata(destination).map(|m| m.len()).unwrap_or(0);
+            sur_avancement(AvancementExport {
+                etape: etape_active,
+                progression: prog,
+                duree_traitee_sec: duree_traitee,
+                duree_totale_sec: duree_totale,
+                octets_ecrits: taille_actuelle,
+                vitesse_x: (duree_traitee / ecoule) as f32,
+                est_video,
+            });
         }
     }
 
     drop(stdin);
-    let sortie = enfant
-        .wait_with_output()
-        .map_err(|e| format!("Attente ffmpeg : {e}"))?;
-    if !sortie.status.success() {
-        let msg = String::from_utf8_lossy(&sortie.stderr).trim().to_string();
+    sur_avancement(AvancementExport {
+        etape: EtapeExport::Finalisation,
+        progression: Some(0.99),
+        duree_traitee_sec: trames_lues as f64 / fs as f64,
+        duree_totale_sec: duree_totale,
+        octets_ecrits: std::fs::metadata(destination).map(|m| m.len()).unwrap_or(0),
+        vitesse_x: (trames_lues as f64 / fs as f64 / debut.elapsed().as_secs_f64().max(0.01)) as f32,
+        est_video,
+    });
+
+    // Attente réactive à l'annulation pendant la finalisation (ex. moov faststart M4A sur gros fichier)
+    let statut = loop {
+        if annule.load(Ordering::Relaxed) {
+            let _ = enfant.kill();
+            let _ = enfant.wait();
+            let _ = std::fs::remove_file(destination);
+            return Err("Export annulé".into());
+        }
+        match enfant.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            Err(e) => {
+                let _ = enfant.kill();
+                let _ = std::fs::remove_file(destination);
+                return Err(format!("Attente ffmpeg : {e}"));
+            }
+        }
+    };
+    let msg_stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    if !statut.success() {
+        let _ = std::fs::remove_file(destination);
+        let msg = msg_stderr.trim();
         return Err(if msg.is_empty() {
-            format!("ffmpeg a échoué (code {:?})", sortie.status.code())
+            format!("ffmpeg a échoué (code {:?})", statut.code())
         } else {
             format!("ffmpeg : {msg}")
         });
     }
-    sur_progres(1.0);
+    let taille_finale = std::fs::metadata(destination).map(|m| m.len()).unwrap_or(0);
+    sur_avancement(AvancementExport {
+        etape: EtapeExport::Termine,
+        progression: Some(1.0),
+        duree_traitee_sec: trames_lues as f64 / fs as f64,
+        duree_totale_sec: duree_totale.max(trames_lues as f64 / fs as f64),
+        octets_ecrits: taille_finale,
+        vitesse_x: (trames_lues as f64 / fs as f64 / debut.elapsed().as_secs_f64().max(0.01)) as f32,
+        est_video,
+    });
     Ok(())
 }
 
@@ -485,6 +695,13 @@ mod tests {
             let dec_f = DecodeurAudio::ouvrir(&dst_flac).expect("FLAC relu par DecodeurAudio");
             assert_eq!(dec_f.infos().codec, "FLAC");
         }
+
+        // 3. Annulation immédiate : ne doit laisser aucun fichier partiel sur disque
+        let dst_annule = dir.join("annule.wav");
+        let annule_vrai = AtomicBool::new(true);
+        let res_annule = exporter_piste_detaille(&src, &dst_annule, &opts, &annule_vrai, |_| {});
+        assert!(res_annule.is_err());
+        assert!(!dst_annule.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

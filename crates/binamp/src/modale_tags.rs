@@ -5,8 +5,8 @@ use binamp_biblio::{
     ecrire_tags, formater_duree, scanner_metadonnees, EditionTags, MetadonneesCompletes, Piste,
 };
 use binamp_visuel::{
-    bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, rect, texte, tronquer, ModeTheme,
-    StyleTheme, ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, peindre_logo_binamp, rect, texte,
+    tronquer, ModeTheme, StyleTheme, ThemeBinamp, Zone,
 };
 use std::path::PathBuf;
 use toile::{Couleur, Image, Toile};
@@ -471,8 +471,155 @@ pub fn peindre_modale_tags(
     geo
 }
 
-/// Peint la modale d'aide raccourcis clavier (`?`) avec ombre portée.
+/// Peint le contenu complet de la fenêtre dédiée « À propos de Binamp » (identité, version,
+/// état du moteur audio/ffmpeg et fiche complète des raccourcis clavier & gestes).
 #[allow(clippy::too_many_arguments)]
+pub fn peindre_fenetre_apropos(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    zone: Zone,
+    ffmpeg_present: bool,
+    backend_audio: &str,
+    densite: f32,
+) {
+    let ri = zone.retrait(16.0);
+    if ri.l < 220.0 || ri.h < 200.0 {
+        return;
+    }
+
+    // Carte d'identité Binamp (logo, version, sous-titre, état moteur & ffmpeg)
+    let z_id = Zone::new(ri.x, ri.y, ri.l, 74.0);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z_id,
+        theme.surface_ecran.alpha(if theme.full_theme_actif() { 0.78 } else { 1.0 }),
+        theme.bord_fort,
+        1.0,
+        theme.rayon_bouton.min(10.0),
+    );
+    peindre_logo_binamp(img, rep, theme, Zone::new(z_id.x + 14.0, z_id.y + 15.0, 44.0, 32.0));
+    let x_txt = z_id.x + 70.0;
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("BINAMP  v{}", env!("CARGO_PKG_VERSION")),
+        &theme.police_mono,
+        14.0,
+        700.0,
+        x_txt,
+        z_id.y + 11.0,
+        theme.texte,
+        densite,
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        "Lecteur audio & convertisseur natif GPU (BVue) · Thèmes, racks FX et visualisations",
+        &theme.police_sans,
+        9.6,
+        500.0,
+        x_txt,
+        z_id.y + 32.0,
+        theme.texte_secondaire,
+        densite,
+    );
+    let statut_moteur = format!(
+        "Sortie : {}  ·  Convertisseur : {}",
+        if backend_audio.is_empty() { "Native" } else { backend_audio },
+        if ffmpeg_present {
+            "WAV natif + ffmpeg (FLAC, AIFF, MP3, OGG, OPUS, M4A & vidéo)"
+        } else {
+            "WAV 16/24 bits natif (installez ffmpeg pour FLAC/MP3/vidéo)"
+        }
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        &tronquer(&statut_moteur, 78),
+        &theme.police_mono,
+        8.2,
+        500.0,
+        x_txt,
+        z_id.y + 51.0,
+        theme.accent,
+        densite,
+    );
+
+    let mut cy = z_id.bas() + 14.0;
+    texte(
+        toile,
+        img,
+        rep,
+        "[ RACCOURCIS CLAVIER & GESTES ]",
+        &theme.police_mono,
+        9.2,
+        700.0,
+        ri.x,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 18.0;
+
+    let lignes_aide = [
+        ("LOGO BINAMP", "Ouvrir le menu d'application (Enregistrer sous, Paramètres, À propos)"),
+        ("DISQUE / BOBINES", "Glisser : avancer / reculer · Retenir : pause douce · Clic droit : Décoration"),
+        ("ESPACE · ← / →", "Lecture / Pause · Reculer / Avancer de 5 secondes"),
+        ("↑ / ↓ · N / P", "Volume ±5 % · Piste suivante / précédente"),
+        ("M · S · R", "Muet · Aléatoire · Répétition (Off / Liste / Piste)"),
+        ("V · C · L", "Visualisation suivante · Palette · Mode léger / complet"),
+        ("CLIC DROIT / 2×CLIC", "Options Visualisation (Showcase, favoris) · Plein écran"),
+        ("1 · 2 · 3 · 4", "Afficher / masquer Visu, Rack FX, Playlist, Paramètres"),
+        ("CTRL+O · CTRL+S", "Ouvrir fichiers · Enregistrer .playlist"),
+        ("CTRL+MAJ+S", "Enregistrer sous / Convertir audio ou extraire l'audio d'une vidéo"),
+        ("CTRL+F · Q · SUPPR", "Filtrer la playlist · Mettre en file · Retirer piste"),
+        ("CLIC TITRE · I / T", "Ouvrir Infos & Tags média · Double-clic fader EQ = 0 dB"),
+        ("ÉCHAP", "Fermer menu contextuel ou modale active"),
+    ];
+
+    for (touche, desc) in lignes_aide {
+        if cy + 16.0 > ri.bas() {
+            break;
+        }
+        texte(
+            toile,
+            img,
+            rep,
+            touche,
+            &theme.police_mono,
+            8.8,
+            700.0,
+            ri.x,
+            cy,
+            theme.accent,
+            densite,
+        );
+        texte(
+            toile,
+            img,
+            rep,
+            desc,
+            &theme.police_sans,
+            10.2,
+            500.0,
+            ri.x + 136.0,
+            cy - 1.0,
+            theme.texte_secondaire,
+            densite,
+        );
+        cy += 22.0;
+    }
+}
+
+/// Peint la modale d'aide raccourcis clavier (`?`) avec ombre portée.
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn peindre_modale_aide(
     toile: &mut Toile,
     img: &mut Image,

@@ -8,7 +8,7 @@ use crate::reglages::{PanneauContenu, PresetEqPerso, ZoneAncrage};
 use binamp_audio::PrereglageEq;
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, rect, texte, texte_centre,
-    tronquer, FichierDeco, ModeFormeOnde, ModeTheme, StyleCassette, StyleDisque,
+    texte_droite, tronquer, FichierDeco, ModeFormeOnde, ModeTheme, StyleCassette, StyleDisque,
     StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
 };
 use std::path::PathBuf;
@@ -41,6 +41,10 @@ pub enum MenuContextuel {
         ancre: [f32; 2],
         panneau: PanneauContenu,
         est_detache: bool,
+    },
+    /// Menu système d'application au clic sur le logo BINAMP dans la barre supérieure.
+    MenuApp {
+        ancre: [f32; 2],
     },
 }
 
@@ -117,6 +121,13 @@ pub enum ActionMenuContextuel {
     DockPlacer { panneau: PanneauContenu, zone: ZoneAncrage, en_haut: bool },
     DockDetacher(PanneauContenu),
     DockMasquer(PanneauContenu),
+    // Menu système d'application (logo BINAMP)
+    AppOuvrirFichiers,
+    AppEnregistrerSous,
+    AppExporterPlaylist,
+    AppParametres,
+    AppAPropos,
+    AppQuitter,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -224,7 +235,141 @@ pub fn peindre_menu_contextuel(
             survol,
             densite,
         ),
+        MenuContextuel::MenuApp { ancre } => {
+            peindre_menu_app(toile, img, rep, theme, ecran, *ancre, survol, densite)
+        }
     }
+}
+
+/// Peint le menu système d'application ouvert par clic sur le logo BINAMP en haut de la fenêtre.
+#[allow(clippy::too_many_arguments)]
+fn peindre_menu_app(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    ancre: [f32; 2],
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieMenuContextuel {
+    enum EntreeMenuApp {
+        Action(&'static str, &'static str, ActionMenuContextuel),
+        Separateur,
+    }
+    let entrees = [
+        EntreeMenuApp::Action(
+            "Ouvrir des fichiers…",
+            "Ctrl+O",
+            ActionMenuContextuel::AppOuvrirFichiers,
+        ),
+        EntreeMenuApp::Action(
+            "Enregistrer sous / Convertir…",
+            "Ctrl+Maj+S",
+            ActionMenuContextuel::AppEnregistrerSous,
+        ),
+        EntreeMenuApp::Action(
+            "Exporter la playlist…",
+            "",
+            ActionMenuContextuel::AppExporterPlaylist,
+        ),
+        EntreeMenuApp::Separateur,
+        EntreeMenuApp::Action("Paramètres", "4", ActionMenuContextuel::AppParametres),
+        EntreeMenuApp::Action("À propos de Binamp", "?", ActionMenuContextuel::AppAPropos),
+        EntreeMenuApp::Separateur,
+        EntreeMenuApp::Action("Quitter Binamp", "Ctrl+Q", ActionMenuContextuel::AppQuitter),
+    ];
+
+    let nb_actions = 6_f32;
+    let nb_sep = 2_f32;
+    let mw = 278.0_f32;
+    let mh = 34.0 + nb_actions * 26.0 + nb_sep * 9.0 + 12.0;
+    let titre = if theme.style == StyleTheme::Papier {
+        format!("Binamp · v{}", env!("CARGO_PKG_VERSION"))
+    } else {
+        format!("[ BINAMP · v{} ]", env!("CARGO_PKG_VERSION"))
+    };
+    let (boite, fermer, mut cy) = cadre_menu(
+        toile, img, rep, theme, ecran, ancre, mw, mh, &titre, survol, densite,
+    );
+    let mut geo = GeometrieMenuContextuel {
+        boite,
+        fermer,
+        ..Default::default()
+    };
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let x0 = boite.x + 8.0;
+    let w_btn = (boite.l - 16.0).max(60.0);
+
+    for e in entrees {
+        match e {
+            EntreeMenuApp::Separateur => {
+                ligne(img, rep, x0 + 2.0, cy + 3.0, x0 + w_btn - 2.0, cy + 3.0, theme.bord, 1.0);
+                cy += 9.0;
+            }
+            EntreeMenuApp::Action(libelle, racc, act) => {
+                let zr = Zone::new(x0, cy, w_btn, 23.0);
+                let s = sur(zr);
+                let fond = if s {
+                    theme.bouton_survol
+                } else {
+                    theme.bouton_fond
+                };
+                let encre = if s {
+                    theme.bouton_texte_survol
+                } else {
+                    theme.texte
+                };
+                let encre_racc = if s {
+                    theme.bouton_texte_survol.alpha(0.82)
+                } else {
+                    theme.texte_discret
+                };
+                cadre_theme(
+                    img,
+                    rep,
+                    theme,
+                    zr,
+                    fond,
+                    if s { theme.accent } else { theme.bord },
+                    1.0,
+                    theme.rayon_bouton.min(6.0),
+                );
+                texte(
+                    toile,
+                    img,
+                    rep,
+                    libelle,
+                    &theme.police_sans,
+                    9.8,
+                    if s { 600.0 } else { 500.0 },
+                    zr.x + 8.0,
+                    zr.y + 5.0,
+                    encre,
+                    densite,
+                );
+                if !racc.is_empty() {
+                    texte_droite(
+                        toile,
+                        img,
+                        rep,
+                        racc,
+                        &theme.police_mono,
+                        8.0,
+                        600.0,
+                        Zone::new(zr.x, zr.y + 6.0, zr.l, 12.0),
+                        8.0,
+                        encre_racc,
+                        densite,
+                    );
+                }
+                geo.dock_actions.push((zr, act));
+                cy += 26.0;
+            }
+        }
+    }
+
+    geo
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1228,7 +1373,7 @@ pub fn clic_menu_contextuel(
             }
             ActionMenuContextuel::Aucune
         }
-        MenuContextuel::PanneauDock { .. } => {
+        MenuContextuel::PanneauDock { .. } | MenuContextuel::MenuApp { .. } => {
             for (zr, act) in &geo.dock_actions {
                 if zr.contient(x, y) {
                     return act.clone();

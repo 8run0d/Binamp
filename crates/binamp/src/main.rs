@@ -139,6 +139,17 @@ fn main() {
             "--catalogue-themes" => {
                 opts.mode_catalogue_themes_seul = true;
             }
+            "--fenetre-export" => {
+                opts.ouvrir_export = true;
+                opts.mode_export_seul = true;
+            }
+            "--fenetre-apropos" => {
+                opts.ouvrir_aide = true;
+                opts.mode_apropos_seul = true;
+            }
+            "--menu-app" => {
+                opts.ouvrir_menu_app = true;
+            }
             "--info-theme" => {
                 opts.ouvrir_parametres = true;
                 opts.onglet_params_initial = 0;
