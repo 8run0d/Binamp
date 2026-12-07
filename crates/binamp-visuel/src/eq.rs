@@ -6,6 +6,7 @@ use crate::dessin::{
     texte_centre, texte_droite, tronquer, Zone,
 };
 use crate::hifi_pbr::{peindre_sprite_teinte, JeuSpritesHifi};
+use crate::kinetik::{encre_contour_kinetik, encre_sur_aplat};
 use crate::metal::peindre_ecran_verre_hifi;
 use crate::theme::{
     melanger, BudgetGraphique, DispositionEq, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
@@ -843,6 +844,72 @@ fn peindre_fader(
     let norm = ((db + 12.0) / 24.0).clamp(0.0, 1.0);
     let mid_y = rail.y + rail.h * 0.5;
     let curseur_y = rail.bas() - norm * rail.h;
+
+    if theme.style == StyleTheme::Kinetik {
+        // Faders EQ en colonnes-pilules polychromes façon Okazz avec tête disque contrastée
+        let pal = theme.couleurs_kinetik();
+        let c_encre = encre_contour_kinetik(theme);
+        let idx_col = etiquette.bytes().fold(0usize, |acc, b| acc.wrapping_add(b as usize)) % 4;
+        let col_bande = if est_preampli { pal[0] } else { pal[idx_col] };
+        let pw = (z.l * 0.44).clamp(6.0, 13.0);
+        let z_tube = Zone::new(cx - pw * 0.5, rail.y, pw, rail.h);
+        cadre_arrondi(img, rep, z_tube, theme.surface_ecran, c_encre.alpha(0.75), 1.4, pw * 0.5);
+        // Remplissage depuis le bas jusqu'à curseur_y
+        let h_remp = (z_tube.bas() - curseur_y).clamp(0.0, z_tube.h);
+        if h_remp > 2.0 {
+            let z_remp = Zone::new(z_tube.x + 1.5, curseur_y, (z_tube.l - 3.0).max(2.0), h_remp);
+            rect_arrondi(
+                img,
+                rep,
+                z_remp,
+                if actif { col_bande } else { theme.texte_discret.alpha(0.45) },
+                (z_remp.l * 0.5).min(h_remp * 0.5),
+            );
+        }
+        // Repère 0 dB
+        ligne(img, rep, z_tube.x - 3.0, mid_y, z_tube.droite() + 3.0, mid_y, c_encre.alpha(0.4), 1.0);
+        // Pastille tête de fader
+        let r_tete = (pw * 0.62).clamp(4.5, 8.2);
+        img.disque(Disque::plein([cx, curseur_y], r_tete + 1.6, c_encre, rep), Melange::Normal);
+        img.disque(
+            Disque::plein([cx, curseur_y], r_tete, if survole { pal[1] } else { col_bande }, rep),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein([cx, curseur_y], r_tete * 0.34, encre_sur_aplat(col_bande), rep),
+            Melange::Normal,
+        );
+        if afficher_valeur {
+            let v_txt = if db.abs() < 0.05 { "0".to_string() } else { format!("{db:+.0}") };
+            texte_centre(
+                toile,
+                img,
+                rep,
+                &v_txt,
+                &theme.police_mono,
+                7.6,
+                700.0,
+                Zone::new(cx - col_w * 0.5, z.y - 12.0, col_w, 11.0),
+                if survole { col_bande } else { theme.texte_secondaire },
+                densite,
+            );
+        }
+        if afficher_etiquette {
+            texte_centre(
+                toile,
+                img,
+                rep,
+                etiquette,
+                &theme.police_mono,
+                7.6,
+                700.0,
+                Zone::new(cx - col_w * 0.5, z.bas() + 2.0, col_w, 11.0),
+                theme.texte_discret,
+                densite,
+            );
+        }
+        return;
+    }
 
     if theme.style == StyleTheme::Hifi {
         // Vrai fader linéaire hi-fi : graduations gravées au laser, fente fraisée noire et capuchon alu 3D concave

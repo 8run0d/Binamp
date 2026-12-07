@@ -19,6 +19,7 @@ pub mod effets;
 pub mod eq;
 pub mod fx_fichier;
 pub mod hifi_pbr;
+pub mod kinetik;
 pub mod lecteur_vertical;
 pub mod metal;
 pub mod papier;
@@ -89,8 +90,8 @@ pub use theme::{
     CommandeTransport, DispositionCompresseur, DispositionEq, DispositionPlaylist,
     DispositionStereo, DispositionTonalite, DispositionTransport, DispositionTransportPerso,
     DispositionVisu, FichierTheme, ModeTheme, ModuleSkin, ModulesTheme, PaletteClimatTheme,
-    PalettePiste, StyleTheme, ThemeBinamp, ACCENTS_HIFI, ACCENTS_PAPIER, ACCENTS_PROPOSES,
-    EXTENSION_THEME, INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
+    PaletteKinetik, PalettePiste, StyleTheme, ThemeBinamp, ACCENTS_HIFI, ACCENTS_KINETIK,
+    ACCENTS_PAPIER, ACCENTS_PROPOSES, EXTENSION_THEME, INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{

@@ -17,8 +17,8 @@ use binamp_audio::{trouver_ffmpeg, PreferenceDecodeur};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, entete_modale, ligne, lueur_rect, ombre_portee_theme,
     peindre_corps_bouton_hifi, rect, rect_theme, texte, texte_centre, tronquer, BudgetGraphique,
-    FichierDeco, FichierVisu, ModeTheme, StyleCassette, StyleDisque, StyleLecteurVertical,
-    StyleTheme, ThemeBinamp, TypeDecoration, Zone,
+    FichierDeco, FichierVisu, ModeTheme, PaletteKinetik, StyleCassette, StyleDisque,
+    StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
 };
 use std::path::PathBuf;
 use toile::{Couleur, Disque, Image, Melange, Toile};
@@ -104,8 +104,9 @@ pub struct GeometrieParametres {
     pub barre_teinte: Zone,
     pub bouton_glow_off: Zone,
     pub barre_glow: Zone,
-    // Réglages spécifiques au thème Papier
+    // Réglages spécifiques au thème Papier et Kinétik
     pub barre_grain_papier: Zone,
+    pub boutons_palette_kinetik: [(Zone, PaletteKinetik); 3],
     // Décoration indépendante (.binampdeco) + finitions
     pub boutons_deco: [(Zone, TypeDecoration); 6],
     pub bouton_importer_deco: Zone,
@@ -848,6 +849,26 @@ fn peindre_mini_lecteur_theme(
                 rep,
                 Zone::new(zv.x + 2.0, zv.y + 2.0, (vw - 4.0).max(2.0), (vh * 0.36).max(2.0)),
                 acc,
+            );
+        }
+        StyleTheme::Kinetik => {
+            let pal = PaletteKinetik::PopGalerie.quatuor(entree.fichier.mode_defaut);
+            img.disque(
+                Disque::plein([cx_p + 1.0, cy_p + 1.0], r_plat, c_txt.alpha(0.65), rep),
+                Melange::Normal,
+            );
+            img.disque(Disque::plein([cx_p, cy_p], r_plat, pal[0], rep), Melange::Normal);
+            img.disque(
+                Disque::plein([cx_p, cy_p], (r_plat * 0.55).max(2.0), pal[1], rep),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([cx_p + r_plat * 1.15, cy_p - r_plat * 0.45], (r_plat * 0.34).max(1.5), pal[2], rep),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([cx_p + r_plat * 1.15, cy_p + r_plat * 0.45], (r_plat * 0.34).max(1.5), pal[3], rep),
+                Melange::Normal,
             );
         }
         StyleTheme::Classique => {
@@ -2389,6 +2410,7 @@ fn peindre_onglet_apparence(
 
     // 2. Commandes d'apparence propres au thème actif
     let est_papier = reglages.style_theme == StyleTheme::Papier;
+    let est_kinetik = reglages.style_theme == StyleTheme::Kinetik;
     let nom_theme_court = reglages
         .theme_perso
         .as_ref()
@@ -2412,6 +2434,8 @@ fn peindre_onglet_apparence(
     );
     let lbl_droite = if est_papier {
         format!("TEXTURE PAPIER · {pct_grain}%")
+    } else if est_kinetik {
+        format!("PALETTE KINÉTIK · {}", reglages.palette_kinetik.etiquette())
     } else {
         format!("LUEUR · {pct_glow}%")
     };
@@ -2513,6 +2537,41 @@ fn peindre_onglet_apparence(
             },
             densite,
         );
+    } else if est_kinetik {
+        let gap_pk = 4.0;
+        let bw_pk = ((w_d - 2.0 * gap_pk) / 3.0).floor().max(48.0);
+        for (i, pk) in PaletteKinetik::TOUTES.into_iter().enumerate() {
+            let zp = Zone::new(x_d + i as f32 * (bw_pk + gap_pk), cy, bw_pk, 23.0);
+            let actif_pk = reglages.palette_kinetik == pk;
+            let lbl_pk = match pk {
+                PaletteKinetik::PopGalerie => "POP",
+                PaletteKinetik::NeonShibuya => "SHIBUYA",
+                PaletteKinetik::CubisteGouache => "GOUACHE",
+            };
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                zp,
+                lbl_pk,
+                actif_pk,
+                sur(zp),
+                true,
+                7.6,
+                densite,
+            );
+            // 4 micro-pastilles de la sous-palette en bordure basse du bouton
+            let q = pk.quatuor(reglages.mode_theme);
+            let x0_sw = zp.x + (zp.l - 22.0) * 0.5;
+            for (k, c_sw) in q.into_iter().enumerate() {
+                img.disque(
+                    Disque::plein([x0_sw + 2.5 + k as f32 * 5.8, zp.bas() - 3.0], 2.0, c_sw, rep),
+                    Melange::Normal,
+                );
+            }
+            geo.boutons_palette_kinetik[i] = (zp, pk);
+        }
     } else {
         geo.bouton_glow_off = Zone::new(x_d, cy, 38.0, 23.0);
         bouton_texte(

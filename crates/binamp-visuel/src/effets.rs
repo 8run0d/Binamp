@@ -6,6 +6,7 @@ use crate::dessin::{
     cadre, cadre_arrondi, ligne, lueur_rect, onglet_minimal, rect, texte, texte_centre, Zone,
 };
 use crate::hifi_pbr::{peindre_sprite, peindre_sprite_teinte, JeuSpritesHifi};
+use crate::kinetik::peindre_potard_kinetik;
 use crate::theme::{
     DispositionCompresseur, DispositionStereo, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
 };
@@ -71,6 +72,25 @@ fn peindre_potentiometre(
     densite: f32,
 ) {
     if z.l < 30.0 || z.h < 38.0 {
+        return;
+    }
+    if theme.style == StyleTheme::Kinetik {
+        let pal = theme.couleurs_kinetik();
+        let idx = nom.bytes().fold(0usize, |a, b| a.wrapping_add(b as usize)) % 4;
+        peindre_potard_kinetik(
+            toile,
+            img,
+            rep,
+            theme,
+            z,
+            norm,
+            nom,
+            valeur,
+            pal[idx],
+            actif,
+            survol,
+            densite,
+        );
         return;
     }
     let clair = theme.mode == ModeTheme::Clair;

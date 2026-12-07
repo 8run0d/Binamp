@@ -92,6 +92,7 @@ impl TypeDecoration {
             StyleTheme::Classique => Self::Disque,
             StyleTheme::Papier => Self::Cassette,
             StyleTheme::Hifi => Self::ImageFixe,
+            StyleTheme::Kinetik => Self::Disque,
         }
     }
 }

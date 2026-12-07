@@ -10,22 +10,26 @@ use toile::Couleur;
 /// - `Papier` (« Papier ») : papier chaud façon pochette 70s/80s, coins arrondis organiques, encre anthracite/crème et zéro néon.
 /// - `Hifi` (« Hi-Fi ») : hyper-réalisme matériel en aluminium brossé anodisé, visserie discrète, boutons usinés,
 ///   lecteur CD vertical métallique, écran tactile Marantz, faders motorisés, knobs rotatifs et téléviseur UHD.
+/// - `Kinetik` (« Kinétik ») : collage géométrique inspiré d'Okazz et du cubisme (Picasso), couleurs franches,
+///   constellation asymétrique autour d'un œil-Play central, volume vertical sculptural et animations élastiques.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StyleTheme {
     #[default]
     Classique,
     Papier,
     Hifi,
+    Kinetik,
 }
 
 impl StyleTheme {
-    pub const TOUS: [Self; 3] = [Self::Classique, Self::Papier, Self::Hifi];
+    pub const TOUS: [Self; 4] = [Self::Classique, Self::Papier, Self::Hifi, Self::Kinetik];
 
     pub fn etiquette(self) -> &'static str {
         match self {
             Self::Classique => "BINAMP CLASSIQUE",
             Self::Papier => "PAPIER",
             Self::Hifi => "HI-FI",
+            Self::Kinetik => "KINÉTIK",
         }
     }
 
@@ -34,6 +38,7 @@ impl StyleTheme {
             Self::Classique => "Binamp Classique",
             Self::Papier => "Papier",
             Self::Hifi => "Hi-Fi",
+            Self::Kinetik => "Kinétik",
         }
     }
 
@@ -47,12 +52,18 @@ impl StyleTheme {
         self == Self::Hifi
     }
 
+    #[inline]
+    pub fn est_kinetik(self) -> bool {
+        self == Self::Kinetik
+    }
+
     /// Climat naturel proposé à l'activation du thème.
     pub fn mode_defaut(self) -> ModeTheme {
         match self {
             Self::Classique => ModeTheme::Sombre,
             Self::Papier => ModeTheme::Clair,
             Self::Hifi => ModeTheme::Sombre,
+            Self::Kinetik => ModeTheme::Sombre,
         }
     }
 
@@ -62,6 +73,7 @@ impl StyleTheme {
             Self::Classique => ACCENTS_PROPOSES,
             Self::Papier => ACCENTS_PAPIER,
             Self::Hifi => ACCENTS_HIFI,
+            Self::Kinetik => ACCENTS_KINETIK,
         }
     }
 
@@ -71,6 +83,81 @@ impl StyleTheme {
             Self::Classique => ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT],
             Self::Papier => ACCENTS_PAPIER[0],
             Self::Hifi => ACCENTS_HIFI[0],
+            Self::Kinetik => ACCENTS_KINETIK[0],
+        }
+    }
+}
+
+/// Trois sous-palettes polychromes du thème **Kinétik**, sélectionnables dans `Paramètres → Apparence`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PaletteKinetik {
+    /// Sérigraphie Picasso × Okazz : jaune solaire, corail vermilion, bleu cobalt et vert menthe sur encre / crème.
+    #[default]
+    PopGalerie,
+    /// Pop-anime p5.js : rose électrique, cyan vif, jaune citron et violet sur nuit bleutée / blanc pur.
+    NeonShibuya,
+    /// Gouache d'atelier cubiste : ocre, terre cuite, outremer et vert sauge sur ardoise / lin.
+    CubisteGouache,
+}
+
+impl PaletteKinetik {
+    pub const TOUTES: [Self; 3] = [Self::PopGalerie, Self::NeonShibuya, Self::CubisteGouache];
+
+    pub fn etiquette(self) -> &'static str {
+        match self {
+            Self::PopGalerie => "POP GALERIE",
+            Self::NeonShibuya => "NÉON SHIBUYA",
+            Self::CubisteGouache => "CUBISTE GOUACHE",
+        }
+    }
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Self::PopGalerie => "Pop Galerie",
+            Self::NeonShibuya => "Néon Shibuya",
+            Self::CubisteGouache => "Cubiste Gouache",
+        }
+    }
+
+    /// Quatre couleurs franches `[c1, c2, c3, c4]` adaptées au mode Sombre ou Clair.
+    pub fn quatuor(self, mode: ModeTheme) -> [Couleur; 4] {
+        match (self, mode) {
+            (Self::PopGalerie, ModeTheme::Sombre) => [
+                Couleur([255, 212, 42, 255]),
+                Couleur([242, 76, 61, 255]),
+                Couleur([54, 126, 248, 255]),
+                Couleur([46, 204, 148, 255]),
+            ],
+            (Self::PopGalerie, ModeTheme::Clair) => [
+                Couleur([255, 204, 24, 255]),
+                Couleur([236, 68, 54, 255]),
+                Couleur([34, 98, 228, 255]),
+                Couleur([34, 186, 132, 255]),
+            ],
+            (Self::NeonShibuya, ModeTheme::Sombre) => [
+                Couleur([255, 68, 168, 255]),
+                Couleur([0, 224, 255, 255]),
+                Couleur([255, 234, 48, 255]),
+                Couleur([148, 102, 255, 255]),
+            ],
+            (Self::NeonShibuya, ModeTheme::Clair) => [
+                Couleur([242, 48, 148, 255]),
+                Couleur([0, 178, 224, 255]),
+                Couleur([255, 210, 20, 255]),
+                Couleur([118, 72, 240, 255]),
+            ],
+            (Self::CubisteGouache, ModeTheme::Sombre) => [
+                Couleur([232, 168, 56, 255]),
+                Couleur([204, 88, 62, 255]),
+                Couleur([68, 114, 192, 255]),
+                Couleur([108, 164, 124, 255]),
+            ],
+            (Self::CubisteGouache, ModeTheme::Clair) => [
+                Couleur([224, 156, 44, 255]),
+                Couleur([198, 78, 54, 255]),
+                Couleur([48, 90, 166, 255]),
+                Couleur([92, 150, 110, 255]),
+            ],
         }
     }
 }
@@ -247,6 +334,40 @@ pub const ACCENTS_HIFI: &[AccentPreset] = &[
     },
 ];
 
+/// Six couleurs d'accent franches du thème Kinétik (Okazz × Picasso).
+pub const ACCENTS_KINETIK: &[AccentPreset] = &[
+    AccentPreset {
+        nom: "Jaune Solaire",
+        sombre: [255, 212, 42],
+        clair: [232, 174, 12],
+    },
+    AccentPreset {
+        nom: "Corail Vermilion",
+        sombre: [242, 76, 61],
+        clair: [224, 60, 46],
+    },
+    AccentPreset {
+        nom: "Bleu Cobalt",
+        sombre: [54, 126, 248],
+        clair: [34, 98, 228],
+    },
+    AccentPreset {
+        nom: "Vert Menthe",
+        sombre: [46, 204, 148],
+        clair: [26, 168, 118],
+    },
+    AccentPreset {
+        nom: "Rose Shibuya",
+        sombre: [255, 68, 168],
+        clair: [228, 40, 138],
+    },
+    AccentPreset {
+        nom: "Cyan Électrique",
+        sombre: [0, 224, 255],
+        clair: [0, 164, 212],
+    },
+];
+
 /// Module de l'interface pouvant recevoir un habillage et une disposition propres dans un thème.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModuleSkin {
@@ -279,6 +400,7 @@ pub enum DispositionTransport {
     #[default]
     Standard,
     MarantzCd70,
+    KinetikPicasso,
 }
 
 /// Configuration déclarative des emplacements de commandes du transport.
@@ -348,6 +470,31 @@ impl DispositionTransportPerso {
             ouvrir_a_droite: true,
             ecran_pixel_led: true,
             afficher_deco: false,
+        }
+    }
+
+    /// Disposition éclatée façon Picasso × Okazz : constellation asymétrique autour d'un grand œil-Play central,
+    /// collage génératif à gauche et colonne de volume verticale sculpturale en marge droite.
+    pub fn kinetik_picasso() -> Self {
+        Self {
+            mode: DispositionTransport::KinetikPicasso,
+            commandes_gauche: vec![
+                CommandeTransport::Precedent,
+                CommandeTransport::Aleatoire,
+                CommandeTransport::Repeter,
+            ],
+            commandes_droite: vec![
+                CommandeTransport::PlayPause,
+                CommandeTransport::Suivant,
+                CommandeTransport::Stop,
+                CommandeTransport::Infos,
+                CommandeTransport::Ouvrir,
+            ],
+            volume_a_gauche: false,
+            pan_sous_droite: false,
+            ouvrir_a_droite: true,
+            ecran_pixel_led: false,
+            afficher_deco: true,
         }
     }
 }
@@ -428,6 +575,15 @@ impl ModulesTheme {
                 tonalite: Some(DispositionTonalite::Rack500),
                 visualisation: Some(DispositionVisu::TeleUhd),
             },
+            StyleTheme::Kinetik => Self {
+                transport: Some(DispositionTransportPerso::kinetik_picasso()),
+                playlist: Some(DispositionPlaylist::Standard),
+                egaliseur: Some(DispositionEq::Standard),
+                compresseur: Some(DispositionCompresseur::Standard),
+                stereo: Some(DispositionStereo::Standard),
+                tonalite: Some(DispositionTonalite::Standard),
+                visualisation: Some(DispositionVisu::Standard),
+            },
             StyleTheme::Classique | StyleTheme::Papier => Self {
                 transport: Some(DispositionTransportPerso::standard()),
                 playlist: Some(DispositionPlaylist::Standard),
@@ -489,6 +645,8 @@ pub struct ThemeBinamp {
     pub modules: ModulesTheme,
     /// Palette extraite de la piste en cours lorsque la décoration `FullTheme` est active.
     pub palette_full_theme: Option<PalettePiste>,
+    /// Sous-palette polychrome active lorsque `style == StyleTheme::Kinetik`.
+    pub palette_kinetik: PaletteKinetik,
     pub police_sans: String,
     pub police_mono: String,
 }
@@ -802,6 +960,16 @@ impl ThemeBinamp {
 
         let luma_accent = 0.299 * ar as f32 + 0.587 * ag as f32 + 0.114 * ab as f32;
 
+        if style == StyleTheme::Kinetik {
+            return Self::construire_kinetik(
+                PaletteKinetik::PopGalerie,
+                mode,
+                budget,
+                accent_sombre,
+                accent_clair,
+            );
+        }
+
         if style == StyleTheme::Hifi {
             let texte_sur_accent = if luma_accent > 152.0 {
                 Couleur([14, 16, 20, 255])
@@ -838,6 +1006,7 @@ impl ThemeBinamp {
                     glow_accent: 0.30,
                     modules: ModulesTheme::complet_pour_style(style),
                     palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -870,6 +1039,7 @@ impl ThemeBinamp {
                     glow_accent: 0.26,
                     modules: ModulesTheme::complet_pour_style(style),
                     palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -913,6 +1083,7 @@ impl ThemeBinamp {
                     glow_accent: 0.0,
                     modules: ModulesTheme::complet_pour_style(style),
                     palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -945,6 +1116,7 @@ impl ThemeBinamp {
                     glow_accent: 0.0,
                     modules: ModulesTheme::complet_pour_style(style),
                     palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -991,6 +1163,7 @@ impl ThemeBinamp {
                 glow_accent: 0.55,
                 modules: ModulesTheme::complet_pour_style(style),
                 palette_full_theme: None,
+                palette_kinetik: PaletteKinetik::default(),
                 police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                 police_mono: "DejaVu Sans Mono, monospace".into(),
             },
@@ -1028,6 +1201,7 @@ impl ThemeBinamp {
                 glow_accent: 0.55,
                 modules: ModulesTheme::complet_pour_style(style),
                 palette_full_theme: None,
+                palette_kinetik: PaletteKinetik::default(),
                 police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                 police_mono: "DejaVu Sans Mono, monospace".into(),
             },
@@ -1065,6 +1239,206 @@ impl ThemeBinamp {
         .avec_glow(self.glow_accent);
     }
 
+    /// Construit le thème **Kinétik** pour la sous-palette choisie (`PopGalerie`, `NeonShibuya`, `CubisteGouache`).
+    pub fn construire_kinetik(
+        palette_kinetik: PaletteKinetik,
+        mode: ModeTheme,
+        budget: BudgetGraphique,
+        accent_sombre: [u8; 3],
+        accent_clair: [u8; 3],
+    ) -> Self {
+        let [ar, ag, ab] = match mode {
+            ModeTheme::Sombre => accent_sombre,
+            ModeTheme::Clair => accent_clair,
+        };
+        let accent = Couleur([ar, ag, ab, 255]);
+        let accent_vif = match mode {
+            ModeTheme::Sombre => Couleur([
+                ar.saturating_add(24),
+                ag.saturating_add(24),
+                ab.saturating_add(24),
+                255,
+            ]),
+            ModeTheme::Clair => Couleur([
+                ar.saturating_sub(18),
+                ag.saturating_sub(18),
+                ab.saturating_sub(18),
+                255,
+            ]),
+        };
+        let luma_accent = 0.299 * ar as f32 + 0.587 * ag as f32 + 0.114 * ab as f32;
+        let texte_sur_accent = if luma_accent > 142.0 {
+            Couleur([16, 17, 22, 255])
+        } else {
+            Couleur([252, 250, 246, 255])
+        };
+
+        let (fond, surface, surface_haute, surface_ecran, bord, bord_fort, texte, texte_sec, texte_disc, grille, ombre) =
+            match (palette_kinetik, mode) {
+                (PaletteKinetik::PopGalerie, ModeTheme::Sombre) => (
+                    Couleur([17, 18, 24, 255]),
+                    Couleur([26, 28, 38, 255]),
+                    Couleur([36, 39, 52, 255]),
+                    Couleur([12, 13, 19, 255]),
+                    Couleur([78, 82, 98, 255]),
+                    Couleur([238, 234, 224, 255]),
+                    Couleur([246, 243, 234, 255]),
+                    Couleur([186, 184, 178, 255]),
+                    Couleur([126, 128, 138, 255]),
+                    Couleur([46, 50, 66, 255]),
+                    Couleur([4, 5, 10, 225]),
+                ),
+                (PaletteKinetik::PopGalerie, ModeTheme::Clair) => (
+                    Couleur([245, 239, 226, 255]),
+                    Couleur([254, 251, 243, 255]),
+                    Couleur([236, 229, 214, 255]),
+                    Couleur([250, 246, 236, 255]),
+                    Couleur([36, 36, 44, 255]),
+                    Couleur([18, 18, 24, 255]),
+                    Couleur([18, 18, 24, 255]),
+                    Couleur([62, 62, 72, 255]),
+                    Couleur([104, 102, 110, 255]),
+                    Couleur([210, 202, 186, 255]),
+                    Couleur([18, 18, 24, 220]),
+                ),
+                (PaletteKinetik::NeonShibuya, ModeTheme::Sombre) => (
+                    Couleur([14, 13, 32, 255]),
+                    Couleur([24, 22, 52, 255]),
+                    Couleur([36, 33, 72, 255]),
+                    Couleur([10, 9, 24, 255]),
+                    Couleur([84, 78, 138, 255]),
+                    Couleur([244, 244, 255, 255]),
+                    Couleur([248, 248, 255, 255]),
+                    Couleur([182, 182, 216, 255]),
+                    Couleur([122, 122, 162, 255]),
+                    Couleur([46, 42, 86, 255]),
+                    Couleur([5, 4, 16, 235]),
+                ),
+                (PaletteKinetik::NeonShibuya, ModeTheme::Clair) => (
+                    Couleur([242, 245, 255, 255]),
+                    Couleur([255, 255, 255, 255]),
+                    Couleur([228, 233, 250, 255]),
+                    Couleur([248, 250, 255, 255]),
+                    Couleur([34, 28, 72, 255]),
+                    Couleur([20, 16, 48, 255]),
+                    Couleur([20, 16, 48, 255]),
+                    Couleur([64, 58, 102, 255]),
+                    Couleur([108, 104, 146, 255]),
+                    Couleur([204, 210, 238, 255]),
+                    Couleur([20, 16, 48, 220]),
+                ),
+                (PaletteKinetik::CubisteGouache, ModeTheme::Sombre) => (
+                    Couleur([24, 23, 21, 255]),
+                    Couleur([36, 34, 31, 255]),
+                    Couleur([48, 45, 41, 255]),
+                    Couleur([18, 17, 15, 255]),
+                    Couleur([92, 86, 78, 255]),
+                    Couleur([236, 226, 208, 255]),
+                    Couleur([242, 234, 220, 255]),
+                    Couleur([184, 174, 158, 255]),
+                    Couleur([130, 122, 110, 255]),
+                    Couleur([58, 54, 48, 255]),
+                    Couleur([8, 7, 6, 230]),
+                ),
+                (PaletteKinetik::CubisteGouache, ModeTheme::Clair) => (
+                    Couleur([238, 230, 214, 255]),
+                    Couleur([248, 243, 232, 255]),
+                    Couleur([226, 218, 200, 255]),
+                    Couleur([244, 238, 226, 255]),
+                    Couleur([48, 42, 38, 255]),
+                    Couleur([28, 24, 22, 255]),
+                    Couleur([28, 24, 22, 255]),
+                    Couleur([78, 70, 64, 255]),
+                    Couleur([118, 108, 98, 255]),
+                    Couleur([202, 192, 174, 255]),
+                    Couleur([28, 24, 22, 210]),
+                ),
+            };
+
+        Self {
+            style: StyleTheme::Kinetik,
+            mode,
+            budget,
+            accent_sombre,
+            accent_clair,
+            fond,
+            surface,
+            surface_haute,
+            surface_ecran,
+            bord,
+            bord_fort,
+            texte,
+            texte_secondaire: texte_sec,
+            texte_discret: texte_disc,
+            accent,
+            accent_vif,
+            accent_sombre_fond: melanger(surface_haute, accent, 0.28),
+            bouton_fond: surface_haute,
+            bouton_survol: accent,
+            bouton_texte_survol: texte_sur_accent,
+            grille,
+            ombre_encre: ombre,
+            rayon_panneau: 16.0,
+            rayon_bouton: 12.0,
+            glow_accent: 0.0,
+            modules: ModulesTheme::complet_pour_style(StyleTheme::Kinetik),
+            palette_full_theme: None,
+            palette_kinetik,
+            police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
+            police_mono: "DejaVu Sans Mono, monospace".into(),
+        }
+    }
+
+    /// Applique une sous-palette `PaletteKinetik` si ce thème est `StyleTheme::Kinetik`.
+    pub fn avec_palette_kinetik(&self, pal: PaletteKinetik) -> Self {
+        if self.style != StyleTheme::Kinetik {
+            let mut t = self.clone();
+            t.palette_kinetik = pal;
+            return t;
+        }
+        let mut t = Self::construire_kinetik(
+            pal,
+            self.mode,
+            self.budget,
+            self.accent_sombre,
+            self.accent_clair,
+        )
+        .avec_glow(self.glow_accent);
+        t.modules = self.modules.clone();
+        if let Some(pft) = self.palette_full_theme {
+            t = t.appliquer_full_theme(pft);
+        }
+        t
+    }
+
+    /// Quatre couleurs franches du thème Kinétik (harmonisées avec la jaquette en mode `FullTheme`).
+    pub fn couleurs_kinetik(&self) -> [Couleur; 4] {
+        if let Some(pal) = self.palette_full_theme {
+            let (ha, sa, _) = rvb_vers_hsl(pal.accent);
+            let (hs, ss, _) = rvb_vers_hsl(pal.secondaire);
+            let (hd, sd, _) = rvb_vers_hsl(pal.dominante);
+            let lum = if self.mode == ModeTheme::Clair { 0.48 } else { 0.58 };
+            let c1 = {
+                let [r, g, b] = hsl_vers_rvb(ha, sa.clamp(0.58, 0.92), lum);
+                Couleur([r, g, b, 255])
+            };
+            let c2 = {
+                let [r, g, b] = hsl_vers_rvb((ha + 135.0) % 360.0, ss.clamp(0.55, 0.88), lum);
+                Couleur([r, g, b, 255])
+            };
+            let c3 = {
+                let [r, g, b] = hsl_vers_rvb(hs, ss.clamp(0.52, 0.88), lum);
+                Couleur([r, g, b, 255])
+            };
+            let c4 = {
+                let [r, g, b] = hsl_vers_rvb((hd + 225.0) % 360.0, sd.clamp(0.48, 0.85), lum);
+                Couleur([r, g, b, 255])
+            };
+            return [c1, c2, c3, c4];
+        }
+        self.palette_kinetik.quatuor(self.mode)
+    }
+
     pub fn avec_mode(&self, mode: ModeTheme) -> Self {
         let mut t = Self::construire_avec_style(
             self.style,
@@ -1074,6 +1448,9 @@ impl ThemeBinamp {
             self.accent_clair,
         )
         .avec_glow(self.glow_accent);
+        if self.style == StyleTheme::Kinetik {
+            t = t.avec_palette_kinetik(self.palette_kinetik);
+        }
         t.modules = self.modules.clone();
         if let Some(pal) = self.palette_full_theme {
             t = t.appliquer_full_theme(pal);
@@ -1568,6 +1945,14 @@ impl FichierTheme {
                 "Intégré Binamp",
                 "Hommage aux chaînes hi-fi et racks studio : façade métallique brossée, afficheur pixel LED, égaliseur graphique motorisé, compresseur type 1176 et tranches série 500.",
                 vec!["hi-fi", "studio", "métal", "oled"],
+            ),
+            StyleTheme::Kinetik => (
+                "Collage géométrique animé inspiré d'Okazz et du cubisme : œil-Play central, volume vertical et 3 palettes pop.",
+                "07/12/2026",
+                "1.0",
+                "Intégré Binamp",
+                "Thème cinétique et utilitaire à contre-pied du matériel classique : boutons en constellation autour d'un œil-Play réactif, colonne de volume sculpturale en marge, collage génératif animé et trois palettes (Pop Galerie, Néon Shibuya, Cubiste Gouache).",
+                vec!["cinétique", "cubiste", "pop", "animé"],
             ),
         };
         Self {

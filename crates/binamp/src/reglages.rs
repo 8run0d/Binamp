@@ -6,9 +6,10 @@ use binamp_audio::{ConfigCodecs, ReglageEffets, ReglageEq};
 use binamp_visuel::{
     deballer_paquet, est_archive_zip, BudgetGraphique, ConfigShowcase, CouleursVisuPerso,
     EtatRacksFx, FichierDeco, FichierFx, FichierTheme, FichierVisu, ModeFormeOnde, ModeTheme,
-    ModeVisualiseur, PaletteDecoPerso, PaletteVisu, RackFxId, RessourcesPaquet, StyleCassette,
-    StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, ACCENTS_PROPOSES,
-    EXTENSION_DECO, EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU, INDEX_ACCENT_DEFAUT,
+    ModeVisualiseur, PaletteDecoPerso, PaletteKinetik, PaletteVisu, RackFxId, RessourcesPaquet,
+    StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration,
+    ACCENTS_PROPOSES, EXTENSION_DECO, EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU,
+    INDEX_ACCENT_DEFAUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -456,6 +457,8 @@ pub struct PreferencesTheme {
     pub style_lecteur_vertical: StyleLecteurVertical,
     #[serde(default)]
     pub deco_perso: Option<FichierDeco>,
+    #[serde(default)]
+    pub palette_kinetik: PaletteKinetik,
 }
 
 impl PreferencesTheme {
@@ -467,7 +470,7 @@ impl PreferencesTheme {
             accent_clair: def.clair,
             teinte_libre: None,
             glow_accent: match style {
-                StyleTheme::Papier => 0.0,
+                StyleTheme::Papier | StyleTheme::Kinetik => 0.0,
                 StyleTheme::Hifi => 0.30,
                 StyleTheme::Classique => glow_defaut(),
             },
@@ -482,6 +485,7 @@ impl PreferencesTheme {
                 StyleLecteurVertical::default()
             },
             deco_perso: None,
+            palette_kinetik: PaletteKinetik::default(),
         }
     }
 
@@ -500,6 +504,7 @@ impl PreferencesTheme {
             decoration: None,
             style_lecteur_vertical: StyleLecteurVertical::AluminiumSatin,
             deco_perso: None,
+            palette_kinetik: PaletteKinetik::default(),
         }
     }
 }
@@ -675,6 +680,9 @@ pub struct ReglagesBinamp {
     /// Finition matérielle du lecteur CD vertical métallique.
     #[serde(default)]
     pub style_lecteur_vertical: StyleLecteurVertical,
+    /// Sous-palette polychrome du thème Kinétik (`PopGalerie`, `NeonShibuya`, `CubisteGouache`).
+    #[serde(default)]
+    pub palette_kinetik: PaletteKinetik,
     /// Réglages d'apparence conservés séparément pour chaque thème.
     #[serde(default)]
     pub prefs_par_theme: HashMap<String, PreferencesTheme>,
@@ -754,6 +762,7 @@ impl Default for ReglagesBinamp {
             grain_papier: grain_papier_defaut(),
             style_cassette: StyleCassette::CremeVintage,
             style_lecteur_vertical: StyleLecteurVertical::AluminiumSatin,
+            palette_kinetik: PaletteKinetik::default(),
             prefs_par_theme: HashMap::new(),
             mode_forme_onde: ModeFormeOnde::PisteComplete,
             minutage_restant: false,
@@ -905,13 +914,15 @@ impl ReglagesBinamp {
     }
     pub fn theme(&self) -> ThemeBinamp {
         if let Some(ref perso) = self.theme_perso {
-            return perso.construire_theme(
-                self.mode_theme,
-                self.budget,
-                self.accent_sombre,
-                self.accent_clair,
-                self.glow_accent,
-            );
+            return perso
+                .construire_theme(
+                    self.mode_theme,
+                    self.budget,
+                    self.accent_sombre,
+                    self.accent_clair,
+                    self.glow_accent,
+                )
+                .avec_palette_kinetik(self.palette_kinetik);
         }
         ThemeBinamp::construire_avec_style(
             self.style_theme,
@@ -920,6 +931,7 @@ impl ReglagesBinamp {
             self.accent_sombre,
             self.accent_clair,
         )
+        .avec_palette_kinetik(self.palette_kinetik)
         .avec_glow(self.glow_accent)
     }
 
@@ -932,6 +944,7 @@ impl ReglagesBinamp {
                 StyleTheme::Classique => "classique".into(),
                 StyleTheme::Papier => "papier".into(),
                 StyleTheme::Hifi => "hifi".into(),
+                StyleTheme::Kinetik => "kinetik".into(),
             }
         }
     }
@@ -1074,6 +1087,7 @@ impl ReglagesBinamp {
             decoration: self.decoration,
             style_lecteur_vertical: self.style_lecteur_vertical,
             deco_perso: self.deco_perso.clone(),
+            palette_kinetik: self.palette_kinetik,
         };
         self.prefs_par_theme.insert(clef, prefs);
     }
@@ -1092,6 +1106,7 @@ impl ReglagesBinamp {
         self.decoration = p.decoration;
         self.style_lecteur_vertical = p.style_lecteur_vertical;
         self.deco_perso = p.deco_perso;
+        self.palette_kinetik = p.palette_kinetik;
     }
 
     /// Change de famille de thème intégré (`Binamp Classique` ↔ `Papier`) tout en préservant
@@ -2002,6 +2017,7 @@ mod tests {
         assert!(noms.contains("binamp classique"));
         assert!(noms.contains("papier"));
         assert!(noms.contains("hi-fi"));
+        assert!(noms.contains("kinétik"));
     }
 
     #[test]

@@ -20,8 +20,8 @@ mod reglages;
 use app::{BinampApp, OptionsApp};
 use binamp_audio::ModeBandesEq;
 use binamp_visuel::{
-    ModeFormeOnde, ModeVisualiseur, PaletteVisu, RackFxId, StyleCassette, StyleTheme,
-    TypeDecoration,
+    ModeFormeOnde, ModeVisualiseur, PaletteKinetik, PaletteVisu, RackFxId, StyleCassette,
+    StyleTheme, TypeDecoration,
 };
 use hote::{capturer, lancer, OptionsFenetre};
 use ipc::MessageIpc;
@@ -180,6 +180,20 @@ fn main() {
                         "classique" | "binamp" => Some(StyleTheme::Classique),
                         "papier" | "paper" => Some(StyleTheme::Papier),
                         "hifi" | "hi-fi" | "metal" => Some(StyleTheme::Hifi),
+                        "kinetik" | "kinetic" | "okazz" | "picasso" => Some(StyleTheme::Kinetik),
+                        _ => None,
+                    };
+                }
+            }
+            "--palette-kinetik" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.palette_kinetik_initiale = match s.to_ascii_lowercase().as_str() {
+                        "pop" | "galerie" | "pop-galerie" => Some(PaletteKinetik::PopGalerie),
+                        "shibuya" | "neon" | "neon-shibuya" => Some(PaletteKinetik::NeonShibuya),
+                        "gouache" | "cubiste" | "cubiste-gouache" => {
+                            Some(PaletteKinetik::CubisteGouache)
+                        }
                         _ => None,
                     };
                 }

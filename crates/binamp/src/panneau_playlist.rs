@@ -200,6 +200,18 @@ pub fn peindre_playlist(
                 Couleur([30, 34, 44, 255]),
                 Couleur([250, 244, 230, 255]),
             ),
+            (StyleTheme::Kinetik, ModeTheme::Sombre) => (
+                theme.surface_ecran,
+                theme.surface,
+                theme.surface_haute,
+                theme.texte,
+            ),
+            (StyleTheme::Kinetik, ModeTheme::Clair) => (
+                theme.surface_ecran,
+                theme.surface,
+                theme.surface_haute,
+                theme.texte,
+            ),
         }
     };
 

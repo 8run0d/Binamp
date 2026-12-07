@@ -8,8 +8,8 @@
 //!   4. **Tonalité** : note fondamentale instantanée (YIN) + tonalité globale & chromagramme (ébène OLED)
 
 use crate::dessin::{
-    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte, texte_centre,
-    Zone,
+    bouton_texte, cadre, cadre_arrondi, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte,
+    texte_centre, Zone,
 };
 use crate::effets::{
     clic_rack_effets, peindre_corps_compresseur, peindre_corps_spatial, CurseurEffetActif,
@@ -19,6 +19,7 @@ use crate::eq::{
     clic_egaliseur, peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
 use crate::hifi_pbr::JeuSpritesHifi;
+use crate::kinetik::{couleur_volet_kinetik, encre_contour_kinetik, encre_sur_aplat};
 use crate::metal::{peindre_corps_bouton_hifi, peindre_vis_hifi};
 use crate::theme::{ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp};
 use crate::tonalite::{peindre_corps_tonalite, GeometrieTonalite};
@@ -1210,7 +1211,27 @@ fn peindre_rack_complet(
     // En-tête sérigraphié du rack
     let h_ent = 22.0;
     let z_ent = Zone::new(z_facade.x, z_facade.y + 2.0, z_facade.l, h_ent);
-    if theme.style == StyleTheme::Papier {
+    let kinetik_band = (theme.style == StyleTheme::Kinetik).then(|| {
+        let idx = match id {
+            RackFxId::Egaliseur => 0,
+            RackFxId::Compresseur => 1,
+            RackFxId::Spatial => 3,
+            RackFxId::Tonalite => 2,
+        };
+        couleur_volet_kinetik(theme, idx)
+    });
+    if let Some(c_band) = kinetik_band {
+        let z_kb = Zone::new(z_ent.x + 3.0, z_ent.y, (z_ent.l - 6.0).max(16.0), h_ent);
+        cadre_arrondi(
+            img,
+            rep,
+            z_kb,
+            if actif { c_band } else { theme.surface_haute },
+            encre_contour_kinetik(theme),
+            1.6,
+            7.0,
+        );
+    } else if theme.style == StyleTheme::Papier {
         ligne(
             img,
             rep,
@@ -1297,12 +1318,19 @@ fn peindre_rack_complet(
         rx -= 6.0;
     }
 
-    // Titre de la machine sérigraphié (sans crochets en thème Papier)
+    // Titre de la machine sérigraphié (sans crochets en thème Papier et Kinétik)
     let nom_rack = id.titre_rack(eq.mode_bandes.nb_bandes());
-    let (titre, fam_t, taille_t) = if theme.style == StyleTheme::Papier {
-        (nom_rack, theme.police_sans.as_str(), 10.0)
+    let (titre, fam_t, taille_t) = if theme.style == StyleTheme::Papier || theme.style == StyleTheme::Kinetik {
+        (nom_rack, theme.police_mono.as_str(), 9.4)
     } else {
         (format!("[ {nom_rack} ]"), theme.police_mono.as_str(), 9.0)
+    };
+    let c_titre_rack = if let Some(c_band) = kinetik_band {
+        if actif { encre_sur_aplat(c_band) } else { theme.texte_secondaire }
+    } else if actif {
+        theme.texte
+    } else {
+        theme.texte_secondaire
     };
     let x_titre = led.droite() + 7.0;
     if rx > x_titre + 32.0 {
@@ -1313,10 +1341,10 @@ fn peindre_rack_complet(
             &titre,
             fam_t,
             taille_t,
-            700.0,
+            800.0,
             x_titre,
             z_ent.y + (h_ent - 11.5) * 0.5,
-            if actif { theme.texte } else { theme.texte_secondaire },
+            c_titre_rack,
             densite,
         );
     }

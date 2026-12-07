@@ -72,6 +72,7 @@ use binamp_visuel::{
     JeuTexturesMetal, JeuTexturesPapier, ModeFormeOnde, ModeRotationVisu, ModeTheme,
     ModeVisualiseur, NiveauPapier, OptionsDisque, PalettePiste, PaletteVisu, PlanCalque, RackFxId,
     SourceJaquette, StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration, Zone, EXTENSION_DECO,
+    PaletteKinetik,
     EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU,
 };
 use glam::camera::rh::proj::directx::orthographic;
@@ -120,6 +121,7 @@ pub struct OptionsApp {
     pub forcer_clair: bool,
     pub forcer_sombre: bool,
     pub style_theme_initial: Option<StyleTheme>,
+    pub palette_kinetik_initiale: Option<PaletteKinetik>,
     pub theme_fichier_initial: Option<PathBuf>,
     pub decoration_initiale: Option<TypeDecoration>,
     pub style_cassette_initial: Option<StyleCassette>,
@@ -413,6 +415,13 @@ impl BinampApp {
         }
         if let Some(st) = opts.style_theme_initial {
             reglages.appliquer_style_theme(st);
+        }
+        if let Some(pk) = opts.palette_kinetik_initiale {
+            reglages.palette_kinetik = pk;
+            let qs = pk.quatuor(ModeTheme::Sombre)[0].0;
+            let qc = pk.quatuor(ModeTheme::Clair)[0].0;
+            reglages.accent_sombre = [qs[0], qs[1], qs[2]];
+            reglages.accent_clair = [qc[0], qc[1], qc[2]];
         }
         if let Some(ref chemin_th) = opts.theme_fichier_initial {
             if let Ok(octets) = std::fs::read(chemin_th) {
@@ -4079,56 +4088,88 @@ impl BinampApp {
         let z_menu_app = Zone::new(6.0, 4.0, 108.0, 26.0);
         let menu_app_ouvert = matches!(self.menu_ctx, MenuContextuel::MenuApp { .. });
         let surv_menu_app = sur(z_menu_app);
-        if menu_app_ouvert || surv_menu_app {
-            rect_theme(
+        if self.theme.style == StyleTheme::Kinetik {
+            let pal = self.theme.couleurs_kinetik();
+            let fond_logo = if menu_app_ouvert || surv_menu_app { pal[1] } else { pal[0] };
+            binamp_visuel::kinetik::peindre_carte_kinetik(
                 img,
                 rep,
                 &self.theme,
                 z_menu_app,
-                if menu_app_ouvert {
-                    self.theme.accent_sombre_fond
-                } else {
-                    self.theme.surface_haute.alpha(0.75)
-                },
-                self.theme.rayon_bouton.min(6.0),
+                fond_logo,
+                13.0,
+                if surv_menu_app { 1.0 } else { 2.0 },
             );
-        }
-        peindre_logo_binamp(img, rep, &self.theme, Zone::new(10.0, 6.0, 30.0, 22.0));
-
-        // Logotype typographique cliquable (ouvre le menu système d'application Binamp)
-        let c_titre_app = if menu_app_ouvert || surv_menu_app {
-            self.theme.accent
-        } else {
-            self.theme.texte
-        };
-        if self.theme.style == StyleTheme::Papier {
-            texte(
-                toile,
-                img,
-                rep,
-                "Binamp",
-                &self.theme.police_sans,
-                14.5,
-                700.0,
-                44.0,
-                8.0,
-                c_titre_app,
-                densite,
-            );
-        } else {
+            let c_encre_logo = binamp_visuel::kinetik::encre_sur_aplat(fond_logo);
+            let mut t_logo = self.theme.clone();
+            t_logo.accent = c_encre_logo;
+            t_logo.texte = c_encre_logo;
+            peindre_logo_binamp(img, rep, &t_logo, Zone::new(11.0, 6.0, 28.0, 22.0));
             texte(
                 toile,
                 img,
                 rep,
                 "BINAMP",
                 &self.theme.police_mono,
-                13.0,
-                700.0,
-                44.0,
+                12.5,
+                800.0,
+                43.0,
                 9.0,
-                c_titre_app,
+                c_encre_logo,
                 densite,
             );
+        } else {
+            if menu_app_ouvert || surv_menu_app {
+                rect_theme(
+                    img,
+                    rep,
+                    &self.theme,
+                    z_menu_app,
+                    if menu_app_ouvert {
+                        self.theme.accent_sombre_fond
+                    } else {
+                        self.theme.surface_haute.alpha(0.75)
+                    },
+                    self.theme.rayon_bouton.min(6.0),
+                );
+            }
+            peindre_logo_binamp(img, rep, &self.theme, Zone::new(10.0, 6.0, 30.0, 22.0));
+
+            // Logotype typographique cliquable (ouvre le menu système d'application Binamp)
+            let c_titre_app = if menu_app_ouvert || surv_menu_app {
+                self.theme.accent
+            } else {
+                self.theme.texte
+            };
+            if self.theme.style == StyleTheme::Papier {
+                texte(
+                    toile,
+                    img,
+                    rep,
+                    "Binamp",
+                    &self.theme.police_sans,
+                    14.5,
+                    700.0,
+                    44.0,
+                    8.0,
+                    c_titre_app,
+                    densite,
+                );
+            } else {
+                texte(
+                    toile,
+                    img,
+                    rep,
+                    "BINAMP",
+                    &self.theme.police_mono,
+                    13.0,
+                    700.0,
+                    44.0,
+                    9.0,
+                    c_titre_app,
+                    densite,
+                );
+            }
         }
         // Petit chevron discret indiquant le menu d'application sur le logo BINAMP
         let cx_ch = z_menu_app.droite() - 10.0;
@@ -5175,6 +5216,20 @@ impl BinampApp {
             self.ouvrir_selecteur_exporter_deco();
             return true;
         }
+        for (zp, pk) in geo.boutons_palette_kinetik {
+            if zp.l > 0.0 && zp.contient(x, y) {
+                self.reglages.palette_kinetik = pk;
+                let qs = pk.quatuor(ModeTheme::Sombre)[0].0;
+                let qc = pk.quatuor(ModeTheme::Clair)[0].0;
+                self.reglages.accent_sombre = [qs[0], qs[1], qs[2]];
+                self.reglages.accent_clair = [qc[0], qc[1], qc[2]];
+                self.reglages.teinte_libre = None;
+                self.reglages.memoriser_prefs_theme_courant();
+                self.rafraichir_theme();
+                self.notifier_statut(format!("PALETTE KINÉTIK : {}", pk.etiquette()));
+                return true;
+            }
+        }
         for (zc, st) in geo.boutons_style_cassette {
             if zc.l > 0.0 && zc.contient(x, y) {
                 self.reglages.style_cassette = st;
@@ -5842,6 +5897,7 @@ impl Application for BinampApp {
             minutage_millisecondes: self.reglages.minutage_millisecondes,
             vitesse_lecture: self.vitesse_lecture,
             pochette_oled: pochette_oled.as_ref(),
+            temps_anim: self.inst_demarrage.elapsed().as_secs_f32(),
         };
 
         // Mode plein écran immersif de la visualisation (double-clic ou menu clic droit)
@@ -6748,12 +6804,16 @@ impl Application for BinampApp {
                             }
                         }
                         GlisserActif::Volume => {
-                            let zone = if self.reglages.mode_leger {
-                                self.geo_leger.barre_volume
+                            let (zone, vertical) = if self.reglages.mode_leger {
+                                (self.geo_leger.barre_volume, false)
                             } else {
-                                self.geo_transport.barre_volume
+                                (self.geo_transport.barre_volume, self.geo_transport.volume_vertical)
                             };
-                            if zone.l > 1.0 {
+                            if vertical && zone.h > 1.0 {
+                                let v = (1.0 - (*y - zone.y) / zone.h).clamp(0.0, 1.0);
+                                self.reglages.volume = v;
+                                self.moteur.regler_volume(v);
+                            } else if !vertical && zone.l > 1.0 {
                                 let v = ((*x - zone.x) / zone.l).clamp(0.0, 1.0);
                                 self.reglages.volume = v;
                                 self.moteur.regler_volume(v);
@@ -7575,6 +7635,11 @@ impl Application for BinampApp {
                             ancre_y: y,
                             val_init: self.reglages.volume,
                         });
+                    } else if self.geo_transport.volume_vertical {
+                        let v = (1.0 - (y - self.geo_transport.barre_volume.y) / self.geo_transport.barre_volume.h).clamp(0.0, 1.0);
+                        self.reglages.volume = v;
+                        self.moteur.regler_volume(v);
+                        self.glisser = Some(GlisserActif::Volume);
                     } else {
                         let v = ((x - self.geo_transport.barre_volume.x) / self.geo_transport.barre_volume.l).clamp(0.0, 1.0);
                         self.reglages.volume = v;
@@ -9671,5 +9736,30 @@ mod tests {
             g.lecture.bas(),
             g.barre_balance.y
         );
+    }
+
+    #[test]
+    fn theme_kinetik_constellation_oeil_play_et_volume_vertical() {
+        let fabrique = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            opts.mode_demo = true;
+            opts.style_theme_initial = Some(StyleTheme::Kinetik);
+            opts.palette_kinetik_initiale = Some(PaletteKinetik::NeonShibuya);
+            BinampApp::nouvelle(toile, opts)
+        };
+        let Ok((app, _)) = compter_images(fabrique, 1180, 720, 1.0, 0.05, 60.0, &[]) else {
+            return;
+        };
+        let g = &app.geo_transport;
+        assert!(g.volume_vertical, "le volume du thème Kinétik doit être vertical en marge");
+        assert!(g.barre_volume.h > g.barre_volume.l, "la colonne volume doit être plus haute que large");
+        assert!(
+            g.lecture.l > g.stop.l * 1.4 && g.lecture.h > g.stop.h * 1.4,
+            "l'œil-Play Kinétik doit dominer la constellation"
+        );
+        // Placement en diagonale : Précédent et Suivant plus hauts que Stop
+        assert!(g.precedent.y < g.stop.y && g.suivant.y < g.stop.y);
+        assert!(g.precedent.droite() < g.lecture.x && g.lecture.droite() < g.suivant.x);
     }
 }

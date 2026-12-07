@@ -2,8 +2,12 @@
 //! textures ergonomiques micro-perforées, boutons pleins au survol vif et typographie
 //! embarquée (Hanken Grotesk + chasse fixe).
 
+use crate::kinetik::{
+    couleur_volet_kinetik, encre_contour_kinetik, encre_sur_aplat, ombre_dure_couleur,
+    peindre_carte_kinetik,
+};
 use crate::metal::peindre_corps_bouton_hifi;
-use crate::theme::{BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
+use crate::theme::{melanger, BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
 use glam::{Vec2, Vec3};
 use toile::{Boite, Couleur, Disque, Image, Lecture, Melange, StyleTexte, Texture, Toile, Vignette};
 
@@ -276,6 +280,7 @@ pub fn peindre_fond_jaquette_full_theme(
         let alpha_voile = match (theme.mode, theme.style) {
             (ModeTheme::Sombre, StyleTheme::Hifi) => 0.24,
             (ModeTheme::Sombre, StyleTheme::Papier) => 0.30,
+            (ModeTheme::Sombre, StyleTheme::Kinetik) => 0.30,
             (ModeTheme::Sombre, StyleTheme::Classique) => 0.28,
             (ModeTheme::Clair, StyleTheme::Papier) => 0.40,
             (ModeTheme::Clair, _) => 0.36,
@@ -340,6 +345,11 @@ pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, f
             r,
         );
         cadre_arrondi(img, rep, z, fond, theme.bord, 1.25, r);
+        return;
+    }
+    if theme.style == StyleTheme::Kinetik {
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_panneau);
+        peindre_carte_kinetik(img, rep, theme, z, fond, r, 3.5);
         return;
     }
     if theme.style == StyleTheme::Hifi {
@@ -737,6 +747,47 @@ pub fn onglet_minimal(
         return;
     }
 
+    if theme.style == StyleTheme::Kinetik {
+        let pal = theme.couleurs_kinetik();
+        let c_encre = encre_contour_kinetik(theme);
+        let c_ombre = ombre_dure_couleur(theme);
+        let col_ong = match libelle {
+            "VISU" => pal[2],
+            "FX" => pal[1],
+            "PLAYLIST" => pal[3],
+            _ => pal[0],
+        };
+        let fond = if actif {
+            col_ong
+        } else if survole {
+            melanger(col_ong, theme.surface_haute, 0.35)
+        } else {
+            theme.surface_haute
+        };
+        let encre = if actif || survole {
+            encre_sur_aplat(fond)
+        } else {
+            theme.texte
+        };
+        let r = z.h * 0.48;
+        let off = if survole { 1.0 } else { 2.0 };
+        rect_arrondi(img, rep, Zone::new(z.x + off, z.y + off, z.l, z.h), c_ombre, r);
+        cadre_arrondi(img, rep, z, fond, c_encre, 1.8, r);
+        texte_centre(
+            toile,
+            img,
+            rep,
+            libelle,
+            &theme.police_mono,
+            9.2,
+            800.0,
+            z,
+            encre,
+            densite,
+        );
+        return;
+    }
+
     if theme.style == StyleTheme::Hifi {
         peindre_corps_bouton_hifi(img, rep, theme, z, actif, survole, true);
         let encre = if actif {
@@ -813,6 +864,44 @@ pub fn bouton_texte(
     taille_texte: f32,
     densite: f32,
 ) {
+    if theme.style == StyleTheme::Kinetik {
+        let pal = theme.couleurs_kinetik();
+        let c_encre = encre_contour_kinetik(theme);
+        let c_ombre = ombre_dure_couleur(theme);
+        let fond = if actif {
+            pal[0]
+        } else if survole {
+            pal[1]
+        } else {
+            theme.bouton_fond
+        };
+        let encre = if actif || survole {
+            encre_sur_aplat(fond)
+        } else {
+            theme.texte
+        };
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+        let off = if survole { 1.0 } else { 2.0 };
+        if z.l >= 24.0 {
+            rect_arrondi(img, rep, Zone::new(z.x + off, z.y + off, z.l, z.h), c_ombre, r);
+        }
+        cadre_arrondi(img, rep, z, fond, c_encre, 1.6, r);
+        let fam = if mono { &theme.police_mono } else { &theme.police_sans };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            libelle,
+            fam,
+            taille_texte,
+            800.0,
+            z,
+            encre,
+            densite,
+        );
+        return;
+    }
+
     if theme.style == StyleTheme::Hifi {
         let afficher_led = actif && z.l >= 38.0;
         peindre_corps_bouton_hifi(img, rep, theme, z, actif, survole, afficher_led);
@@ -990,6 +1079,59 @@ pub fn entete_panneau(
     let z_detacher = Zone::new(z_masquer.x - 26.0, by, 22.0, bh);
     let s_det = survol.is_some_and(|[px, py]| z_detacher.contient(px, py));
     let s_mas = survol.is_some_and(|[px, py]| z_masquer.contient(px, py));
+
+    if theme.style == StyleTheme::Kinetik {
+        // Bandeau coloré franc propre à chaque volet (Visualisation cobalt, FX corail, Playlist solaire/menthe)
+        let c_band = match code {
+            "02" => couleur_volet_kinetik(theme, 2),
+            "03" => couleur_volet_kinetik(theme, 1),
+            "04" => couleur_volet_kinetik(theme, 3),
+            _ => couleur_volet_kinetik(theme, 0),
+        };
+        let c_encre = encre_contour_kinetik(theme);
+        let z_b = Zone::new(z.x + 4.0, z.y + 3.0, (z.l - 8.0).max(20.0), (z.h - 4.0).max(16.0));
+        cadre_arrondi(img, rep, z_b, c_band, c_encre, 1.8, 9.0);
+        let c_txt = encre_sur_aplat(c_band);
+        // Forme géométrique signature du volet à gauche du titre
+        let px = z_b.x + 12.0;
+        let py = z_b.y + z_b.h * 0.5;
+        if code == "03" {
+            rect_arrondi(img, rep, Zone::new(px - 4.0, py - 4.0, 8.0, 8.0), c_txt, 1.5);
+        } else if code == "04" {
+            img.polygone(
+                rep,
+                &[[px, py - 4.8, 0.0], [px + 4.8, py, 0.0], [px, py + 4.8, 0.0], [px - 4.8, py, 0.0]],
+                c_txt,
+            );
+        } else {
+            img.disque(Disque::plein([px, py], 4.2, c_txt, rep), Melange::Normal);
+        }
+        let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+        texte(
+            toile,
+            img,
+            rep,
+            titre_propre,
+            &theme.police_mono,
+            10.2,
+            800.0,
+            z_b.x + 23.0,
+            z_b.y + (z_b.h - 12.0) * 0.5,
+            c_txt,
+            densite,
+        );
+        let bh_k = (z_b.h - 5.0).clamp(15.0, 20.0);
+        let by_k = z_b.y + (z_b.h - bh_k) * 0.5;
+        let z_mas_k = Zone::new(z_b.droite() - bh_k - 4.0, by_k, bh_k, bh_k);
+        let z_det_k = Zone::new(z_mas_k.x - bh_k - 4.0, by_k, bh_k, bh_k);
+        let s_det_k = survol.is_some_and(|[px, py]| z_det_k.contient(px, py));
+        let s_mas_k = survol.is_some_and(|[px, py]| z_mas_k.contient(px, py));
+        bouton_icone_detacher(img, rep, theme, z_det_k, est_detache, s_det_k);
+        bouton_texte(
+            toile, img, rep, theme, z_mas_k, "×", false, s_mas_k, true, 11.0, densite,
+        );
+        return (z_det_k, z_mas_k);
+    }
 
     if theme.style == StyleTheme::Papier {
         // En-tête papier éditorial Timplanning : pastille ronde teintée par rôle + titre sans crochets + boutons ronds

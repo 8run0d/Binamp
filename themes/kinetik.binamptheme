@@ -1,0 +1,70 @@
+{
+  "version": 2,
+  "nom": "Kinétik",
+  "auteur": "Binamp",
+  "date": "07/12/2026",
+  "version_theme": "1.0",
+  "licence": "Intégré Binamp",
+  "description": "Collage géométrique animé inspiré d'Okazz et du cubisme : œil-Play central, constellation asymétrique, volume vertical et 3 palettes pop.",
+  "note_auteur": "Thème cinétique et utilitaire à contre-pied du matériel classique : boutons en constellation autour d'un œil-Play réactif, colonne de volume sculpturale en marge, collage génératif animé et trois palettes (Pop Galerie, Néon Shibuya, Cubiste Gouache).",
+  "etiquettes": ["cinétique", "cubiste", "pop", "animé"],
+  "style": "Kinetik",
+  "mode_defaut": "Sombre",
+  "rayon_panneau": 16.0,
+  "rayon_bouton": 12.0,
+  "lueur": 0.0,
+  "modules": {
+    "transport": {
+      "mode": "KinetikPicasso",
+      "commandes_gauche": ["Precedent", "Aleatoire", "Repeter"],
+      "commandes_droite": ["PlayPause", "Suivant", "Stop", "Infos", "Ouvrir"],
+      "volume_a_gauche": false,
+      "pan_sous_droite": false,
+      "ouvrir_a_droite": true,
+      "ecran_pixel_led": false,
+      "afficher_deco": true
+    },
+    "playlist": "Standard",
+    "egaliseur": "Standard",
+    "compresseur": "Standard",
+    "stereo": "Standard",
+    "tonalite": "Standard",
+    "visualisation": "Standard"
+  },
+  "sombre": {
+    "fond": "#111218",
+    "surface": "#1A1C26",
+    "surface_haute": "#242734",
+    "surface_ecran": "#0C0D13",
+    "bord": "#4E5262",
+    "bord_fort": "#EEEAE0",
+    "texte": "#F6F3EA",
+    "texte_secondaire": "#BAB8B2",
+    "texte_discret": "#7E808A",
+    "bouton_fond": "#242734",
+    "grille": "#2E3242",
+    "ombre_encre": "#04050A"
+  },
+  "clair": {
+    "fond": "#F5EFE2",
+    "surface": "#FEFBF3",
+    "surface_haute": "#ECE5D6",
+    "surface_ecran": "#FAF6EC",
+    "bord": "#24242C",
+    "bord_fort": "#121218",
+    "texte": "#121218",
+    "texte_secondaire": "#3E3E48",
+    "texte_discret": "#68666E",
+    "bouton_fond": "#ECE5D6",
+    "grille": "#D2CABA",
+    "ombre_encre": "#121218"
+  },
+  "accents": [
+    { "nom": "Jaune Solaire", "sombre": "#FFD42A", "clair": "#E8AE0C" },
+    { "nom": "Corail Vermilion", "sombre": "#F24C3D", "clair": "#E03C2E" },
+    { "nom": "Bleu Cobalt", "sombre": "#367EF8", "clair": "#2262E4" },
+    { "nom": "Vert Menthe", "sombre": "#2ECC94", "clair": "#1AA876" },
+    { "nom": "Rose Shibuya", "sombre": "#FF44A8", "clair": "#E4288A" },
+    { "nom": "Cyan Électrique", "sombre": "#00E0FF", "clair": "#00A4D4" }
+  ]
+}

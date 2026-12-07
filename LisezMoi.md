@@ -26,9 +26,27 @@ Double-cliquez sur un morceau, la lecture démarre instantanément. Pas de compt
 
 ---
 
-## Trois univers visuels & réglages propres à chaque thème
+## Quatre univers visuels & réglages propres à chaque thème
 
-Binamp embarque trois esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture ou lueur, platine choisie).
+Binamp embarque quatre esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture, palette ou lueur, platine choisie).
+
+### Thème *Kinétik* : collage géométrique animé (Okazz × cubisme utilitaire)
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/medias/theme-kinetik-pop.png" alt="Thème Kinétik Pop Galerie Jour — œil-Play central, constellation diagonale, volume vertical et racks FX polychromes" />
+      <br /><strong>Kinétik · Pop Galerie (Jour)</strong><br /><sub>Primaires franches, œil-Play réactif au curseur, constellation asymétrique et volume vertical en pastilles</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/medias/theme-kinetik-shibuya.png" alt="Thème Kinétik Néon Shibuya Nuit — couleurs électriques, collage génératif rotatif et potards cubistes" />
+      <br /><strong>Kinétik · Néon Shibuya (Nuit)</strong><br /><sub>Trois sous-palettes dans Apparence (Pop Galerie, Néon Shibuya, Cubiste Gouache) et animations rythmées par l'audio</sub>
+    </td>
+  </tr>
+</table>
+
+- **Placement éclaté façon Picasso, mais utilitaire** : un **grand œil-Play central** (dont l'iris suit le curseur et pulse sur les basses, cerclé d'arcs segmentés rotatifs) entouré en diagonale par des boutons à silhouette propre (`Précédent` et `Suivant` en triangles, `Stop` en carré franc, `Aléatoire` et `Infos` en losanges, `Répéter` en pastille, `Ouvrir` en arche), une **colonne de volume verticale sculpturale** en marge droite et une onde en **pilules polychromes dansantes**.
+- **Réparti sur tous les volets** : chaque panneau et rack FX porte sa couleur signature à contours d'encre nets et ombre portée franche, faders EQ en tubes pilules polychromes, potards cubistes rotatifs, collage génératif manipulable comme un disque et mini-barre légère assortie.
 
 ### Thème *Hi-Fi* : photoréalisme matériel (façade guillochée, écran OLED pixel LED, CRT, BRIK, 1176 & série 500)
 
