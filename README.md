@@ -17,6 +17,7 @@
   <a href="./themes"><img src="https://img.shields.io/badge/Thèmes-.binamptheme-EE5225?style=for-the-badge" alt="Thèmes échangeables" /></a>
   <a href="./decos"><img src="https://img.shields.io/badge/Décos-.binampdeco-2B6CB0?style=for-the-badge" alt="Décorations échangeables" /></a>
   <a href="./visus"><img src="https://img.shields.io/badge/Visus-.binampvisu-16A34A?style=for-the-badge" alt="Visualisations échangeables" /></a>
+  <a href="./fx"><img src="https://img.shields.io/badge/FX-.binampfx-9333EA?style=for-the-badge" alt="Packs FX échangeables" /></a>
 </p>
 
 <p align="center">
@@ -46,9 +47,16 @@ Binamp embarque trois esthétiques radicalement distinctes — et conserve les *
   </tr>
 </table>
 
-- **Transport photoréaliste** : ailes latérales en métal guilloché diamant, gros potentiomètre de **Volume** à anisotropie radiale à gauche, boutons ronds encastrés à icônes gravées (`Aléatoire`, `Répéter`, `Info` à gauche ; `Précédent`, `Play/Pause`, `Stop`, `Suivant` + petit knob `Pan` à droite), écran OLED noir laqué en **véritable police matricielle pixel LED** (titre, minutage, barre de progression) et gros bouton rond `Ouvrir` à droite.
+- **Transport photoréaliste** : ailes latérales en métal guilloché diamant, gros potentiomètre de **Volume** à anisotropie radiale à gauche, boutons ronds encastrés à icônes gravées (`Aléatoire`, `Répéter`, `Info` à gauche ; `Précédent`, **gros bouton `Play/Pause`**, `Stop`, `Suivant` + petit knob `Pan` à droite), écran OLED noir laqué en **véritable police matricielle pixel LED** (miniature couleur pixelisée ou décoration choisie, titre, minutage et **VU-mètre / forme d'onde au choix par clic droit**) et gros bouton rond `Ouvrir` à droite.
 - **Playlist moniteur CRT** : boîtier téléviseur rétro noir à double liseré laiton et grille latérale (mode Sombre) ou moniteur beige 80s à biseau anthracite, LED verte et prises RCA (mode Clair), avec verre bombé subtil.
 - **Racks FX inspirés du matériel studio réel** : **Égaliseur** en aluminium brossé horizontal à fentes noires, faders cubiques 3D motorisés et gros knob gain ; **Compresseur** à deux gros knobs bakélite/alu, colonne de poussoirs `RATIO`, vis cruciformes et **vrai VU-mètre analogique ambre** ; **Imagerie Stéréo** et **Tonalité** en modules série 500 anodisés avec knobs colorés, goniomètre encastré et bargraph à LED rondes ; **Visualisation** dans un cadre téléviseur Ultra HD.
+
+### Mode *Full Thème* : l'interface aux couleurs et à la pochette de chaque piste
+
+<p align="center">
+  <img src="./docs/medias/theme-hifi-full.png" alt="Mode Full Thème sur Hi-Fi — jaquette incrustée dans les ailes guillochées diamant, sous les commandes et les racks FX, avec palette assortie" width="900" /><br />
+  <sub><strong>Décoration « Full Thème »</strong> : la jaquette de la piste en cours habille tous les fonds et se déforme sous les reliefs et matériaux du thème actif, avec adaptation automatique des couleurs et du contraste à chaque changement de morceau.</sub>
+</p>
 
 ### Thème *Papier* : grain coton réaliste & cassette audio à 2 bobines interactives
 
@@ -84,11 +92,14 @@ Binamp embarque trois esthétiques radicalement distinctes — et conserve les *
   </tr>
 </table>
 
-### Formats ouverts & partageables
+### Formats ouverts & partageables (paquets ZIP v3 & JSON)
 
-- **Thèmes `.binamptheme` (v2)** : gèrent les palettes Sombre/Clair, les matériaux, **l'emplacement et la disposition des commandes** par module (`modules`), et assurent une **rétrocompatibilité automatique** : si un thème est incomplet (certains modules non habillés), les éléments manquants retombent automatiquement sur **Binamp Classique** ([`themes/`](./themes/) : `binamp-classique.binamptheme`, `papier.binamptheme`, `hifi.binamptheme`).
-- **Décorations indépendantes `.binampdeco`** : le **clic droit sur le disque, la cassette ou le lecteur vertical** permet de passer instantanément d'une platine à l'autre (`Disque`, `Cassette`, `Lecteur vertical`) quel que soit le thème actif, et d'importer ou d'exporter vos propres décorations ([`decos/`](./decos/)).
-- **Visualisations `.binampvisu`** : enregistrez et partagez un réglage de visualisation complet (moteur, palette ou couleurs personnalisées, options d'affichage) depuis le clic droit sur la visualisation ou les Paramètres ([`visus/`](./visus/)).
+Binamp prend en charge les **paquets autonomes ZIP v3** (ressources, sprites et métadonnées d'auteur embarquées hors-ligne ; voir [`docs/packs-v3.md`](./docs/packs-v3.md)) tout en conservant la rétrocompatibilité JSON v1/v2 :
+
+- **Thèmes `.binamptheme`** : palettes Sombre/Clair, matériaux, **emplacement et disposition des commandes** par module (`modules`) et **repli automatique** sur **Binamp Classique** pour les modules non habillés ([`themes/`](./themes/)).
+- **Décorations indépendantes `.binampdeco`** : 6 modes accessibles sur tous les thèmes par clic droit sur la zone décoration (ou sur les zones libres du corps) et dans `Paramètres → Apparence` : `Disque`, `Cassette`, `Lecteur vertical`, **`Image fixe`**, **`Full Thème`** (repeint toute l'interface aux couleurs et à la pochette de la piste) et **`Aucune`** (réallocation automatique de l'espace) ([`decos/`](./decos/)).
+- **Visualisations `.binampvisu`** : enregistrez et partagez un réglage complet de visualisation (moteur, palette ou couleurs personnalisées, options d'affichage) ([`visus/`](./visus/)).
+- **Packs FX `.binampfx`** : préréglages complets de chaîne d'effets importables et partageables ([`fx/`](./fx/)).
 
 ---
 
@@ -100,6 +111,8 @@ Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapt
 - **Masquage optionnel des barres (`Paramètres → Système`)** : affichées par défaut, les barres de titre de la fenêtre principale et des sous-fenêtres détachées peuvent être masquées avec révélation à la demande via `Alt`, `AltGr` et/ou **survol du bord supérieur** (choix multiples, au moins un déclencheur obligatoire). Chaque fenêtre détachée dispose aussi de son bouton **`ÉPINGLER`** pour choisir librement de la garder au premier plan ou non.
 - **Clic droit sur un en-tête** (fenêtre principale ou détachée) : choisissez l'emplacement exact (*Monter*, *Descendre*, *Sous les contrôles haut/bas*, *À droite*, *Détacher*, *Masquer*).
 - **Séparateur redimensionnable** entre la colonne principale et la colonne droite, et **fenêtres détachées redimensionnables** (y compris en mode portrait) pour les configurations multi-écrans.
+- **Mémoire d'emplacements multi-écrans** : la position et la taille de chaque fenêtre détachée sont mémorisées et vérifiées contre les écrans réellement connectés avant tout replacement, afin qu'aucune fenêtre ne se perde sur un écran débranché.
+- **Menu d'application sur le logo `BINAMP`** : un clic sur le logo en haut à gauche (indépendant des décorations système) donne un accès direct à *Ouvrir des fichiers…*, *Enregistrer sous / Convertir…*, *Exporter la playlist…*, *Paramètres*, *À propos de Binamp* et *Quitter*. Les dialogues d'ouverture et d'import se rouvrent automatiquement sur le **dernier dossier utilisé**.
 
 <table>
   <tr>
@@ -124,13 +137,15 @@ Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapt
 
 ---
 
-## Réglages par thème, raccourcis souris & MIDI Learn
+## Réglages en 3 volets, catalogue des thèmes, raccourcis souris & MIDI Learn
+
+Les paramètres sont organisés en **3 volets clairs** : **Apparence** (carrousel d'aperçu des thèmes, bouton **Liste des thèmes** ouvrant une fenêtre native dédiée avec auteur, date et fiche d'informations locale, puis commandes propres au thème sélectionné), **Contrôles** et **Système** (avec sous-menu déployable **Codecs**, décorations de fenêtres et mises à jour).
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="./docs/medias/parametres-papier.png" alt="Paramètres d'apparence propres au thème Papier" />
-      <br /><strong>Apparence dédiée à chaque thème</strong><br /><sub>Texture papier & choix de cassette pour Papier ; lueur & style de disque pour Classique</sub>
+      <img src="./docs/medias/parametres-papier.png" alt="Paramètres d'apparence propres au thème Papier avec carrousel de thèmes" />
+      <br /><strong>Apparence dédiée & carrousel de thèmes</strong><br /><sub>Sélecteur de thème, fenêtre Catalogue dédiée et options propres au thème actif</sub>
     </td>
     <td align="center" width="50%">
       <img src="./docs/medias/parametres-controles.png" alt="Onglet Contrôles et MIDI Learn" />
@@ -143,7 +158,7 @@ Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapt
 
 ## Téléchargement
 
-- **Windows** : téléchargez `Binamp-Setup.exe` dans les [Releases GitHub](https://github.com/8run0d/Binamp/releases) (installeur autonome sans dépendance DLL ni droit administrateur ; désinstallation propre depuis les Paramètres Windows).
+- **Windows** : téléchargez `Binamp-Setup.exe` dans les [Releases GitHub](https://github.com/8run0d/Binamp/releases) (installeur autonome sans dépendance DLL ni droit administrateur, choix sélectif des packs Thèmes / Décos / Visus / FX ou installation `--minimal`, et désinstallation propre depuis les Paramètres Windows).
 - **Mises à jour** : entièrement optionnelles, vérifiées via GitHub Releases en arrière-plan différé (jamais au démarrage). Un voyant discret sur `PARAMS` signale une nouvelle version ; vous pouvez à tout moment ignorer les mises à jour ou couper tout accès réseau (`Hors-ligne`) dans `Paramètres → Système`.
 
 ---
@@ -152,7 +167,8 @@ Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapt
 
 ### Lecture audio & vitesse de lecture
 - **Formats audio** : `FLAC`, `MP3`, `WAV`, `OGG`, `OPUS`, `M4A / AAC`, `AIFF`, `ALAC`, `WMA`, `MKA`.
-- **Piste audio des fichiers vidéo** : lecture directe des conteneurs courants (`MP4`, `MKV`, `MOV`, `AVI`, `WebM`, `TS`…), avec réduction stéréo multicanal 5.1 / 7.1.
+- **Piste audio des fichiers vidéo & miniatures animées** : lecture directe des conteneurs courants (`MP4`, `MKV`, `MOV`, `AVI`, `WebM`, `TS`…), réduction stéréo multicanal 5.1 / 7.1, et extraction automatique d'une vraie image de la vidéo en miniature (avec petites boucles animées pilotées par le budget graphique : image fixe en `Sobre`, 8 ips en `Équilibré`, 12 ips en `Riche`).
+- **Moteur de décodage configurable (`Paramètres → Système → Codecs`)** : choix des décodeurs (Symphonia, Media Foundation sous Windows, `ffmpeg`) pour chaque famille de formats.
 - **Vitesse de lecture (`0.25×` à `2.0×`)** : maintenez un **clic long sur le bouton Play** (ou clic droit sur Play, ou raccourci `W` / `[` / `]`) pour déployer le curseur de ralenti / avance rapide avec crans instantanés (`0.5×`, `0.75×`, `1×`, `1.25×`, `1.5×`, `2×`). Lecture bit-perfect à `1.0×`, interpolation cubique Hermite lissée en vitesse variable.
 - Moteur audio temps réel découplé, transitions anti-clic douces, disque ou bobines de cassette manipulables avec inertie et 5 modes de barre de navigation.
 
@@ -170,7 +186,8 @@ Le bouton `+` permet d'ajouter uniquement les appareils souhaités — chacun ac
 ### Visualisations, Playlists, Tags & Conversion audio
 - **13 visualisations** temps réel (`Décibel 2D`, `Constellation`, `Orbite Pulsar`, `Cosmos Bulle`, `Flux Particules`, `Grille 3D`, `Polygones`, `Sinusoïdes`, `Sismographe`, `Relief`, `Spectrogramme`, `FFT 64`, `Oscilloscope`), **6 palettes**, préréglages partageables `.binampvisu`, mode **Showcase** et plein écran au double-clic.
 - **Playlists & Tags** : format ouvert `.playlist`, import/export `.m3u` / `.m3u8` / `.pls`, file d'attente prioritaire, filtre instantané, édition des métadonnées et pochettes (`Infos & Tags`, clic sur le titre ou `I` / `T`).
-- **Enregistrer sous / Convertir** (`Ctrl+Maj+S` ou `ENREG. SOUS / CONV.`) : convertit une piste ou toute la playlist vers `WAV` 16/24 bits (natif) ou `FLAC`, `MP3 320k`, `OGG`, `OPUS`, `M4A` (via `ffmpeg`), ou extrait la piste audio d'une vidéo, avec ou sans application du Rack FX.
+- **Fenêtre dédiée « Enregistrer sous / Convertir »** (`Ctrl+Maj+S`, menu `BINAMP` ou `ENREG. SOUS / CONV.`) : convertit la piste courante, toute la playlist ou un autre fichier (bouton ou glisser-déposer direct) vers **8 formats** (`FLAC`, `WAV 16 bits`, `WAV 24 bits`, `AIFF`, `MP3 320k`, `OGG`, `OPUS`, `M4A`), extrait directement l'audio des fichiers vidéo (`VIDÉO → AUDIO`), avec ou sans application du Rack FX. Conçu pour les gros fichiers avec suivi temps réel (étape, pourcentage, durée traitée, vitesse, estimation du temps restant, taille écrite) et **annulation immédiate** avec nettoyage automatique du fichier partiel.
+- **Fenêtre dédiée « À propos »** (menu `BINAMP` ou `?`) : version installée, état du moteur audio / `ffmpeg` et récapitulatif complet des raccourcis et gestes.
 - **Budget graphique sobre** : `Sobre` (30 ips), `Équilibré` (60 ips) ou `Riche` (120 ips) ; pause automatique du rendu dès que la fenêtre est masquée.
 
 ---
