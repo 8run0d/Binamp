@@ -1,11 +1,11 @@
-//! Panneau Paramètres organisé en quatre onglets épurés avec icônes vectorielles :
-//! 1. **Thèmes** : Catalogue unifié sans doublon (intégrés, packs installés, paquets ZIP v3),
-//!    import et sous-modale dédiée de gestion des thèmes installés.
-//! 2. **Apparence** : Climat sombre/clair, Lueur/Texture papier, Couleur d'accent, Budget graphique,
-//!    Décoration de platine et Visualisation.
-//! 3. **Contrôles & MIDI** : Raccourcis éditables (Clavier, Souris + boutons spéciaux, MIDI)
+//! Panneau Paramètres organisé en trois volets épurés avec icônes vectorielles :
+//! 1. **Apparence** : Carrousel de thèmes (aperçu centré + import + sous-modale de gestion),
+//!    suivi des commandes propres au thème actif (Climat, Lueur/Texture papier, Décoration,
+//!    Visualisation, Couleur d'accent, Budget graphique).
+//! 2. **Contrôles & MIDI** : Raccourcis éditables (Clavier, Souris + boutons spéciaux, MIDI)
 //!    et assignations continues MIDI (Volume, Balance/Pan, Vitesse, Rack FX) avec mode Apprentissage.
-//! 4. **Système** : Playlist au démarrage, Décorations de fenêtre, Réseau & Mises à jour.
+//! 3. **Système** : Playlist au démarrage, Décorations de fenêtre, sous-menu déployable Codecs
+//!    & Décodage, Réseau & Mises à jour.
 
 use crate::assignations::{ActionRaccourci, CibleApprentissage, CibleContinueMidi};
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
@@ -13,6 +13,7 @@ use crate::midi::EtatMidi;
 use crate::reglages::{
     tsl_vers_rvb, DeclencheurDeco, EntreeThemeInstalle, ReglagesBinamp, SourceTheme,
 };
+use binamp_audio::{trouver_ffmpeg, PreferenceDecodeur};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, entete_modale, ligne, lueur_rect, ombre_portee_theme,
     peindre_corps_bouton_hifi, rect, rect_theme, texte, texte_centre, tronquer, BudgetGraphique,
@@ -25,7 +26,6 @@ use toile::{Couleur, Disque, Image, Melange, Toile};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OngletParametres {
     #[default]
-    Themes,
     Apparence,
     ControlesMidi,
     Systeme,
@@ -38,15 +38,17 @@ pub enum SousVueControles {
     MidiContinu,
 }
 
-/// État visuel persistant du panneau Paramètres (onglet, défilements, catalogue unifié des thèmes).
+/// État visuel persistant du panneau Paramètres (3 onglets, défilements, sous-modale thèmes, codecs).
 #[derive(Clone, Debug, Default)]
 pub struct EtatUiParametres {
     pub onglet: OngletParametres,
     pub sous_vue: SousVueControles,
-    pub defilement_themes: f32,
+    pub defilement_apparence: f32,
     pub defilement_modale_themes: f32,
     pub modale_themes_ouverte: bool,
     pub defilement_controles: f32,
+    pub defilement_systeme: f32,
+    pub codecs_deplies: bool,
     pub apprentissage: Option<CibleApprentissage>,
     pub catalogue_themes: Vec<EntreeThemeInstalle>,
     pub decos_utilisateur: Vec<(PathBuf, FichierDeco)>,
@@ -69,15 +71,17 @@ pub struct GeometrieModaleThemes {
 
 #[derive(Clone, Debug, Default)]
 pub struct GeometrieParametres {
-    pub onglets: [(Zone, OngletParametres); 4],
-    // Onglet Thèmes (dédié, sans doublon)
-    pub zone_liste_themes: Zone,
-    pub hauteur_totale_themes: f32,
-    pub cartes_themes: Vec<(Zone, usize)>,
+    pub onglets: [(Zone, OngletParametres); 3],
+    // Onglet Apparence : carrousel de thèmes (aperçu centré) + commandes propres au thème
+    pub zone_liste_apparence: Zone,
+    pub hauteur_totale_apparence: f32,
+    pub carrousel_precedent: Zone,
+    pub carrousel_suivant: Zone,
+    pub carrousel_carte_gauche: Option<(Zone, usize)>,
+    pub carrousel_carte_droite: Option<(Zone, usize)>,
+    pub carrousel_points: Vec<(Zone, usize)>,
     pub bouton_importer_theme: Zone,
     pub bouton_gerer_themes: Zone,
-    // Onglet Apparence
-    pub bouton_aller_themes: Zone,
     pub boutons_mode: [(Zone, ModeTheme); 2],
     pub barre_budget: Zone,
     pub pastilles_accent: Vec<(Zone, usize)>,
@@ -107,10 +111,16 @@ pub struct GeometrieParametres {
     pub boutons_apprendre_continu: Vec<(Zone, CibleContinueMidi)>,
     pub boutons_effacer_continu: Vec<(Zone, CibleContinueMidi)>,
     pub bouton_raz_controles: Zone,
-    // Onglet Système
+    // Onglet Système (avec sous-menu déployable Codecs)
+    pub zone_liste_systeme: Zone,
+    pub hauteur_totale_systeme: f32,
     pub boutons_playlist_demarrage: [(Zone, bool); 2],
     pub boutons_masquer_deco: [(Zone, bool); 2],
     pub boutons_declencheur_deco: [(Zone, DeclencheurDeco); 3],
+    pub bouton_entete_codecs: Zone,
+    pub boutons_pref_decodeur: [(Zone, PreferenceDecodeur); 3],
+    pub bouton_codecs_video: Zone,
+    pub bouton_codecs_gapless: Zone,
     pub boutons_reseau: [(Zone, bool); 2],
     pub bouton_maj_auto: Zone,
     pub bouton_ignorer_maj: Zone,
@@ -524,12 +534,11 @@ pub fn peindre_parametres(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
     let mut cy = inner.y;
 
-    /* ——— BARRE DE 4 ONGLETS EN TÊTE ——— */
-    let gap_ong = 5.0;
-    let w_ong = ((inner.l - 3.0 * gap_ong) / 4.0).floor();
-    let w_ong_der = (inner.l - 3.0 * gap_ong - 3.0 * w_ong).max(64.0);
+    /* ——— BARRE DE 3 ONGLETS EN TÊTE (APPARENCE · CONTRÔLES · SYSTÈME) ——— */
+    let gap_ong = 6.0;
+    let w_ong = ((inner.l - 2.0 * gap_ong) / 3.0).floor();
+    let w_ong_der = (inner.l - 2.0 * gap_ong - 2.0 * w_ong).max(80.0);
     let onglets = [
-        (OngletParametres::Themes, IconeParam::Hifi, "THÈMES"),
         (OngletParametres::Apparence, IconeParam::Papier, "APPARENCE"),
         (
             OngletParametres::ControlesMidi,
@@ -539,7 +548,7 @@ pub fn peindre_parametres(
         (OngletParametres::Systeme, IconeParam::Systeme, "SYSTÈME"),
     ];
     for (i, (ong, ic, lbl)) in onglets.into_iter().enumerate() {
-        let w_cur = if i == 3 { w_ong_der } else { w_ong };
+        let w_cur = if i == 2 { w_ong_der } else { w_ong };
         let zo = Zone::new(inner.x + i as f32 * (w_ong + gap_ong), cy, w_cur, 26.0);
         bouton_icone_sobre(
             toile,
@@ -552,31 +561,17 @@ pub fn peindre_parametres(
             ui.onglet == ong,
             sur(zo),
             true,
-            8.1,
+            8.4,
             densite,
         );
         geo.onglets[i] = (zo, ong);
     }
     cy += 34.0;
     ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
-    cy += 12.0;
+    cy += 10.0;
 
     let zone_contenu = Zone::new(inner.x, cy, inner.l, (inner.bas() - cy).max(40.0));
     match ui.onglet {
-        OngletParametres::Themes => {
-            peindre_onglet_themes(
-                toile,
-                img,
-                rep,
-                theme,
-                zone_contenu,
-                reglages,
-                ui,
-                survol,
-                densite,
-                &mut geo,
-            );
-        }
         OngletParametres::Apparence => {
             peindre_onglet_apparence(
                 toile,
@@ -614,6 +609,7 @@ pub fn peindre_parametres(
                 theme,
                 zone_contenu,
                 reglages,
+                ui,
                 etat_maj,
                 survol,
                 densite,
@@ -671,256 +667,154 @@ fn peindre_apercu_palette_theme(
     );
 }
 
-/* ——— ONGLET 1 : THÈMES (CATALOGUE UNIFIÉ SANS DOUBLON + GESTION) ——— */
-
-#[allow(clippy::too_many_arguments)]
-fn peindre_onglet_themes(
-    toile: &mut Toile,
+/// Peint un mini-lecteur Binamp fidèle aux couleurs, coins et style d'un thème pour le carrousel.
+fn peindre_mini_lecteur_theme(
     img: &mut Image,
     rep: u32,
-    theme: &ThemeBinamp,
-    inner: Zone,
-    reglages: &ReglagesBinamp,
-    ui: &mut EtatUiParametres,
-    survol: Option<[f32; 2]>,
-    densite: f32,
-    geo: &mut GeometrieParametres,
+    theme_ui: &ThemeBinamp,
+    z: Zone,
+    entree: &EntreeThemeInstalle,
+    est_centre: bool,
+    mode_actif: Option<ModeTheme>,
+    accent_actif: Option<[u8; 3]>,
 ) {
-    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
-    let mut cy = inner.y;
-
-    // En-tête : titre + nombre de thèmes installés
-    let nb = ui.catalogue_themes.len();
-    texte(
-        toile,
-        img,
-        rep,
-        &format!("THÈMES INSTALLÉS · {nb}"),
-        &theme.police_mono,
-        9.0,
-        700.0,
-        inner.x,
-        cy,
-        theme.accent,
-        densite,
-    );
-    let nom_actif = reglages
-        .theme_perso
-        .as_ref()
-        .map(|p| p.nom.as_str())
-        .unwrap_or_else(|| reglages.style_theme.nom());
-    texte(
-        toile,
-        img,
-        rep,
-        &format!("Actif : {}", tronquer(nom_actif, 24)),
-        &theme.police_sans,
-        9.0,
-        600.0,
-        inner.x + 160.0,
-        cy,
-        theme.texte_secondaire,
-        densite,
-    );
-    cy += 18.0;
-
-    // Barre d'actions dédiée : Importer + Gérer les thèmes installés (sous-modale)
-    let gap = 8.0;
-    let w_g = ((inner.l - gap) * 0.50).floor();
-    let w_d = (inner.l - gap - w_g).max(90.0);
-    geo.bouton_importer_theme = Zone::new(inner.x, cy, w_g, 26.0);
-    geo.bouton_gerer_themes = Zone::new(inner.x + w_g + gap, cy, w_d, 26.0);
-    bouton_icone_sobre(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.bouton_importer_theme,
-        IconeParam::Importer,
-        "IMPORTER .BINAMPTHEME",
-        false,
-        sur(geo.bouton_importer_theme),
-        true,
-        8.2,
-        densite,
-    );
-    bouton_icone_sobre(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.bouton_gerer_themes,
-        IconeParam::Liste,
-        "GÉRER LES THÈMES…",
-        ui.modale_themes_ouverte,
-        sur(geo.bouton_gerer_themes),
-        true,
-        8.2,
-        densite,
-    );
-    cy += 34.0;
-
-    // Pied réservé pour la mention Binamp Ardoise
-    let h_pied = 26.0;
-    let z_liste = Zone::new(
-        inner.x,
-        cy,
-        inner.l,
-        (inner.bas() - cy - h_pied - 6.0).max(80.0),
-    );
-    geo.zone_liste_themes = z_liste;
-
-    let h_carte = 54.0;
-    let ecart = 6.0;
-    let total_h = if ui.catalogue_themes.is_empty() {
-        0.0
-    } else {
-        ui.catalogue_themes.len() as f32 * (h_carte + ecart) - ecart
+    let mode = mode_actif.unwrap_or(entree.fichier.mode_defaut);
+    let pal = match mode {
+        ModeTheme::Sombre => &entree.fichier.sombre,
+        ModeTheme::Clair => &entree.fichier.clair,
     };
-    geo.hauteur_totale_themes = total_h;
-    let max_defil = (total_h - z_liste.h).max(0.0);
-    ui.defilement_themes = ui.defilement_themes.clamp(0.0, max_defil);
-
-    img.decouper(Some([z_liste.x, z_liste.y, z_liste.l, z_liste.h]));
-    for (idx, entree) in ui.catalogue_themes.iter().enumerate() {
-        let y_c = z_liste.y + idx as f32 * (h_carte + ecart) - ui.defilement_themes;
-        if y_c + h_carte < z_liste.y - 2.0 || y_c > z_liste.bas() + 2.0 {
-            continue;
+    let acc_rvb = accent_actif.unwrap_or_else(|| {
+        let (acc_s, acc_c) = entree.fichier.accent_defaut_rvb();
+        match mode {
+            ModeTheme::Sombre => acc_s,
+            ModeTheme::Clair => acc_c,
         }
-        let zc = Zone::new(z_liste.x, y_c, z_liste.l, h_carte);
-        let actif = entree.est_actif(reglages);
-        let surv_c = survol.is_some_and(|[px, py]| z_liste.contient(px, py) && zc.contient(px, py));
-        let fond_c = if actif {
-            theme.accent_sombre_fond
-        } else if surv_c {
-            theme.surface_haute
-        } else {
-            theme.surface_ecran
-        };
-        let bord_c = if actif || surv_c {
-            theme.accent
-        } else {
-            theme.bord
-        };
-        cadre_theme(
-            img,
-            rep,
-            theme,
-            zc,
-            fond_c,
-            bord_c,
-            if actif { 1.4 } else { 1.0 },
-            theme.rayon_bouton,
-        );
+    });
+    let alpha = if est_centre { 1.0 } else { 0.72 };
+    let acc = Couleur([acc_rvb[0], acc_rvb[1], acc_rvb[2], 255]).alpha(alpha);
+    let c_fond = Couleur::hex(&pal.fond).alpha(alpha);
+    let c_surf = Couleur::hex(&pal.surface_haute).alpha(alpha);
+    let c_ecran = Couleur::hex(&pal.surface_ecran).alpha(alpha);
+    let c_bord = if est_centre {
+        theme_ui.accent
+    } else {
+        Couleur::hex(&pal.bord_fort).alpha(alpha)
+    };
+    let c_txt = Couleur::hex(&pal.texte).alpha(alpha * 0.75);
+    let _rayon = entree.fichier.rayon_panneau.min(5.0);
 
-        // Aperçu miniature 4 pastilles à gauche
-        let z_ap = Zone::new(zc.x + 8.0, zc.y + 9.0, 38.0, 36.0);
-        peindre_apercu_palette_theme(img, rep, theme, z_ap, entree);
-
-        // Texte central : nom + badge + description courte
-        let x_txt = z_ap.droite() + 10.0;
-        let w_etat = 74.0;
-        let max_txt = (zc.droite() - x_txt - w_etat - 14.0).max(80.0);
-        let nom_aff = tronquer(&entree.fichier.nom, (max_txt / 6.8).max(12.0) as usize);
-        texte(
-            toile,
-            img,
-            rep,
-            &nom_aff,
-            &theme.police_sans,
-            11.0,
-            700.0,
-            x_txt,
-            zc.y + 8.0,
-            if actif { theme.accent } else { theme.texte },
-            densite,
-        );
-
-        // Badge d'origine discret sur la même ligne
-        let badge = entree.badge();
-        let x_badge = (x_txt + nom_aff.chars().count() as f32 * 6.4 + 10.0)
-            .min(zc.droite() - w_etat - 96.0)
-            .max(x_txt + 60.0);
-        let z_badge = Zone::new(x_badge, zc.y + 8.0, (badge.chars().count() as f32 * 5.6 + 10.0).min(88.0), 15.0);
-        cadre_theme(
-            img,
-            rep,
-            theme,
-            z_badge,
-            theme.surface,
-            theme.bord,
-            1.0,
-            theme.rayon_bouton.min(3.0),
-        );
-        texte_centre(
-            toile,
-            img,
-            rep,
-            badge,
-            &theme.police_mono,
-            7.4,
-            700.0,
-            z_badge,
-            theme.texte_secondaire,
-            densite,
-        );
-
-        let desc_brut = if entree.fichier.description.is_empty() {
-            "Thème personnalisé .binamptheme"
-        } else {
-            entree.fichier.description.as_str()
-        };
-        let desc = tronquer(desc_brut, (max_txt / 5.4).max(18.0) as usize);
-        texte(
-            toile,
-            img,
-            rep,
-            &desc,
-            &theme.police_sans,
-            9.2,
-            400.0,
-            x_txt,
-            zc.y + 28.0,
-            theme.texte_secondaire,
-            densite,
-        );
-
-        // Pastille état à droite
-        let z_btn = Zone::new(zc.droite() - w_etat - 8.0, zc.y + 15.0, w_etat, 24.0);
-        bouton_texte(
-            toile,
-            img,
-            rep,
-            theme,
-            z_btn,
-            if actif { "ACTIF" } else { "APPLIQUER" },
-            actif,
-            surv_c,
-            true,
-            8.0,
-            densite,
-        );
-
-        geo.cartes_themes.push((zc, idx));
-    }
-    img.decouper(None);
-
-    // Note discrète sur le futur module créateur Binamp Ardoise
-    let y_pied = inner.bas() - h_pied + 4.0;
-    ligne(img, rep, inner.x, y_pied - 4.0, inner.droite(), y_pied - 4.0, theme.bord, 1.0);
-    texte(
-        toile,
+    cadre(
         img,
         rep,
-        "Binamp Ardoise (éditeur et exporteur visuel de thèmes) — futur module optionnel à l'installation.",
-        &theme.police_sans,
-        8.8,
-        500.0,
-        inner.x,
-        y_pied + 2.0,
-        theme.texte_discret,
-        densite,
+        z,
+        c_fond,
+        c_bord,
+        if est_centre { 1.3 } else { 1.0 },
     );
+
+    let iz = z.retrait(3.0);
+    if iz.l < 18.0 || iz.h < 14.0 {
+        return;
+    }
+
+    // Mini barre haute + pastille accent
+    let h_top = (iz.h * 0.16).clamp(3.0, 6.0);
+    rect(img, rep, Zone::new(iz.x, iz.y, iz.l, h_top), c_surf);
+    rect(
+        img,
+        rep,
+        Zone::new(iz.x + 2.0, iz.y + 1.0, (iz.l * 0.22).max(5.0), (h_top - 2.0).max(1.5)),
+        acc,
+    );
+
+    let y_corps = iz.y + h_top + 2.0;
+    let h_corps = (iz.bas() - y_corps).max(8.0);
+    let w_gauche = (iz.l * 0.64).floor();
+    let w_droite = (iz.l - w_gauche - 2.0).max(6.0);
+
+    // Panneau principal gauche (platine + mini forme d'onde)
+    let z_g = Zone::new(iz.x, y_corps, w_gauche, h_corps);
+    rect(img, rep, z_g, c_ecran);
+
+    // Platine miniature fidèle au style du thème (Disque / Cassette / Lecteur vertical)
+    let r_plat = (h_corps * 0.34).clamp(4.0, 11.0);
+    let cx_p = z_g.x + r_plat + 4.0;
+    let cy_p = z_g.y + h_corps * 0.50;
+    match entree.fichier.style {
+        StyleTheme::Papier => {
+            let cw = (r_plat * 2.1).min(z_g.l * 0.36);
+            let ch = (r_plat * 1.4).min(h_corps - 4.0);
+            let zc = Zone::new(z_g.x + 3.0, cy_p - ch * 0.5, cw, ch);
+            cadre(img, rep, zc, c_surf, c_txt.alpha(0.55), 0.9);
+            img.disque(
+                Disque::plein([zc.x + cw * 0.32, cy_p], (ch * 0.22).max(1.5), acc, rep),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([zc.x + cw * 0.68, cy_p], (ch * 0.22).max(1.5), c_fond, rep),
+                Melange::Normal,
+            );
+        }
+        StyleTheme::Hifi => {
+            let vw = (r_plat * 1.5).min(z_g.l * 0.30);
+            let vh = (h_corps - 6.0).max(6.0);
+            let zv = Zone::new(z_g.x + 3.0, z_g.y + 3.0, vw, vh);
+            cadre(img, rep, zv, c_surf, c_txt.alpha(0.65), 1.0);
+            rect(
+                img,
+                rep,
+                Zone::new(zv.x + 2.0, zv.y + 2.0, (vw - 4.0).max(2.0), (vh * 0.36).max(2.0)),
+                acc,
+            );
+        }
+        StyleTheme::Classique => {
+            img.disque(
+                Disque::plein([cx_p, cy_p], r_plat, acc.alpha(0.35), rep),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([cx_p, cy_p], (r_plat * 0.72).max(2.0), c_surf, rep),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([cx_p, cy_p], (r_plat * 0.26).max(1.2), acc, rep),
+                Melange::Normal,
+            );
+        }
+    }
+
+    // Mini forme d'onde à côté de la platine
+    let x_onde = z_g.x + (r_plat * 2.2).min(z_g.l * 0.42) + 6.0;
+    let w_onde = (z_g.droite() - x_onde - 3.0).max(4.0);
+    let hauteurs = [0.35_f32, 0.72, 0.54, 0.92, 0.66, 0.80, 0.44, 0.60];
+    let nb_b = if est_centre { 8 } else { 5 };
+    let pas = (w_onde / nb_b as f32).max(2.0);
+    for i in 0..nb_b {
+        let bh = (h_corps * 0.60 * hauteurs[i]).max(2.0);
+        let col = if i < nb_b / 2 + 1 { acc } else { c_txt.alpha(0.45) };
+        rect(
+            img,
+            rep,
+            Zone::new(x_onde + i as f32 * pas, cy_p - bh * 0.5, (pas - 1.2).max(1.2), bh),
+            col,
+        );
+    }
+
+    // Mini playlist à droite
+    let z_d = Zone::new(z_g.droite() + 2.0, y_corps, w_droite, h_corps);
+    rect(img, rep, z_d, c_surf);
+    let nb_l = if est_centre { 4 } else { 3 };
+    let pas_l = ((h_corps - 6.0) / nb_l as f32).max(3.0);
+    for l in 0..nb_l {
+        let yl = z_d.y + 3.0 + l as f32 * pas_l;
+        let col = if l == 1 { acc } else { c_txt.alpha(0.42) };
+        rect(
+            img,
+            rep,
+            Zone::new(z_d.x + 2.0, yl, (w_droite - 4.0).max(2.0), (pas_l * 0.45).clamp(1.5, 3.0)),
+            col,
+        );
+    }
 }
 
 /// Peint la sous-modale dédiée de gestion des thèmes installés (liste stylisée, import, retrait).
@@ -1229,7 +1123,7 @@ pub fn peindre_modale_gestion_themes(
     geo
 }
 
-/* ——— ONGLET 2 : APPARENCE (RÉGLAGES DU THÈME ACTIF, DÉCORATION, VISU) ——— */
+/* ——— ONGLET 1 : APPARENCE (CARROUSEL THÈMES CENTRÉ + COMMANDES PROPRES AU THÈME) ——— */
 
 #[allow(clippy::too_many_arguments)]
 fn peindre_onglet_apparence(
@@ -1239,65 +1133,377 @@ fn peindre_onglet_apparence(
     theme: &ThemeBinamp,
     inner: Zone,
     reglages: &ReglagesBinamp,
-    _ui: &EtatUiParametres,
+    ui: &mut EtatUiParametres,
     survol: Option<[f32; 2]>,
     densite: f32,
     geo: &mut GeometrieParametres,
 ) {
-    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
-    let mut cy = inner.y;
+    geo.zone_liste_apparence = inner;
+    let hauteur_estimee = 420.0_f32;
+    let max_defil = (hauteur_estimee - inner.h).max(0.0);
+    ui.defilement_apparence = ui.defilement_apparence.clamp(0.0, max_defil);
+
+    let sur = |zone: Zone| {
+        survol.is_some_and(|[px, py]| inner.contient(px, py) && zone.contient(px, py))
+    };
+
+    img.decouper(Some([inner.x, inner.y, inner.l, inner.h]));
+
+    let mut cy = inner.y - ui.defilement_apparence;
+    let y_depart = cy;
     let gap = 8.0;
     let w_g = ((inner.l - gap) * 0.50).floor();
     let w_d = (inner.l - gap - w_g).max(80.0);
     let x_d = inner.x + w_g + gap;
 
-    // 1. Rappel discret du thème actif + accès direct à l'onglet dédié Thèmes (zéro doublon)
-    let nom_actif = reglages
-        .theme_perso
-        .as_ref()
-        .map(|p| p.nom.as_str())
-        .unwrap_or_else(|| reglages.style_theme.nom());
-    let z_rappel = Zone::new(inner.x, cy, inner.l, 26.0);
-    cadre_theme(
-        img,
-        rep,
-        theme,
-        z_rappel,
-        theme.surface_ecran,
-        theme.bord,
-        1.0,
-        theme.rayon_bouton,
-    );
+    // 1. En-tête du carrousel de thèmes + actions Importer / Gérer…
+    let nb_themes = ui.catalogue_themes.len();
+    let idx_actif = ui
+        .catalogue_themes
+        .iter()
+        .position(|e| e.est_actif(reglages))
+        .unwrap_or(0);
+    let titre_th = if nb_themes > 0 {
+        format!("THÈME · {}/{nb_themes}", idx_actif + 1)
+    } else {
+        "THÈME".to_string()
+    };
     texte(
         toile,
         img,
         rep,
-        &format!("THÈME ACTIF : {}", tronquer(&nom_actif.to_ascii_uppercase(), 24)),
+        &titre_th,
         &theme.police_mono,
-        8.6,
+        9.0,
         700.0,
-        z_rappel.x + 8.0,
-        z_rappel.y + 7.0,
-        theme.texte,
+        inner.x,
+        cy + 5.0,
+        theme.accent,
         densite,
     );
-    geo.bouton_aller_themes = Zone::new(z_rappel.droite() - 126.0, z_rappel.y + 3.0, 122.0, 20.0);
+    let w_gerer = 92.0;
+    let w_imp = 98.0;
+    geo.bouton_gerer_themes = Zone::new(inner.droite() - w_gerer, cy, w_gerer, 22.0);
+    geo.bouton_importer_theme = Zone::new(geo.bouton_gerer_themes.x - 6.0 - w_imp, cy, w_imp, 22.0);
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_importer_theme,
+        IconeParam::Importer,
+        "IMPORTER",
+        false,
+        sur(geo.bouton_importer_theme),
+        true,
+        7.8,
+        densite,
+    );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_gerer_themes,
+        IconeParam::Liste,
+        "GÉRER…",
+        ui.modale_themes_ouverte,
+        sur(geo.bouton_gerer_themes),
+        true,
+        7.8,
+        densite,
+    );
+    cy += 28.0;
+
+    // 1 bis. Carrousel avec aperçu central mis en avant + aperçus latéraux cliquables
+    let h_car = 90.0;
+    let w_nav = 24.0;
+    let gap_car = 6.0;
+    geo.carrousel_precedent = Zone::new(inner.x, cy + 12.0, w_nav, h_car - 24.0);
+    geo.carrousel_suivant = Zone::new(inner.droite() - w_nav, cy + 12.0, w_nav, h_car - 24.0);
+    let actif_nav = nb_themes > 1;
     bouton_texte(
         toile,
         img,
         rep,
         theme,
-        geo.bouton_aller_themes,
-        "CHANGER DE THÈME →",
+        geo.carrousel_precedent,
+        "‹",
         false,
-        sur(geo.bouton_aller_themes),
-        true,
-        7.6,
+        actif_nav && sur(geo.carrousel_precedent),
+        actif_nav,
+        14.0,
         densite,
     );
-    cy += 34.0;
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.carrousel_suivant,
+        "›",
+        false,
+        actif_nav && sur(geo.carrousel_suivant),
+        actif_nav,
+        14.0,
+        densite,
+    );
 
-    // 2. Réglages d'apparence propres au thème actif
+    let x_piste = geo.carrousel_precedent.droite() + gap_car;
+    let w_piste = (geo.carrousel_suivant.x - gap_car - x_piste).max(160.0);
+
+    if nb_themes > 0 {
+        let w_centre = if nb_themes == 1 {
+            w_piste
+        } else {
+            (w_piste * 0.56).floor().clamp(180.0, 268.0)
+        };
+        let w_cote = if nb_themes > 1 {
+            ((w_piste - w_centre - 2.0 * gap_car) * 0.5).floor().max(48.0)
+        } else {
+            0.0
+        };
+        let x_centre = x_piste + if nb_themes > 1 { w_cote + gap_car } else { 0.0 };
+
+        // Carte latérale gauche (thème précédent)
+        if nb_themes > 1 {
+            let idx_prev = (idx_actif + nb_themes - 1) % nb_themes;
+            let z_g = Zone::new(x_piste, cy + 8.0, w_cote, h_car - 16.0);
+            let surv_g = sur(z_g);
+            cadre_theme(
+                img,
+                rep,
+                theme,
+                z_g,
+                if surv_g { theme.surface_haute } else { theme.surface_ecran },
+                if surv_g { theme.accent } else { theme.bord },
+                1.0,
+                theme.rayon_bouton,
+            );
+            let z_ap_g = Zone::new(z_g.x + 5.0, z_g.y + 5.0, (z_g.l - 10.0).max(20.0), 42.0);
+            peindre_mini_lecteur_theme(
+                img,
+                rep,
+                theme,
+                z_ap_g,
+                &ui.catalogue_themes[idx_prev],
+                false,
+                None,
+                None,
+            );
+            texte_centre(
+                toile,
+                img,
+                rep,
+                &tronquer(&ui.catalogue_themes[idx_prev].fichier.nom, 11),
+                &theme.police_sans,
+                8.0,
+                600.0,
+                Zone::new(z_g.x + 2.0, z_ap_g.bas() + 3.0, z_g.l - 4.0, 16.0),
+                if surv_g { theme.texte } else { theme.texte_discret },
+                densite,
+            );
+            geo.carrousel_carte_gauche = Some((z_g, idx_prev));
+        }
+
+        // Carte centrale (thème actif mis en avant)
+        let entree_c = &ui.catalogue_themes[idx_actif];
+        let z_c = Zone::new(x_centre, cy, w_centre, h_car);
+        lueur_rect(img, rep, theme, z_c, theme.accent, 0.35);
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_c,
+            theme.accent_sombre_fond,
+            theme.accent,
+            1.5,
+            theme.rayon_bouton,
+        );
+
+        let w_ap_c = (z_c.l * 0.44).floor().clamp(84.0, 112.0);
+        let z_ap_c = Zone::new(z_c.x + 8.0, z_c.y + 8.0, w_ap_c, z_c.h - 16.0);
+        let acc_courant = match reglages.mode_theme {
+            ModeTheme::Sombre => reglages.accent_sombre,
+            ModeTheme::Clair => reglages.accent_clair,
+        };
+        peindre_mini_lecteur_theme(
+            img,
+            rep,
+            theme,
+            z_ap_c,
+            entree_c,
+            true,
+            Some(reglages.mode_theme),
+            Some(acc_courant),
+        );
+
+        let x_tc = z_ap_c.droite() + 9.0;
+        let w_tc = (z_c.droite() - x_tc - 7.0).max(60.0);
+        let max_ch = (w_tc / 6.2).max(10.0) as usize;
+        texte(
+            toile,
+            img,
+            rep,
+            &tronquer(&entree_c.fichier.nom, max_ch),
+            &theme.police_sans,
+            11.2,
+            700.0,
+            x_tc,
+            z_c.y + 9.0,
+            theme.accent,
+            densite,
+        );
+        let badge = entree_c.badge();
+        let z_badge = Zone::new(
+            x_tc,
+            z_c.y + 27.0,
+            (badge.chars().count() as f32 * 5.4 + 10.0).min(w_tc),
+            14.0,
+        );
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_badge,
+            theme.surface,
+            theme.bord_fort,
+            1.0,
+            theme.rayon_bouton.min(3.0),
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            badge,
+            &theme.police_mono,
+            7.2,
+            700.0,
+            z_badge,
+            theme.texte_secondaire,
+            densite,
+        );
+        let desc = if entree_c.fichier.description.is_empty() {
+            "Thème .binamptheme"
+        } else {
+            entree_c.fichier.description.as_str()
+        };
+        let l1_max = (w_tc / 5.0).max(12.0) as usize;
+        let (l1, l2) = if desc.chars().count() > l1_max {
+            let cut = desc
+                .char_indices()
+                .take(l1_max)
+                .filter(|(_, c)| *c == ' ')
+                .last()
+                .map(|(i, _)| i)
+                .unwrap_or_else(|| {
+                    desc.char_indices()
+                        .nth(l1_max)
+                        .map(|(i, _)| i)
+                        .unwrap_or(desc.len())
+                });
+            (desc[..cut].trim(), desc[cut..].trim())
+        } else {
+            (desc, "")
+        };
+        texte(
+            toile,
+            img,
+            rep,
+            l1,
+            &theme.police_sans,
+            8.4,
+            400.0,
+            x_tc,
+            z_c.y + 47.0,
+            theme.texte_secondaire,
+            densite,
+        );
+        if !l2.is_empty() {
+            texte(
+                toile,
+                img,
+                rep,
+                &tronquer(l2, l1_max),
+                &theme.police_sans,
+                8.4,
+                400.0,
+                x_tc,
+                z_c.y + 60.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
+
+        // Carte latérale droite (thème suivant)
+        if nb_themes > 1 {
+            let idx_next = (idx_actif + 1) % nb_themes;
+            let z_dr = Zone::new(z_c.droite() + gap_car, cy + 8.0, w_cote, h_car - 16.0);
+            let surv_dr = sur(z_dr);
+            cadre_theme(
+                img,
+                rep,
+                theme,
+                z_dr,
+                if surv_dr { theme.surface_haute } else { theme.surface_ecran },
+                if surv_dr { theme.accent } else { theme.bord },
+                1.0,
+                theme.rayon_bouton,
+            );
+            let z_ap_d = Zone::new(z_dr.x + 5.0, z_dr.y + 5.0, (z_dr.l - 10.0).max(20.0), 42.0);
+            peindre_mini_lecteur_theme(
+                img,
+                rep,
+                theme,
+                z_ap_d,
+                &ui.catalogue_themes[idx_next],
+                false,
+                None,
+                None,
+            );
+            texte_centre(
+                toile,
+                img,
+                rep,
+                &tronquer(&ui.catalogue_themes[idx_next].fichier.nom, 11),
+                &theme.police_sans,
+                8.0,
+                600.0,
+                Zone::new(z_dr.x + 2.0, z_ap_d.bas() + 3.0, z_dr.l - 4.0, 16.0),
+                if surv_dr { theme.texte } else { theme.texte_discret },
+                densite,
+            );
+            geo.carrousel_carte_droite = Some((z_dr, idx_next));
+        }
+    }
+    cy += h_car + 6.0;
+
+    // Indicateurs de position du carrousel (cliquables)
+    if nb_themes > 1 {
+        let w_pt = 16.0_f32;
+        let gap_pt = 5.0_f32;
+        let tot_pt = nb_themes as f32 * w_pt + (nb_themes - 1) as f32 * gap_pt;
+        let x0_pt = inner.x + ((inner.l - tot_pt) * 0.5).max(0.0);
+        for i in 0..nb_themes {
+            let z_clic = Zone::new(x0_pt + i as f32 * (w_pt + gap_pt), cy - 2.0, w_pt, 10.0);
+            let z_vis = Zone::new(z_clic.x, cy + 1.0, w_pt, if i == idx_actif { 4.0 } else { 3.0 });
+            let col = if i == idx_actif {
+                theme.accent
+            } else if sur(z_clic) {
+                theme.texte_secondaire
+            } else {
+                theme.bord_fort
+            };
+            rect_theme(img, rep, theme, z_vis, col, 2.0);
+            geo.carrousel_points.push((z_clic, i));
+        }
+        cy += 11.0;
+    }
+
+    ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
+    cy += 9.0;
+
+    // 2. Commandes d'apparence propres au thème actif
     let est_papier = reglages.style_theme == StyleTheme::Papier;
     let nom_theme_court = reglages
         .theme_perso
@@ -1817,6 +2023,13 @@ fn peindre_onglet_apparence(
             densite,
         );
     }
+    cy += 14.0;
+
+    geo.hauteur_totale_apparence = (cy - y_depart).max(0.0);
+    let max_reel = (geo.hauteur_totale_apparence - inner.h).max(0.0);
+    ui.defilement_apparence = ui.defilement_apparence.clamp(0.0, max_reel);
+
+    img.decouper(None);
 }
 
 /* ——— ONGLET 2 : CONTRÔLES ÉDITABLES (CLAVIER, SOURIS, BOUTONS SPÉCIAUX, MIDI) ——— */
@@ -2248,7 +2461,7 @@ fn peindre_onglet_controles(
     );
 }
 
-/* ——— ONGLET 3 : SYSTÈME (LECTEUR, FENÊTRES, RÉSEAU & MISES À JOUR) ——— */
+/* ——— ONGLET 3 : SYSTÈME (LECTEUR, FENÊTRES, CODECS DÉPLOYABLE, RÉSEAU & MISES À JOUR) ——— */
 
 #[allow(clippy::too_many_arguments)]
 fn peindre_onglet_systeme(
@@ -2258,13 +2471,25 @@ fn peindre_onglet_systeme(
     theme: &ThemeBinamp,
     inner: Zone,
     reglages: &ReglagesBinamp,
+    ui: &mut EtatUiParametres,
     etat_maj: &EtatMiseAJour,
     survol: Option<[f32; 2]>,
     densite: f32,
     geo: &mut GeometrieParametres,
 ) {
-    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
-    let mut cy = inner.y;
+    geo.zone_liste_systeme = inner;
+    let hauteur_estimee = if ui.codecs_deplies { 448.0_f32 } else { 332.0_f32 };
+    let max_defil = (hauteur_estimee - inner.h).max(0.0);
+    ui.defilement_systeme = ui.defilement_systeme.clamp(0.0, max_defil);
+
+    let sur = |zone: Zone| {
+        survol.is_some_and(|[px, py]| inner.contient(px, py) && zone.contient(px, py))
+    };
+
+    img.decouper(Some([inner.x, inner.y, inner.l, inner.h]));
+
+    let mut cy = inner.y - ui.defilement_systeme;
+    let y_depart = cy;
     let gap = 8.0;
     let w_g = ((inner.l - gap) * 0.50).floor();
     let w_d = (inner.l - gap - w_g).max(80.0);
@@ -2430,9 +2655,201 @@ fn peindre_onglet_systeme(
     cy += 32.0;
 
     ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
-    cy += 12.0;
+    cy += 10.0;
 
-    // 2. Réseau & Mises à jour
+    // 2. Sous-menu déployable : Codecs & Décodage audio
+    let ffmpeg_ok = trouver_ffmpeg().is_some();
+    let z_ent_cod = Zone::new(inner.x, cy, inner.l, 26.0);
+    geo.bouton_entete_codecs = z_ent_cod;
+    let surv_cod = sur(z_ent_cod);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z_ent_cod,
+        if ui.codecs_deplies {
+            theme.accent_sombre_fond
+        } else if surv_cod {
+            theme.surface_haute
+        } else {
+            theme.surface_ecran
+        },
+        if ui.codecs_deplies || surv_cod {
+            theme.accent
+        } else {
+            theme.bord
+        },
+        1.0,
+        theme.rayon_bouton,
+    );
+    let fleche_cod = if ui.codecs_deplies { "▾" } else { "▸" };
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("{fleche_cod}  CODECS & DÉCODAGE AUDIO"),
+        &theme.police_mono,
+        8.8,
+        700.0,
+        z_ent_cod.x + 9.0,
+        z_ent_cod.y + 7.0,
+        if ui.codecs_deplies {
+            theme.accent
+        } else {
+            theme.texte
+        },
+        densite,
+    );
+    let resume_cod = format!(
+        "{} · {}",
+        reglages.codecs.preference.etiquette(),
+        if ffmpeg_ok { "FFMPEG ✓" } else { "NATIF" }
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        &resume_cod,
+        &theme.police_mono,
+        8.0,
+        600.0,
+        z_ent_cod.droite() - (resume_cod.chars().count() as f32 * 5.2 + 12.0),
+        z_ent_cod.y + 7.0,
+        theme.texte_secondaire,
+        densite,
+    );
+    cy += 30.0;
+
+    if ui.codecs_deplies {
+        let h_box = 104.0;
+        let z_box = Zone::new(inner.x, cy, inner.l, h_box);
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_box,
+            theme.surface_ecran,
+            theme.bord,
+            1.0,
+            theme.rayon_bouton,
+        );
+        let pad_c = 8.0;
+        let ix = z_box.x + pad_c;
+        let iw = z_box.l - 2.0 * pad_c;
+        let mut iy = z_box.y + 8.0;
+
+        // Choix du décodeur préféré
+        let w_pr = ((iw - 12.0) / 3.0).floor();
+        let w_pr_der = (iw - 12.0 - 2.0 * w_pr).max(70.0);
+        for (i, pref) in PreferenceDecodeur::TOUS.into_iter().enumerate() {
+            let wp = if i == 2 { w_pr_der } else { w_pr };
+            let zp = Zone::new(ix + i as f32 * (w_pr + 6.0), iy, wp, 23.0);
+            let dispo = pref != PreferenceDecodeur::FfmpegPrioritaire || ffmpeg_ok;
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                zp,
+                pref.etiquette(),
+                reglages.codecs.preference == pref,
+                dispo && sur(zp),
+                dispo,
+                8.0,
+                densite,
+            );
+            geo.boutons_pref_decodeur[i] = (zp, pref);
+        }
+        iy += 27.0;
+
+        texte(
+            toile,
+            img,
+            rep,
+            reglages.codecs.preference.description(),
+            &theme.police_sans,
+            8.8,
+            500.0,
+            ix,
+            iy,
+            theme.texte_secondaire,
+            densite,
+        );
+        iy += 16.0;
+
+        // Bascules Pistes audio vidéo + Gapless
+        let w_opt = ((iw - 6.0) * 0.5).floor();
+        geo.bouton_codecs_video = Zone::new(ix, iy, w_opt, 23.0);
+        geo.bouton_codecs_gapless = Zone::new(ix + w_opt + 6.0, iy, iw - w_opt - 6.0, 23.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_codecs_video,
+            if reglages.codecs.autoriser_video {
+                "AUDIO VIDÉO : ON"
+            } else {
+                "AUDIO VIDÉO : OFF"
+            },
+            reglages.codecs.autoriser_video,
+            sur(geo.bouton_codecs_video),
+            true,
+            8.0,
+            densite,
+        );
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_codecs_gapless,
+            if reglages.codecs.gapless {
+                "LECTURE GAPLESS : ON"
+            } else {
+                "LECTURE GAPLESS : OFF"
+            },
+            reglages.codecs.gapless,
+            sur(geo.bouton_codecs_gapless),
+            true,
+            8.0,
+            densite,
+        );
+        iy += 28.0;
+
+        // État réel des moteurs détectés sur la machine
+        let etat_moteurs = if cfg!(windows) {
+            format!(
+                "Moteurs : Symphonia ✓ · Media Foundation ✓ · FFmpeg {}",
+                if ffmpeg_ok { "✓" } else { "absent" }
+            )
+        } else {
+            format!(
+                "Moteurs : Symphonia (intégré) ✓ · FFmpeg {}",
+                if ffmpeg_ok { "détecté ✓" } else { "absent" }
+            )
+        };
+        texte(
+            toile,
+            img,
+            rep,
+            &etat_moteurs,
+            &theme.police_mono,
+            7.8,
+            500.0,
+            ix,
+            iy,
+            theme.texte_discret,
+            densite,
+        );
+
+        cy += h_box + 8.0;
+    }
+
+    ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
+    cy += 10.0;
+
+    // 3. Réseau & Mises à jour
     texte(
         toile,
         img,
@@ -2736,4 +3153,11 @@ fn peindre_onglet_systeme(
             }
         }
     }
+    cy += 28.0;
+
+    geo.hauteur_totale_systeme = (cy - y_depart).max(0.0);
+    let max_reel = (geo.hauteur_totale_systeme - inner.h).max(0.0);
+    ui.defilement_systeme = ui.defilement_systeme.clamp(0.0, max_reel);
+
+    img.decouper(None);
 }

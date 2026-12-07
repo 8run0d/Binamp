@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::atomic::{compiler_fence, Ordering};
+use std::sync::atomic::{compiler_fence, AtomicU8, Ordering};
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer};
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
@@ -28,6 +28,84 @@ pub enum ErreurDecodeur {
     Codec(String),
     #[error("erreur de décodage : {0}")]
     Decodage(String),
+}
+
+/// Stratégie de sélection du moteur de décodage audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PreferenceDecodeur {
+    /// Symphonia intégré pour l'audio pur, Media Foundation (Windows) / FFmpeg en repli et vidéo.
+    #[default]
+    Automatique,
+    /// Décodeur intégré Symphonia seul (FLAC, MP3, WAV, OGG/Vorbis, AAC/M4A, ALAC, AIFF).
+    SymphoniaSeul,
+    /// Privilégie FFmpeg (si détecté) pour tous les conteneurs (Opus, AC-3, DTS, WMA, MKV, WebM…).
+    FfmpegPrioritaire,
+}
+
+impl PreferenceDecodeur {
+    pub const TOUS: [Self; 3] = [Self::Automatique, Self::SymphoniaSeul, Self::FfmpegPrioritaire];
+
+    pub fn etiquette(self) -> &'static str {
+        match self {
+            Self::Automatique => "AUTO",
+            Self::SymphoniaSeul => "SYMPHONIA",
+            Self::FfmpegPrioritaire => "FFMPEG",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Automatique => "Symphonia natif + repli système/FFmpeg",
+            Self::SymphoniaSeul => "100 % intégré Rust (aucun outil externe)",
+            Self::FfmpegPrioritaire => "FFmpeg prioritaire (Opus, AC-3, DTS, MKV…)",
+        }
+    }
+}
+
+/// Préférences globales de décodage audio (synchronisées avec les réglages Système).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConfigCodecs {
+    pub preference: PreferenceDecodeur,
+    pub autoriser_video: bool,
+    pub gapless: bool,
+}
+
+impl Default for ConfigCodecs {
+    fn default() -> Self {
+        Self {
+            preference: PreferenceDecodeur::Automatique,
+            autoriser_video: true,
+            gapless: true,
+        }
+    }
+}
+
+// Encodage compact sur 1 octet : bits 0..1 = preference, bit 2 = autoriser_video, bit 3 = gapless.
+static CONFIG_CODECS_BITS: AtomicU8 = AtomicU8::new(0b1100);
+
+pub fn appliquer_config_codecs(cfg: ConfigCodecs) {
+    let pref = match cfg.preference {
+        PreferenceDecodeur::Automatique => 0u8,
+        PreferenceDecodeur::SymphoniaSeul => 1u8,
+        PreferenceDecodeur::FfmpegPrioritaire => 2u8,
+    };
+    let bits = pref | ((cfg.autoriser_video as u8) << 2) | ((cfg.gapless as u8) << 3);
+    CONFIG_CODECS_BITS.store(bits, Ordering::Relaxed);
+}
+
+pub fn config_codecs_courante() -> ConfigCodecs {
+    let bits = CONFIG_CODECS_BITS.load(Ordering::Relaxed);
+    let preference = match bits & 0b11 {
+        1 => PreferenceDecodeur::SymphoniaSeul,
+        2 => PreferenceDecodeur::FfmpegPrioritaire,
+        _ => PreferenceDecodeur::Automatique,
+    };
+    ConfigCodecs {
+        preference,
+        autoriser_video: (bits & 0b0100) != 0,
+        gapless: (bits & 0b1000) != 0,
+    }
 }
 
 /// Informations techniques d'un flux audio ouvert.
@@ -488,12 +566,37 @@ impl MediaSource for SourceFichier {
 
 impl DecodeurAudio {
     pub fn ouvrir(chemin: &Path) -> Result<Self, ErreurDecodeur> {
+        let cfg = config_codecs_courante();
         let est_video = est_conteneur_video(chemin);
+
+        if est_video && !cfg.autoriser_video {
+            return Err(ErreurDecodeur::Format(
+                "lecture des pistes audio vidéo désactivée dans Paramètres › Système › Codecs"
+                    .into(),
+            ));
+        }
+
+        // Mode FFmpeg prioritaire : ouvre directement via ffmpeg si l'exécutable est présent
+        if cfg.preference == PreferenceDecodeur::FfmpegPrioritaire && trouver_ffmpeg().is_some() {
+            match FfmpegAudio::ouvrir(chemin) {
+                Ok((ff, infos)) => {
+                    return Ok(Self {
+                        backend: BackendDecodeur::Ffmpeg(ff),
+                        infos,
+                        position_sec: 0.0,
+                        chemin: Some(chemin.to_path_buf()),
+                        amorce_symphonia: None,
+                    });
+                }
+                Err(ErreurDecodeur::AucunePiste) => return Err(ErreurDecodeur::AucunePiste),
+                Err(_) => {}
+            }
+        }
 
         // Pour les conteneurs vidéo (MP4 Twitter/X, MOV, MKV, WebM, M4V…), privilégier les décodeurs
         // vidéo natifs (Media Foundation sous Windows, ffmpeg ailleurs) dont le seek sur pistes
         // entrelacées / MP4 fragmentés / edit-lists est nettement plus fiable que Symphonia.
-        if est_video {
+        if est_video && cfg.preference != PreferenceDecodeur::SymphoniaSeul {
             #[cfg(windows)]
             match crate::decodeur_mf::MfAudio::ouvrir(chemin) {
                 Ok((mf, infos)) => {
@@ -545,6 +648,9 @@ impl DecodeurAudio {
                 Ok(dec)
             }
             Err(err_symphonia) => {
+                if cfg.preference == PreferenceDecodeur::SymphoniaSeul {
+                    return Err(err_symphonia);
+                }
                 // Sous Windows : repli natif Media Foundation (zéro dépendance externe) avant ffmpeg
                 #[cfg(windows)]
                 let err_mf: Option<ErreurDecodeur> = match crate::decodeur_mf::MfAudio::ouvrir(chemin) {
@@ -616,12 +722,13 @@ impl DecodeurAudio {
         taille_octets: u64,
         ext: Option<&str>,
     ) -> Result<Self, ErreurDecodeur> {
+        let cfg = config_codecs_courante();
         let sonde = symphonia::default::get_probe()
             .format(
                 indice,
                 mss,
                 &FormatOptions {
-                    enable_gapless: true,
+                    enable_gapless: cfg.gapless,
                     ..Default::default()
                 },
                 &MetadataOptions::default(),
@@ -1211,5 +1318,19 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_codecs_aller_retour_atomique() {
+        let initial = config_codecs_courante();
+        let essai = ConfigCodecs {
+            preference: PreferenceDecodeur::SymphoniaSeul,
+            autoriser_video: false,
+            gapless: false,
+        };
+        appliquer_config_codecs(essai);
+        assert_eq!(config_codecs_courante(), essai);
+        appliquer_config_codecs(initial);
+        assert_eq!(config_codecs_courante(), initial);
     }
 }

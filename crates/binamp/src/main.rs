@@ -118,17 +118,18 @@ fn main() {
             "--leger" => opts.forcer_leger = true,
             "--demo" => opts.mode_demo = true,
             "--params" => opts.ouvrir_parametres = true,
-            "--params-apparence" => {
+            "--params-controles" => {
                 opts.ouvrir_parametres = true;
                 opts.onglet_params_initial = 1;
             }
-            "--params-controles" => {
+            "--params-systeme" => {
                 opts.ouvrir_parametres = true;
                 opts.onglet_params_initial = 2;
             }
-            "--params-systeme" => {
+            "--params-codecs" => {
                 opts.ouvrir_parametres = true;
-                opts.onglet_params_initial = 3;
+                opts.onglet_params_initial = 2;
+                opts.ouvrir_codecs = true;
             }
             "--modale-themes" => {
                 opts.ouvrir_parametres = true;

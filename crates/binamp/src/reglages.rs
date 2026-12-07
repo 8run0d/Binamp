@@ -2,7 +2,7 @@
 //! asynchrone différée hors thread UI pour éviter toute micro-latence lors des interactions.
 
 use crate::assignations::TableAssignations;
-use binamp_audio::{ReglageEffets, ReglageEq};
+use binamp_audio::{ConfigCodecs, ReglageEffets, ReglageEq};
 use binamp_visuel::{
     deballer_paquet, est_archive_zip, BudgetGraphique, ConfigShowcase, CouleursVisuPerso,
     EtatRacksFx, FichierDeco, FichierFx, FichierTheme, FichierVisu, ModeFormeOnde, ModeTheme,
@@ -704,6 +704,9 @@ pub struct ReglagesBinamp {
     /// Fenêtres détachées explicitement épinglées au premier plan par l'utilisateur (aucune par défaut).
     #[serde(default)]
     pub fenetres_epinglees: Vec<PanneauId>,
+    /// Préférences de codecs et moteurs de décodage (Système › Codecs).
+    #[serde(default)]
+    pub codecs: ConfigCodecs,
 }
 
 impl Default for ReglagesBinamp {
@@ -754,6 +757,7 @@ impl Default for ReglagesBinamp {
             assignations: TableAssignations::default(),
             decorations: ReglagesDecorations::default(),
             fenetres_epinglees: Vec::new(),
+            codecs: ConfigCodecs::default(),
         }
     }
 }

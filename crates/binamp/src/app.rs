@@ -42,9 +42,10 @@ use crate::reglages::{
     SauvegardeDifferee, SourceTheme, ZoneAncrage,
 };
 use binamp_audio::{
-    exporter_piste, forme_onde_demonstration, nom_fichier_export, trame_demonstration,
-    EtatLecture, FormeOndePiste, FormatExportAudio, InfosFlux, InstantaneMoteur, ModeBandesEq,
-    MoteurAudio, OptionsExport, PrereglageEq, PresetCompresseur, ReglageEq, TrameAnalyse,
+    appliquer_config_codecs, exporter_piste, forme_onde_demonstration, nom_fichier_export,
+    trame_demonstration, trouver_ffmpeg, EtatLecture, FormeOndePiste, FormatExportAudio,
+    InfosFlux, InstantaneMoteur, ModeBandesEq, MoteurAudio, OptionsExport, PreferenceDecodeur,
+    PrereglageEq, PresetCompresseur, ReglageEq, TrameAnalyse,
 };
 use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
@@ -91,6 +92,7 @@ pub struct OptionsApp {
     pub ouvrir_parametres: bool,
     pub onglet_params_initial: u8,
     pub ouvrir_modale_themes: bool,
+    pub ouvrir_codecs: bool,
     pub ouvrir_popover_vitesse: bool,
     pub masquer_visu_fx: bool,
     pub playlist_sous_controles: bool,
@@ -608,6 +610,7 @@ impl BinampApp {
         let (tx_fichiers, rx_fichiers) = mpsc::channel();
 
         let deco_cfg_init = reglages.decorations;
+        appliquer_config_codecs(reglages.codecs);
 
         Self {
             moteur,
@@ -685,12 +688,12 @@ impl BinampApp {
             geo_modale_themes: GeometrieModaleThemes::default(),
             params_ui: EtatUiParametres {
                 onglet: match opts.onglet_params_initial {
-                    1 => OngletParametres::Apparence,
-                    2 => OngletParametres::ControlesMidi,
-                    3 => OngletParametres::Systeme,
-                    _ => OngletParametres::Themes,
+                    1 => OngletParametres::ControlesMidi,
+                    2 => OngletParametres::Systeme,
+                    _ => OngletParametres::Apparence,
                 },
                 modale_themes_ouverte: opts.ouvrir_modale_themes,
+                codecs_deplies: opts.ouvrir_codecs,
                 catalogue_themes: lister_catalogue_themes(),
                 decos_utilisateur: if opts.sans_services {
                     Vec::new()
@@ -3924,7 +3927,7 @@ impl BinampApp {
             Couleur([0, 0, 0, if clair { 44 } else { 108 }]),
         );
         let mw = 540.0_f32.min((w - 32.0).max(280.0));
-        let h_cible = 510.0_f32;
+        let h_cible = 548.0_f32;
         let mh = h_cible.min((h - 32.0).max(260.0));
         let base_x = (w - mw) * 0.5;
         let base_y = (h - mh) * 0.5;
@@ -4185,12 +4188,12 @@ impl BinampApp {
             if zo.contient(x, y) {
                 self.params_ui.onglet = ong;
                 self.params_ui.apprentissage = None;
-                if ong == OngletParametres::Themes {
+                if ong == OngletParametres::Apparence {
                     self.params_ui.catalogue_themes = lister_catalogue_themes();
-                } else if ong == OngletParametres::Apparence && !self.sans_services {
-                    self.params_ui.catalogue_themes = lister_catalogue_themes();
-                    self.params_ui.decos_utilisateur = lister_decos_utilisateur();
-                    self.params_ui.visus_utilisateur = lister_visus_utilisateur();
+                    if !self.sans_services {
+                        self.params_ui.decos_utilisateur = lister_decos_utilisateur();
+                        self.params_ui.visus_utilisateur = lister_visus_utilisateur();
+                    }
                 }
                 return true;
             }
@@ -4204,17 +4207,51 @@ impl BinampApp {
             self.params_ui.modale_themes_ouverte = true;
             return true;
         }
-        if geo.bouton_aller_themes.l > 0.0 && geo.bouton_aller_themes.contient(x, y) {
-            self.params_ui.onglet = OngletParametres::Themes;
-            self.params_ui.catalogue_themes = lister_catalogue_themes();
-            return true;
-        }
-        for &(zc, idx) in &geo.cartes_themes {
-            if zc.contient(x, y) {
-                if let Some(entree) = self.params_ui.catalogue_themes.get(idx).cloned() {
+        let nb_th = self.params_ui.catalogue_themes.len();
+        if nb_th > 1 {
+            let idx_cur = self
+                .params_ui
+                .catalogue_themes
+                .iter()
+                .position(|e| e.est_actif(&self.reglages))
+                .unwrap_or(0);
+            if geo.carrousel_precedent.l > 0.0 && geo.carrousel_precedent.contient(x, y) {
+                let cible = (idx_cur + nb_th - 1) % nb_th;
+                if let Some(entree) = self.params_ui.catalogue_themes.get(cible).cloned() {
                     self.appliquer_entree_theme(&entree);
                 }
                 return true;
+            }
+            if geo.carrousel_suivant.l > 0.0 && geo.carrousel_suivant.contient(x, y) {
+                let cible = (idx_cur + 1) % nb_th;
+                if let Some(entree) = self.params_ui.catalogue_themes.get(cible).cloned() {
+                    self.appliquer_entree_theme(&entree);
+                }
+                return true;
+            }
+            if let Some((zg, idx)) = geo.carrousel_carte_gauche {
+                if zg.contient(x, y) {
+                    if let Some(entree) = self.params_ui.catalogue_themes.get(idx).cloned() {
+                        self.appliquer_entree_theme(&entree);
+                    }
+                    return true;
+                }
+            }
+            if let Some((zd, idx)) = geo.carrousel_carte_droite {
+                if zd.contient(x, y) {
+                    if let Some(entree) = self.params_ui.catalogue_themes.get(idx).cloned() {
+                        self.appliquer_entree_theme(&entree);
+                    }
+                    return true;
+                }
+            }
+            for &(zp, idx) in &geo.carrousel_points {
+                if zp.contient(x, y) {
+                    if let Some(entree) = self.params_ui.catalogue_themes.get(idx).cloned() {
+                        self.appliquer_entree_theme(&entree);
+                    }
+                    return true;
+                }
             }
         }
         for (zb, m) in geo.boutons_mode {
@@ -4424,6 +4461,47 @@ impl BinampApp {
                 } else {
                     self.notifier_statut("AU MOINS UN DÉCLENCHEUR REQUIS");
                 }
+                return true;
+            }
+        }
+        if geo.bouton_entete_codecs.l > 0.0 && geo.bouton_entete_codecs.contient(x, y) {
+            self.params_ui.codecs_deplies = !self.params_ui.codecs_deplies;
+            return true;
+        }
+        if self.params_ui.codecs_deplies {
+            for (zp, pref) in geo.boutons_pref_decodeur {
+                if zp.l > 0.0 && zp.contient(x, y) {
+                    if pref == PreferenceDecodeur::FfmpegPrioritaire && trouver_ffmpeg().is_none() {
+                        self.notifier_statut("FFMPEG NON DÉTECTÉ SUR CE SYSTÈME");
+                        return true;
+                    }
+                    self.reglages.codecs.preference = pref;
+                    appliquer_config_codecs(self.reglages.codecs);
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(format!("DÉCODEUR : {}", pref.etiquette()));
+                    return true;
+                }
+            }
+            if geo.bouton_codecs_video.l > 0.0 && geo.bouton_codecs_video.contient(x, y) {
+                self.reglages.codecs.autoriser_video = !self.reglages.codecs.autoriser_video;
+                appliquer_config_codecs(self.reglages.codecs);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(if self.reglages.codecs.autoriser_video {
+                    "PISTES AUDIO VIDÉO ACTIVÉES"
+                } else {
+                    "PISTES AUDIO VIDÉO DÉSACTIVÉES"
+                });
+                return true;
+            }
+            if geo.bouton_codecs_gapless.l > 0.0 && geo.bouton_codecs_gapless.contient(x, y) {
+                self.reglages.codecs.gapless = !self.reglages.codecs.gapless;
+                appliquer_config_codecs(self.reglages.codecs);
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(if self.reglages.codecs.gapless {
+                    "LECTURE GAPLESS ACTIVÉE"
+                } else {
+                    "LECTURE GAPLESS DÉSACTIVÉE"
+                });
                 return true;
             }
         }
@@ -6742,9 +6820,15 @@ impl Application for BinampApp {
                     return;
                 }
                 if self.reglages.panneaux.parametres != EtatPanneau::Masque
-                    && self.geo_params.zone_liste_themes.contient(*x, *y)
+                    && self.geo_params.zone_liste_apparence.contient(*x, *y)
                 {
-                    self.params_ui.defilement_themes += *dy;
+                    self.params_ui.defilement_apparence += *dy;
+                    return;
+                }
+                if self.reglages.panneaux.parametres != EtatPanneau::Masque
+                    && self.geo_params.zone_liste_systeme.contient(*x, *y)
+                {
+                    self.params_ui.defilement_systeme += *dy;
                     return;
                 }
                 if self.reglages.panneaux.parametres != EtatPanneau::Masque
@@ -7844,8 +7928,10 @@ impl Application for BinampApp {
                         if self.geo_fille_modale_themes.zone_liste.contient(*x, *y) {
                             self.params_ui.defilement_modale_themes += *dy;
                         }
-                    } else if self.geo_fille_params.zone_liste_themes.contient(*x, *y) {
-                        self.params_ui.defilement_themes += *dy;
+                    } else if self.geo_fille_params.zone_liste_apparence.contient(*x, *y) {
+                        self.params_ui.defilement_apparence += *dy;
+                    } else if self.geo_fille_params.zone_liste_systeme.contient(*x, *y) {
+                        self.params_ui.defilement_systeme += *dy;
                     } else if self.geo_fille_params.zone_liste_controles.contient(*x, *y) {
                         self.params_ui.defilement_controles += *dy;
                     }

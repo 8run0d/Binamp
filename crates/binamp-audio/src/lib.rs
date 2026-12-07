@@ -21,8 +21,9 @@ pub use analyse::{
     TrameAnalyse, NB_BANDES, NB_BINS_SPECTRO, NB_POINTS_OSCILLO, NOTES_FR, NOTES_INTL,
 };
 pub use decodeur::{
-    effacer_octets, est_conteneur_video, trouver_ffmpeg, trouver_ffprobe, DecodeurAudio,
-    ErreurDecodeur, InfosFlux,
+    appliquer_config_codecs, config_codecs_courante, effacer_octets, est_conteneur_video,
+    trouver_ffmpeg, trouver_ffprobe, ConfigCodecs, DecodeurAudio, ErreurDecodeur, InfosFlux,
+    PreferenceDecodeur,
 };
 pub use dsp::{
     courbe_compresseur, courbe_reponse_eq, ModeBandesEq, PrereglageEq, PresetCompresseur,
