@@ -663,8 +663,13 @@ pub fn peindre_transport(
 
     geo.precedent = Zone::new(cx, y_cmd, 30.0, bh);
     cx += 33.0;
-    geo.lecture = Zone::new(cx, y_cmd, 42.0, bh);
-    cx += 45.0;
+    if est_hifi {
+        geo.lecture = Zone::new(cx, y_cmd - 3.0, 50.0, bh + 6.0);
+        cx += 53.0;
+    } else {
+        geo.lecture = Zone::new(cx, y_cmd, 42.0, bh);
+        cx += 45.0;
+    }
     geo.stop = Zone::new(cx, y_cmd, 30.0, bh);
     cx += 33.0;
     geo.suivant = Zone::new(cx, y_cmd, 30.0, bh);
@@ -1917,90 +1922,156 @@ fn peindre_transport_marantz(
     let x_ecran = x_g + w_gauche + gap_ecran;
     let x_d = x_ecran + w_ecran + gap_ecran;
 
-    // 5a. Petits boutons ronds à gauche de l'écran (ex. Aléatoire, Répéter, Infos)
+    // 5a-5b. Boutons ronds de part et d'autre de l'écran OLED.
+    // Sur une façade Hi-Fi, Play/Pause est nettement plus gros que les autres touches de transport.
     let y_rangee_btn = z_centre.y + fac.h * 0.44;
     let n_g = disp.commandes_gauche.len().max(1);
     let n_d_count = disp.commandes_droite.len().max(1);
     let pas_min = (w_gauche / n_g as f32).min(w_droite / n_d_count as f32);
     let diam_petit = (fac.h * 0.19).min(pas_min * 0.84).clamp(13.0, 26.0);
-    let pas_g = (w_gauche / n_g as f32).min(46.0);
-    let x0_g = x_g + (w_gauche - pas_g * n_g as f32) * 0.5 + pas_g * 0.5;
-    for (i, &cmd) in disp.commandes_gauche.iter().enumerate() {
-        let cx = x0_g + i as f32 * pas_g;
-        let zb = Zone::new(cx - diam_petit * 0.5, y_rangee_btn - diam_petit * 0.5, diam_petit, diam_petit);
-        let actif = commande_est_active(cmd, d);
-        let surv = sur(zb);
-        peindre_sprite_teinte(img, rep, sprites.bouton_marantz_petit, zb, teinte_ctl);
-        if actif {
-            img.disque(
-                toile::Disque::plein([cx, y_rangee_btn], 2.3, theme.accent, rep),
-                toile::Melange::Normal,
-            );
-        } else if surv {
-            img.disque(
-                toile::Disque::plein([cx, y_rangee_btn], diam_petit * 0.30, theme.accent.alpha(0.22), rep),
-                toile::Melange::Normal,
-            );
-        }
-        // Logo gravé juste au-dessus du bouton, comme sur la photo du CD 70
-        let c_lbl = if actif || surv { theme.accent } else { c_serig };
-        peindre_icone_gravee_marantz(
-            toile,
-            img,
-            rep,
-            theme,
-            cmd,
-            cx,
-            zb.y - 10.5,
-            c_lbl,
-            d.repetition,
-            densite,
-        );
-        enregistrer_zone_commande(&mut geo, cmd, zb);
-    }
+    let diam_play_base = (diam_petit * 1.48).min(fac.h * 0.30).clamp(19.0, 39.0);
 
-    // 5b. Petits boutons ronds à droite de l'écran (ex. Précédent, Play/Pause, Stop, Suivant)
-    let n_d = disp.commandes_droite.len().max(1);
-    let pas_d = (w_droite / n_d as f32).min(44.0);
-    let x0_d = x_d + (w_droite - pas_d * n_d as f32) * 0.5 + pas_d * 0.5;
-    for (i, &cmd) in disp.commandes_droite.iter().enumerate() {
-        let cx = x0_d + i as f32 * pas_d;
-        let zb = Zone::new(cx - diam_petit * 0.5, y_rangee_btn - diam_petit * 0.5, diam_petit, diam_petit);
-        let actif = commande_est_active(cmd, d);
-        let surv = sur(zb);
-        peindre_sprite_teinte(img, rep, sprites.bouton_marantz_petit, zb, teinte_ctl);
-        if actif {
-            img.disque(
-                toile::Disque::plein([cx, y_rangee_btn], 2.4, theme.accent, rep),
-                toile::Melange::Normal,
-            );
-        } else if surv {
-            img.disque(
-                toile::Disque::plein([cx, y_rangee_btn], diam_petit * 0.30, theme.accent.alpha(0.22), rep),
-                toile::Melange::Normal,
-            );
+    let calculer_rangee = |cmds: &[CommandeTransport], x_zone: f32, w_zone: f32| -> (Vec<(CommandeTransport, f32, f32)>, f32) {
+        if cmds.is_empty() {
+            return (Vec::new(), diam_petit);
         }
-        let c_lbl = if actif || surv { theme.accent } else { c_serig };
-        peindre_icone_gravee_marantz(
-            toile,
-            img,
-            rep,
-            theme,
-            cmd,
-            cx,
-            zb.y - 10.5,
-            c_lbl,
-            d.repetition,
-            densite,
-        );
-        enregistrer_zone_commande(&mut geo, cmd, zb);
-    }
+        let diams_bruts: Vec<f32> = cmds
+            .iter()
+            .map(|&c| {
+                if c == CommandeTransport::PlayPause {
+                    diam_play_base
+                } else {
+                    diam_petit
+                }
+            })
+            .collect();
+        let somme_brut: f32 = diams_bruts.iter().sum();
+        let n = cmds.len();
+        let ecart_min = 4.0;
+        let ecart_cible = ((w_zone - somme_brut) / n.max(1) as f32).clamp(ecart_min, 15.0);
+        let dispo_diams = (w_zone - ecart_min * (n.saturating_sub(1) as f32)).max(12.0);
+        let echelle = if somme_brut > dispo_diams {
+            dispo_diams / somme_brut
+        } else {
+            1.0
+        };
+        let diams: Vec<f32> = diams_bruts.iter().map(|&dm| dm * echelle).collect();
+        let somme_eff: f32 = diams.iter().sum();
+        let ecart = if n > 1 {
+            ((w_zone - somme_eff) / (n as f32)).clamp(ecart_min, ecart_cible)
+        } else {
+            0.0
+        };
+        let largeur_totale = somme_eff + ecart * (n.saturating_sub(1) as f32);
+        let mut x_cur = x_zone + (w_zone - largeur_totale) * 0.5;
+        let mut out = Vec::with_capacity(n);
+        let mut max_d = diam_petit;
+        for (&cmd, dm) in cmds.iter().zip(diams.into_iter()) {
+            let cx = x_cur + dm * 0.5;
+            x_cur += dm + ecart;
+            max_d = max_d.max(dm);
+            out.push((cmd, cx, dm));
+        }
+        (out, max_d)
+    };
+
+    let mut peindre_rangee_boutons = |items: &[(CommandeTransport, f32, f32)], geo: &mut GeometrieTransport| {
+        for &(cmd, cx, diam) in items {
+            let est_play = cmd == CommandeTransport::PlayPause;
+            let zb = Zone::new(cx - diam * 0.5, y_rangee_btn - diam * 0.5, diam, diam);
+            let actif = commande_est_active(cmd, d);
+            let surv = sur(zb);
+            let sprite = if est_play {
+                sprites.bouton_marantz_gros
+            } else {
+                sprites.bouton_marantz_petit
+            };
+            peindre_sprite_teinte(img, rep, sprite, zb, teinte_ctl);
+            if est_play {
+                if actif {
+                    img.disque(
+                        toile::Disque::plein([cx, y_rangee_btn], diam * 0.34, theme.accent.alpha(0.18), rep),
+                        toile::Melange::Normal,
+                    );
+                } else if surv {
+                    img.disque(
+                        toile::Disque::plein([cx, y_rangee_btn], diam * 0.34, theme.accent.alpha(0.14), rep),
+                        toile::Melange::Normal,
+                    );
+                }
+                let c_ic = if actif || surv {
+                    theme.accent
+                } else if clair {
+                    Couleur([46, 52, 60, 235])
+                } else {
+                    Couleur([222, 228, 238, 235])
+                };
+                let s = (diam * 0.16).clamp(3.2, 6.2);
+                if actif {
+                    // En lecture : deux barres Pause bien nettes au centre du gros bouton
+                    let w_bar = (s * 0.42).clamp(1.6, 2.4);
+                    let h_bar = s * 1.7;
+                    let dx = s * 0.52;
+                    rect(img, rep, Zone::new(cx - dx - w_bar * 0.5, y_rangee_btn - h_bar * 0.5, w_bar, h_bar), c_ic);
+                    rect(img, rep, Zone::new(cx + dx - w_bar * 0.5, y_rangee_btn - h_bar * 0.5, w_bar, h_bar), c_ic);
+                } else {
+                    // En pause/arrêt : triangle Play centré optiquement (+0.12*s)
+                    let x0 = cx - s * 0.62;
+                    let x1 = cx + s * 0.92;
+                    img.polygone(
+                        rep,
+                        &[
+                            [x0, y_rangee_btn - s * 0.92, 0.0],
+                            [x1, y_rangee_btn, 0.0],
+                            [x0, y_rangee_btn + s * 0.92, 0.0],
+                        ],
+                        c_ic,
+                    );
+                }
+            } else if actif {
+                img.disque(
+                    toile::Disque::plein([cx, y_rangee_btn], 2.4, theme.accent, rep),
+                    toile::Melange::Normal,
+                );
+            } else if surv {
+                img.disque(
+                    toile::Disque::plein([cx, y_rangee_btn], diam * 0.30, theme.accent.alpha(0.22), rep),
+                    toile::Melange::Normal,
+                );
+            }
+            // Logo gravé juste au-dessus du bouton, comme sur la photo du CD 70
+            let c_lbl = if actif || surv { theme.accent } else { c_serig };
+            let y_lbl = (zb.y - if est_play { 9.0 } else { 10.5 }).max(z_centre.y + h_bandeau + 3.0);
+            peindre_icone_gravee_marantz(
+                toile,
+                img,
+                rep,
+                theme,
+                cmd,
+                cx,
+                y_lbl,
+                c_lbl,
+                d.repetition,
+                densite,
+            );
+            enregistrer_zone_commande(geo, cmd, zb);
+        }
+    };
+
+    let (items_g, _diam_max_g) = calculer_rangee(&disp.commandes_gauche, x_g, w_gauche);
+    peindre_rangee_boutons(&items_g, &mut geo);
+
+    let (items_d, diam_max_d) = calculer_rangee(&disp.commandes_droite, x_d, w_droite);
+    peindre_rangee_boutons(&items_d, &mut geo);
 
     // 5c. Petit knob de PANORAMIQUE sous les boutons de droite (à la place de PHONES LEVEL sur le CD 70)
     if disp.pan_sous_droite {
-        let diam_p = (fac.h * 0.25).clamp(26.0, 36.0);
-        let cx_p = x0_d + pas_d * 0.35;
-        let cy_p = (y_rangee_btn + diam_petit * 0.5 + diam_p * 0.5 + 14.0).min(z_centre.bas() - diam_p * 0.5 - 6.0);
+        let diam_p = (fac.h * 0.24).clamp(24.0, 34.0);
+        let cx_p = items_d
+            .first()
+            .map(|&(_, cx, _)| cx + 10.0)
+            .unwrap_or(x_d + w_droite * 0.25);
+        let cy_p = (y_rangee_btn + diam_max_d * 0.5 + diam_p * 0.5 + 12.0).min(z_centre.bas() - diam_p * 0.5 - 5.0);
         let z_pan = Zone::new(cx_p - diam_p * 0.5, cy_p - diam_p * 0.5, diam_p, diam_p);
         peindre_sprite_teinte(img, rep, sprites.knob_marantz_pan, z_pan, teinte_ctl);
 

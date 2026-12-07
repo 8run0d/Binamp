@@ -516,6 +516,15 @@ impl BinampApp {
         moteur.regler_eq(reglages.eq.clone());
         moteur.regler_effets(reglages.effets.clone());
 
+        // Mémoriser le dossier du premier fichier/dossier ouvert en argument (double-clic explorateur)
+        if !opts.mode_demo && !opts.sans_services {
+            if let Some(premier) = opts.chemins_initiaux.first() {
+                if reglages.memoriser_dossier_depuis(premier) {
+                    let _ = reglages.sauvegarder();
+                }
+            }
+        }
+
         // Lecture immédiate façon Winamp : dès qu'un fichier média est ouvert en ligne de commande
         // (double-clic explorateur), on lance le décodage audio AVANT même de scanner les métadonnées.
         let mut deja_charge_direct = false;
@@ -1206,7 +1215,25 @@ impl BinampApp {
         }
     }
 
+    fn memoriser_dernier_dossier(&mut self, chemin: &std::path::Path) {
+        if self.reglages.memoriser_dossier_depuis(chemin) && !self.demo {
+            self.planifier_sauvegarde(false);
+        }
+    }
+
+    fn dossier_depart_selecteur(&self) -> Option<PathBuf> {
+        self.reglages.dernier_dossier_existant().or_else(|| {
+            self.playlist
+                .piste_courante()
+                .or_else(|| self.playlist.pistes.first())
+                .and_then(|p| p.chemin.parent())
+                .filter(|d| d.is_dir())
+                .map(PathBuf::from)
+        })
+    }
+
     fn deposer_chemin(&mut self, chemin: PathBuf) {
+        self.memoriser_dernier_dossier(&chemin);
         let ext = chemin
             .extension()
             .and_then(|e| e.to_str())
@@ -1317,10 +1344,11 @@ impl BinampApp {
     fn ouvrir_selecteur(&self, dossier: bool, lancer_direct: bool) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let _ = thread::Builder::new()
             .name("binamp-selecteur".into())
             .spawn(move || {
-                let chemins = lancer_dialogue_systeme(dossier);
+                let chemins = lancer_dialogue_systeme(dossier, depart.as_deref());
                 if !chemins.is_empty() {
                     let _ = tx.send(ResultatDialogue::Ajouter { chemins, lancer_direct });
                     if let Some(r) = reveil {
@@ -1333,11 +1361,12 @@ impl BinampApp {
     fn ouvrir_selecteur_playlist(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
-        let depart = self
-            .playlist
-            .fichier_source
-            .as_ref()
-            .and_then(|p| p.parent().map(PathBuf::from));
+        let depart = self.dossier_depart_selecteur().or_else(|| {
+            self.playlist
+                .fichier_source
+                .as_ref()
+                .and_then(|p| p.parent().map(PathBuf::from))
+        });
         let _ = thread::Builder::new()
             .name("binamp-ouvrir-pl".into())
             .spawn(move || {
@@ -1353,10 +1382,11 @@ impl BinampApp {
     fn ouvrir_selecteur_importer_theme(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let _ = thread::Builder::new()
             .name("binamp-import-theme".into())
             .spawn(move || {
-                if let Some(chemin) = lancer_dialogue_importer_theme() {
+                if let Some(chemin) = lancer_dialogue_importer_theme(depart.as_deref()) {
                     let _ = tx.send(ResultatDialogue::ImporterTheme(chemin));
                     if let Some(r) = reveil {
                         r.reveiller();
@@ -1369,6 +1399,7 @@ impl BinampApp {
     fn ouvrir_selecteur_exporter_theme(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let nom_base = self
             .reglages
             .theme_perso
@@ -1389,7 +1420,9 @@ impl BinampApp {
         let _ = thread::Builder::new()
             .name("binamp-export-theme".into())
             .spawn(move || {
-                if let Some(chemin) = lancer_dialogue_exporter_theme(&nom_defaut) {
+                if let Some(chemin) =
+                    lancer_dialogue_exporter_theme(depart.as_deref(), &nom_defaut)
+                {
                     let _ = tx.send(ResultatDialogue::ExporterTheme(chemin));
                     if let Some(r) = reveil {
                         r.reveiller();
@@ -1401,10 +1434,11 @@ impl BinampApp {
     fn ouvrir_selecteur_importer_deco(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let _ = thread::Builder::new()
             .name("binamp-import-deco".into())
             .spawn(move || {
-                if let Some(chemin) = lancer_dialogue_importer_deco() {
+                if let Some(chemin) = lancer_dialogue_importer_deco(depart.as_deref()) {
                     let _ = tx.send(ResultatDialogue::ImporterDeco(chemin));
                     if let Some(r) = reveil {
                         r.reveiller();
@@ -1416,6 +1450,7 @@ impl BinampApp {
     fn ouvrir_selecteur_exporter_deco(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let deco = self.reglages.fichier_deco_courant();
         let slug: String = deco
             .nom
@@ -1432,7 +1467,9 @@ impl BinampApp {
         let _ = thread::Builder::new()
             .name("binamp-export-deco".into())
             .spawn(move || {
-                if let Some(chemin) = lancer_dialogue_exporter_deco(&nom_defaut) {
+                if let Some(chemin) =
+                    lancer_dialogue_exporter_deco(depart.as_deref(), &nom_defaut)
+                {
                     let _ = tx.send(ResultatDialogue::ExporterDeco(chemin));
                     if let Some(r) = reveil {
                         r.reveiller();
@@ -1444,10 +1481,11 @@ impl BinampApp {
     fn ouvrir_selecteur_importer_visu(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let _ = thread::Builder::new()
             .name("binamp-import-visu".into())
             .spawn(move || {
-                if let Some(chemin) = lancer_dialogue_importer_visu() {
+                if let Some(chemin) = lancer_dialogue_importer_visu(depart.as_deref()) {
                     let _ = tx.send(ResultatDialogue::ImporterVisu(chemin));
                     if let Some(r) = reveil {
                         r.reveiller();
@@ -1459,6 +1497,7 @@ impl BinampApp {
     fn ouvrir_selecteur_exporter_visu(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let visu = self.reglages.fichier_visu_courant();
         let slug: String = visu
             .nom
@@ -1475,7 +1514,9 @@ impl BinampApp {
         let _ = thread::Builder::new()
             .name("binamp-export-visu".into())
             .spawn(move || {
-                if let Some(chemin) = lancer_dialogue_exporter_visu(&nom_defaut) {
+                if let Some(chemin) =
+                    lancer_dialogue_exporter_visu(depart.as_deref(), &nom_defaut)
+                {
                     let _ = tx.send(ResultatDialogue::ExporterVisu(chemin));
                     if let Some(r) = reveil {
                         r.reveiller();
@@ -1944,7 +1985,11 @@ impl BinampApp {
     fn ouvrir_selecteur_sauver_playlist(&self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
-        let depart = self.playlist.fichier_source.clone();
+        let depart = self
+            .playlist
+            .fichier_source
+            .clone()
+            .or_else(|| self.dossier_depart_selecteur());
         let nom_defaut = if self.playlist.nom.is_empty()
             || self.playlist.nom == "Principale"
             || self.playlist.nom == "Session"
@@ -2181,10 +2226,11 @@ impl BinampApp {
     fn ouvrir_selecteur_source_export(&mut self) {
         let tx = self.tx_fichiers.clone();
         let reveil = self.reveil.clone();
+        let depart = self.dossier_depart_selecteur();
         let _ = thread::Builder::new()
             .name("binamp-dlg-src-export".into())
             .spawn(move || {
-                let chemins = lancer_dialogue_systeme(false);
+                let chemins = lancer_dialogue_systeme(false, depart.as_deref());
                 if let Some(ch) = chemins.into_iter().next() {
                     let _ = tx.send(ResultatDialogue::ChoisirSourceExport(ch));
                     if let Some(r) = reveil {
@@ -2259,7 +2305,9 @@ impl BinampApp {
                     self.notifier_statut("AUCUN FICHIER SOURCE À EXPORTER");
                     return;
                 };
-                let depart = chemin_src.parent().map(PathBuf::from);
+                let depart = self
+                    .dossier_depart_selecteur()
+                    .or_else(|| chemin_src.parent().map(PathBuf::from));
                 let nom_defaut = nom_fichier_export(None, &base, fmt);
                 let _ = thread::Builder::new()
                     .name("binamp-dlg-export".into())
@@ -2279,11 +2327,12 @@ impl BinampApp {
                     self.notifier_statut("LA PLAYLIST EST VIDE");
                     return;
                 }
-                let depart = self
-                    .playlist
-                    .pistes
-                    .first()
-                    .and_then(|p| p.chemin.parent().map(PathBuf::from));
+                let depart = self.dossier_depart_selecteur().or_else(|| {
+                    self.playlist
+                        .pistes
+                        .first()
+                        .and_then(|p| p.chemin.parent().map(PathBuf::from))
+                });
                 let _ = thread::Builder::new()
                     .name("binamp-dlg-export-pl".into())
                     .spawn(move || {
@@ -3619,6 +3668,9 @@ impl BinampApp {
         while let Ok(res) = self.rx_fichiers.try_recv() {
             match res {
                 ResultatDialogue::Ajouter { chemins, lancer_direct } => {
+                    if let Some(dernier) = chemins.last() {
+                        self.memoriser_dernier_dossier(dernier);
+                    }
                     if chemins.len() == 1
                         && chemins[0]
                             .extension()
@@ -3650,12 +3702,15 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::OuvrirPlaylist(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     self.charger_collection_playlist(&chemin);
                 }
                 ResultatDialogue::SauverPlaylist(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     self.enregistrer_playlist_vers(chemin);
                 }
                 ResultatDialogue::ImporterTheme(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     match importer_fichier_theme(&chemin) {
                         Ok((dest, theme)) => {
                             let nom = theme.nom.clone();
@@ -3668,6 +3723,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ExporterTheme(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     let f = self.reglages.fichier_theme_courant();
                     match exporter_fichier_theme(&f, &chemin) {
                         Ok(cible) => {
@@ -3681,6 +3737,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ImporterDeco(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     match importer_fichier_deco(&chemin) {
                         Ok((dest, deco)) => {
                             let nom = deco.nom.clone();
@@ -3693,6 +3750,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ExporterDeco(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     let f = self.reglages.fichier_deco_courant();
                     match exporter_fichier_deco(&f, &chemin) {
                         Ok(cible) => {
@@ -3706,6 +3764,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ImporterVisu(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     match importer_fichier_visu(&chemin) {
                         Ok((dest, visu)) => {
                             let nom = visu.nom.clone();
@@ -3718,6 +3777,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ExporterVisu(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     let f = self.reglages.fichier_visu_courant();
                     match exporter_fichier_visu(&f, &chemin) {
                         Ok(cible) => {
@@ -3731,6 +3791,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ExporterPiste(mut dest) => {
+                    self.memoriser_dernier_dossier(&dest);
                     let fmt = self.modale_export.format;
                     if dest.extension().is_none() {
                         dest.set_extension(fmt.extension());
@@ -3740,6 +3801,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ChoisirSourceExport(chemin) => {
+                    self.memoriser_dernier_dossier(&chemin);
                     self.modale_export.fichier_externe = Some(chemin);
                     self.modale_export.portee = PorteeExport::FichierExterne;
                     if let Ok(mut p) = self.modale_export.progres.lock() {
@@ -3751,6 +3813,7 @@ impl BinampApp {
                     }
                 }
                 ResultatDialogue::ExporterPlaylist(dossier) => {
+                    self.memoriser_dernier_dossier(&dossier);
                     let fmt = self.modale_export.format;
                     let mut taches = Vec::with_capacity(self.playlist.pistes.len());
                     for (i, p) in self.playlist.pistes.iter().enumerate() {
@@ -3791,6 +3854,9 @@ impl BinampApp {
                     remplacer,
                     lancer,
                 } => {
+                    if let Some(premier) = chemins.first() {
+                        self.memoriser_dernier_dossier(premier);
+                    }
                     if chemins.len() == 1
                         && chemins[0]
                             .extension()
@@ -8485,6 +8551,7 @@ impl Application for BinampApp {
                 }
                 Evenement::FichierDepose(chemin) => {
                     if !self.export_en_cours() {
+                        self.memoriser_dernier_dossier(chemin);
                         self.modale_export.fichier_externe = Some(chemin.clone());
                         self.modale_export.portee = PorteeExport::FichierExterne;
                     }
@@ -9116,10 +9183,13 @@ impl Application for BinampApp {
 }
 
 /// Lance le sélecteur de fichiers (Fichiers en priorité, repli système) pour ouvrir des pistes ou un dossier.
-fn lancer_dialogue_systeme(dossier: bool) -> Vec<PathBuf> {
+fn lancer_dialogue_systeme(dossier: bool, depart: Option<&std::path::Path>) -> Vec<PathBuf> {
     use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
 
-    let depart = dirs::audio_dir()
+    let depart = depart
+        .filter(|p| p.is_dir())
+        .map(PathBuf::from)
+        .or_else(dirs::audio_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
 
@@ -9269,11 +9339,13 @@ fn lancer_dialogue_export_dossier(depart: Option<&std::path::Path>) -> Option<Pa
 }
 
 /// Ouvre le sélecteur pour importer un thème échangeable `.binamptheme`.
-fn lancer_dialogue_importer_theme() -> Option<PathBuf> {
+fn lancer_dialogue_importer_theme(depart: Option<&std::path::Path>) -> Option<PathBuf> {
     use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
 
-    let dossier = dossier_themes()
-        .filter(|d| d.is_dir())
+    let dossier = depart
+        .filter(|p| p.is_dir())
+        .map(PathBuf::from)
+        .or_else(|| dossier_themes().filter(|d| d.is_dir()))
         .or_else(dirs::download_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -9291,11 +9363,16 @@ fn lancer_dialogue_importer_theme() -> Option<PathBuf> {
 }
 
 /// Ouvre le sélecteur pour exporter le thème actuel au format `.binamptheme`.
-fn lancer_dialogue_exporter_theme(nom_defaut: &str) -> Option<PathBuf> {
+fn lancer_dialogue_exporter_theme(
+    depart: Option<&std::path::Path>,
+    nom_defaut: &str,
+) -> Option<PathBuf> {
     use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
 
-    let dossier = dossier_themes()
-        .filter(|d| d.is_dir())
+    let dossier = depart
+        .filter(|p| p.is_dir())
+        .map(PathBuf::from)
+        .or_else(|| dossier_themes().filter(|d| d.is_dir()))
         .or_else(dirs::desktop_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -9314,11 +9391,13 @@ fn lancer_dialogue_exporter_theme(nom_defaut: &str) -> Option<PathBuf> {
 }
 
 /// Ouvre le sélecteur pour importer une décoration échangeable `.binampdeco`.
-fn lancer_dialogue_importer_deco() -> Option<PathBuf> {
+fn lancer_dialogue_importer_deco(depart: Option<&std::path::Path>) -> Option<PathBuf> {
     use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
 
-    let dossier = dossier_decos()
-        .filter(|d| d.is_dir())
+    let dossier = depart
+        .filter(|p| p.is_dir())
+        .map(PathBuf::from)
+        .or_else(|| dossier_decos().filter(|d| d.is_dir()))
         .or_else(dirs::download_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -9336,11 +9415,16 @@ fn lancer_dialogue_importer_deco() -> Option<PathBuf> {
 }
 
 /// Ouvre le sélecteur pour exporter la décoration actuelle au format `.binampdeco`.
-fn lancer_dialogue_exporter_deco(nom_defaut: &str) -> Option<PathBuf> {
+fn lancer_dialogue_exporter_deco(
+    depart: Option<&std::path::Path>,
+    nom_defaut: &str,
+) -> Option<PathBuf> {
     use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
 
-    let dossier = dossier_decos()
-        .filter(|d| d.is_dir())
+    let dossier = depart
+        .filter(|p| p.is_dir())
+        .map(PathBuf::from)
+        .or_else(|| dossier_decos().filter(|d| d.is_dir()))
         .or_else(dirs::desktop_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -9359,11 +9443,13 @@ fn lancer_dialogue_exporter_deco(nom_defaut: &str) -> Option<PathBuf> {
 }
 
 /// Ouvre le sélecteur pour importer une visualisation échangeable `.binampvisu`.
-fn lancer_dialogue_importer_visu() -> Option<PathBuf> {
+fn lancer_dialogue_importer_visu(depart: Option<&std::path::Path>) -> Option<PathBuf> {
     use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
 
-    let dossier = dossier_visus()
-        .filter(|d| d.is_dir())
+    let dossier = depart
+        .filter(|p| p.is_dir())
+        .map(PathBuf::from)
+        .or_else(|| dossier_visus().filter(|d| d.is_dir()))
         .or_else(dirs::download_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -9381,11 +9467,16 @@ fn lancer_dialogue_importer_visu() -> Option<PathBuf> {
 }
 
 /// Ouvre le sélecteur pour exporter la visualisation actuelle au format `.binampvisu`.
-fn lancer_dialogue_exporter_visu(nom_defaut: &str) -> Option<PathBuf> {
+fn lancer_dialogue_exporter_visu(
+    depart: Option<&std::path::Path>,
+    nom_defaut: &str,
+) -> Option<PathBuf> {
     use hote::selecteur_fichiers::{choisir, DemandeDialogue, FiltreDialogue, ModeDialogue};
 
-    let dossier = dossier_visus()
-        .filter(|d| d.is_dir())
+    let dossier = depart
+        .filter(|p| p.is_dir())
+        .map(PathBuf::from)
+        .or_else(|| dossier_visus().filter(|d| d.is_dir()))
         .or_else(dirs::desktop_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -9547,5 +9638,38 @@ mod tests {
         app.fermer_fille(ID_FENETRE_APROPOS);
         assert!(!app.modale_aide);
         assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_APROPOS));
+    }
+
+    #[test]
+    fn theme_hifi_bouton_play_est_plus_gros_que_les_autres() {
+        let fabrique = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            opts.mode_demo = true;
+            opts.style_theme_initial = Some(StyleTheme::Hifi);
+            BinampApp::nouvelle(toile, opts)
+        };
+        let Ok((app, _)) = compter_images(fabrique, 960, 620, 1.0, 0.05, 60.0, &[]) else {
+            return;
+        };
+        let g = &app.geo_transport;
+        assert!(
+            g.lecture.l > g.precedent.l * 1.25 && g.lecture.h > g.precedent.h * 1.25,
+            "bouton Play Hi-Fi ({:.1}×{:.1}) doit être nettement plus gros que Précédent ({:.1}×{:.1})",
+            g.lecture.l,
+            g.lecture.h,
+            g.precedent.l,
+            g.precedent.h
+        );
+        assert!(g.lecture.l > g.stop.l * 1.25 && g.lecture.l > g.suivant.l * 1.25);
+        // Pas de chevauchement avec Précédent, Stop ni le knob PAN en dessous
+        assert!(g.precedent.droite() < g.lecture.x, "Précédent ne doit pas chevaucher Play");
+        assert!(g.lecture.droite() < g.stop.x, "Play ne doit pas chevaucher Stop");
+        assert!(
+            g.lecture.bas() < g.barre_balance.y,
+            "Play ({:.1}) ne doit pas chevaucher le knob PAN ({:.1})",
+            g.lecture.bas(),
+            g.barre_balance.y
+        );
     }
 }

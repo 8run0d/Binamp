@@ -722,6 +722,9 @@ pub struct ReglagesBinamp {
     /// Emplacements et tailles mémorisés de chaque fenêtre détachée (clé = `id_fille`).
     #[serde(default)]
     pub geometrie_filles: HashMap<String, GeometrieFilleMemorisee>,
+    /// Dernier dossier utilisé pour ouvrir ou importer un fichier / dossier.
+    #[serde(default)]
+    pub dernier_dossier_ouvert: Option<PathBuf>,
 }
 
 impl Default for ReglagesBinamp {
@@ -774,11 +777,45 @@ impl Default for ReglagesBinamp {
             fenetres_epinglees: Vec::new(),
             codecs: ConfigCodecs::default(),
             geometrie_filles: HashMap::new(),
+            dernier_dossier_ouvert: None,
         }
     }
 }
 
 impl ReglagesBinamp {
+    /// Mémorise le dernier dossier utilisé depuis un chemin de fichier ou de dossier.
+    /// Retourne `true` si la valeur a changé.
+    pub fn memoriser_dossier_depuis(&mut self, chemin: &Path) -> bool {
+        let dossier = if chemin.is_dir() {
+            Some(chemin.to_path_buf())
+        } else {
+            chemin
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(PathBuf::from)
+        };
+        let Some(d) = dossier else {
+            return false;
+        };
+        if self.dernier_dossier_ouvert.as_deref() == Some(d.as_path()) {
+            return false;
+        }
+        self.dernier_dossier_ouvert = Some(d);
+        true
+    }
+
+    /// Retourne le dernier dossier mémorisé s'il existe encore (ou son parent existant le plus proche).
+    pub fn dernier_dossier_existant(&self) -> Option<PathBuf> {
+        let mut cur = self.dernier_dossier_ouvert.as_deref();
+        while let Some(p) = cur {
+            if p.is_dir() {
+                return Some(p.to_path_buf());
+            }
+            cur = p.parent();
+        }
+        None
+    }
+
     pub fn est_fenetre_epinglee(&self, id: PanneauId) -> bool {
         self.fenetres_epinglees.contains(&id)
     }
@@ -1984,5 +2021,30 @@ mod tests {
         assert!(!r.memoriser_position_fille("fx", f32::NAN, 10.0, [560.0, 420.0]));
         assert!(!r.memoriser_position_fille("fx", 99_999.0, 10.0, [560.0, 420.0]));
         assert_eq!(r.position_fille_memorisee("fx"), Some([1420.0, 80.0]));
+    }
+
+    #[test]
+    fn memoire_dernier_dossier_ouvert_fichier_dossier_et_repli() {
+        let mut r = ReglagesBinamp::default();
+        assert_eq!(r.dernier_dossier_existant(), None);
+
+        let racine = std::env::temp_dir();
+        let fichier_fictif = racine.join("binamp_test_piste_inexistante.flac");
+        assert!(r.memoriser_dossier_depuis(&fichier_fictif));
+        assert_eq!(r.dernier_dossier_ouvert.as_deref(), Some(racine.as_path()));
+        assert_eq!(r.dernier_dossier_existant().as_deref(), Some(racine.as_path()));
+        // Même emplacement : pas de sauvegarde redondante
+        assert!(!r.memoriser_dossier_depuis(&racine));
+
+        // Sous-dossier supprimé → remonte vers le parent existant le plus proche
+        let sous_disparu = racine.join("binamp_dossier_qui_nexiste_pas_987654");
+        r.dernier_dossier_ouvert = Some(sous_disparu);
+        assert_eq!(r.dernier_dossier_existant().as_deref(), Some(racine.as_path()));
+
+        // Persistance JSON (roundtrip)
+        r.dernier_dossier_ouvert = Some(racine.clone());
+        let json = serde_json::to_string(&r).unwrap();
+        let relu: ReglagesBinamp = serde_json::from_str(&json).unwrap();
+        assert_eq!(relu.dernier_dossier_ouvert, Some(racine));
     }
 }
