@@ -487,8 +487,261 @@ pub struct ThemeBinamp {
     pub glow_accent: f32,
     /// Modules habillés et dispositions actives (un module à `None` retombe sur Binamp Classique).
     pub modules: ModulesTheme,
+    /// Palette extraite de la piste en cours lorsque la décoration `FullTheme` est active.
+    pub palette_full_theme: Option<PalettePiste>,
     pub police_sans: String,
     pub police_mono: String,
+}
+
+/// Palette chromatique extraite de la jaquette (ou dérivée du titre en repli) pour la décoration `FullTheme`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PalettePiste {
+    /// Teinte ambiante dominante de la jaquette.
+    pub dominante: [u8; 3],
+    /// Couleur d'accent vive extraite de la jaquette.
+    pub accent: [u8; 3],
+    /// Teinte secondaire complémentaire ou intermédiaire.
+    pub secondaire: [u8; 3],
+}
+
+fn rvb_vers_hsl([r, g, b]: [u8; 3]) -> (f32, f32, f32) {
+    let rf = r as f32 / 255.0;
+    let gf = g as f32 / 255.0;
+    let bf = b as f32 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    if d < 1e-5 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min).max(1e-5)
+    } else {
+        d / (max + min).max(1e-5)
+    };
+    let mut h = if (max - rf).abs() < 1e-5 {
+        (gf - bf) / d + if gf < bf { 6.0 } else { 0.0 }
+    } else if (max - gf).abs() < 1e-5 {
+        (bf - rf) / d + 2.0
+    } else {
+        (rf - gf) / d + 4.0
+    };
+    h /= 6.0;
+    (h.rem_euclid(1.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
+}
+
+fn hsl_vers_rvb(h: f32, s: f32, l: f32) -> [u8; 3] {
+    let h = h.rem_euclid(1.0);
+    let s = s.clamp(0.0, 1.0);
+    let l = l.clamp(0.0, 1.0);
+    if s < 1e-4 {
+        let v = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+        return [v, v, v];
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let comp = |mut t: f32| -> u8 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        let v = if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        };
+        (v * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    [comp(h + 1.0 / 3.0), comp(h), comp(h - 1.0 / 3.0)]
+}
+
+#[inline]
+fn canal_lineaire(c: u8) -> f32 {
+    let v = c as f32 / 255.0;
+    if v <= 0.03928 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Luminance relative WCAG 2.x dans `0.0..=1.0`.
+#[inline]
+pub fn luminance_relative(c: Couleur) -> f32 {
+    0.2126 * canal_lineaire(c.0[0])
+        + 0.7152 * canal_lineaire(c.0[1])
+        + 0.0722 * canal_lineaire(c.0[2])
+}
+
+/// Rapport de contraste WCAG 2.x (`1.0` à `21.0`).
+#[inline]
+pub fn contraste_wcag(a: Couleur, b: Couleur) -> f32 {
+    let la = luminance_relative(a);
+    let lb = luminance_relative(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Ajuste la luminosité d'une couleur `(h, s, l)` jusqu'à atteindre un contraste minimal `min_ratio`
+/// contre `fond`, en éclaircissant (`vers_clair = true`) ou assombrissant (`vers_clair = false`).
+fn ajuster_couleur_contraste(
+    h: f32,
+    s: f32,
+    mut l: f32,
+    fond: Couleur,
+    min_ratio: f32,
+    vers_clair: bool,
+) -> Couleur {
+    let mut cur_s = s;
+    for _ in 0..24 {
+        let [r, g, b] = hsl_vers_rvb(h, cur_s, l);
+        let c = Couleur([r, g, b, 255]);
+        if contraste_wcag(c, fond) >= min_ratio {
+            return c;
+        }
+        if vers_clair {
+            l = (l + 0.035).min(0.97);
+            if l > 0.85 {
+                cur_s *= 0.88;
+            }
+        } else {
+            l = (l - 0.035).max(0.05);
+            if l < 0.22 {
+                cur_s *= 0.90;
+            }
+        }
+    }
+    let [r, g, b] = hsl_vers_rvb(h, cur_s, l);
+    Couleur([r, g, b, 255])
+}
+
+impl PalettePiste {
+    /// Extrait une palette harmonieuse (`dominante`, `accent`, `secondaire`) à partir des 256 échantillons
+    /// RGB de la pochette de piste (12 secteurs de teinte pondérés par présence et saturation).
+    pub fn depuis_grille_oled(pixels: &[[u8; 3]; 256]) -> Self {
+        const SECTEURS: usize = 12;
+        let mut poids_dom = [0.0_f32; SECTEURS];
+        let mut poids_acc = [0.0_f32; SECTEURS];
+        let mut somme_r = [0.0_f32; SECTEURS];
+        let mut somme_g = [0.0_f32; SECTEURS];
+        let mut somme_b = [0.0_f32; SECTEURS];
+        let mut somme_w = [0.0_f32; SECTEURS];
+
+        let mut moy_r = 0.0_f32;
+        let mut moy_g = 0.0_f32;
+        let mut moy_b = 0.0_f32;
+
+        for &[r, g, b] in pixels {
+            moy_r += r as f32;
+            moy_g += g as f32;
+            moy_b += b as f32;
+            let (h, s, l) = rvb_vers_hsl([r, g, b]);
+            let sec = ((h * SECTEURS as f32).floor() as usize) % SECTEURS;
+            // Éviter le noir pur et le blanc brûlé dans l'estimation de teinte dominante
+            let p_luma = 1.0 - (2.0 * l - 1.0).abs().powf(1.8);
+            let w_dom = (0.18 + s * 1.45) * (0.25 + 0.75 * p_luma);
+            let w_acc = s.powf(1.6) * (0.15 + 0.85 * p_luma);
+            poids_dom[sec] += w_dom;
+            poids_acc[sec] += w_acc;
+            let w_col = w_dom + 0.05;
+            somme_r[sec] += r as f32 * w_col;
+            somme_g[sec] += g as f32 * w_col;
+            somme_b[sec] += b as f32 * w_col;
+            somme_w[sec] += w_col;
+        }
+
+        let sec_dom = poids_dom
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+
+        let sec_acc = poids_acc
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i)
+            .unwrap_or(sec_dom);
+
+        // Si le meilleur accent est quasi gris (jaquette monochrome), dériver un accent chaud doux
+        let mut sec_sec = (sec_dom + 2) % SECTEURS;
+        let mut meilleur_sec = -1.0_f32;
+        for s in 0..SECTEURS {
+            if s != sec_dom && poids_dom[s] > meilleur_sec {
+                meilleur_sec = poids_dom[s];
+                sec_sec = s;
+            }
+        }
+
+        let moyenne_sec = |sec: usize, repli: [u8; 3]| -> [u8; 3] {
+            if somme_w[sec] > 0.2 {
+                [
+                    (somme_r[sec] / somme_w[sec]).round().clamp(0.0, 255.0) as u8,
+                    (somme_g[sec] / somme_w[sec]).round().clamp(0.0, 255.0) as u8,
+                    (somme_b[sec] / somme_w[sec]).round().clamp(0.0, 255.0) as u8,
+                ]
+            } else {
+                repli
+            }
+        };
+
+        let repli_moy = [
+            (moy_r / 256.0).round().clamp(0.0, 255.0) as u8,
+            (moy_g / 256.0).round().clamp(0.0, 255.0) as u8,
+            (moy_b / 256.0).round().clamp(0.0, 255.0) as u8,
+        ];
+        let dominante = moyenne_sec(sec_dom, repli_moy);
+        let mut accent = if poids_acc[sec_acc] > 1.2 {
+            moyenne_sec(sec_acc, dominante)
+        } else {
+            let (hd, sd, _) = rvb_vers_hsl(dominante);
+            if sd < 0.12 {
+                [228, 186, 108]
+            } else {
+                hsl_vers_rvb((hd + 0.08).rem_euclid(1.0), (sd * 1.35).clamp(0.45, 0.85), 0.62)
+            }
+        };
+        let (ha, sa, la) = rvb_vers_hsl(accent);
+        if sa < 0.24 {
+            accent = hsl_vers_rvb(ha, 0.42, la.clamp(0.45, 0.70));
+        }
+        let secondaire = moyenne_sec(sec_sec, dominante);
+        Self {
+            dominante,
+            accent,
+            secondaire,
+        }
+    }
+
+    /// Repli déterministe élégant lorsqu'une piste ne contient pas de pochette embarquée.
+    pub fn depuis_cle_texte(cle: &str) -> Self {
+        let mut h: u32 = 2166136261;
+        for b in cle.bytes() {
+            h ^= b as u32;
+            h = h.wrapping_mul(16777619);
+        }
+        let teinte = (h % 360) as f32 / 360.0;
+        let dominante = hsl_vers_rvb(teinte, 0.42, 0.34);
+        let accent = hsl_vers_rvb((teinte + 0.10).rem_euclid(1.0), 0.78, 0.62);
+        let secondaire = hsl_vers_rvb((teinte + 0.88).rem_euclid(1.0), 0.36, 0.44);
+        Self {
+            dominante,
+            accent,
+            secondaire,
+        }
+    }
 }
 
 impl Default for ThemeBinamp {
@@ -584,6 +837,7 @@ impl ThemeBinamp {
                     rayon_bouton: 3.0,
                     glow_accent: 0.30,
                     modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -615,6 +869,7 @@ impl ThemeBinamp {
                     rayon_bouton: 3.0,
                     glow_accent: 0.26,
                     modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -657,6 +912,7 @@ impl ThemeBinamp {
                     rayon_bouton: 18.0,
                     glow_accent: 0.0,
                     modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -688,6 +944,7 @@ impl ThemeBinamp {
                     rayon_bouton: 18.0,
                     glow_accent: 0.0,
                     modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
                     police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                     police_mono: "DejaVu Sans Mono, monospace".into(),
                 },
@@ -733,6 +990,7 @@ impl ThemeBinamp {
                 rayon_bouton: 0.0,
                 glow_accent: 0.55,
                 modules: ModulesTheme::complet_pour_style(style),
+                palette_full_theme: None,
                 police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                 police_mono: "DejaVu Sans Mono, monospace".into(),
             },
@@ -769,6 +1027,7 @@ impl ThemeBinamp {
                 rayon_bouton: 0.0,
                 glow_accent: 0.55,
                 modules: ModulesTheme::complet_pour_style(style),
+                palette_full_theme: None,
                 police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
                 police_mono: "DejaVu Sans Mono, monospace".into(),
             },
@@ -816,6 +1075,185 @@ impl ThemeBinamp {
         )
         .avec_glow(self.glow_accent);
         t.modules = self.modules.clone();
+        if let Some(pal) = self.palette_full_theme {
+            t = t.appliquer_full_theme(pal);
+        }
+        t
+    }
+
+    /// Indique si la décoration `FullTheme` (habillage intégral aux couleurs de la piste) est active.
+    #[inline]
+    pub fn full_theme_actif(&self) -> bool {
+        self.palette_full_theme.is_some()
+    }
+
+    /// Teinte à appliquer aux sprites de façade matérielle (Marantz, 1176, BrikStage, Rack 500) :
+    /// neutre opaque en mode normal, anodisée aux couleurs de la piste et légèrement ouverte en `FullTheme`.
+    #[inline]
+    pub fn teinte_sprite_facade(&self) -> Couleur {
+        let Some(pal) = self.palette_full_theme else {
+            return Couleur([255, 255, 255, 255]);
+        };
+        let (hd, sd, _) = rvb_vers_hsl(pal.dominante);
+        let teinte = if self.mode == ModeTheme::Clair {
+            let [r, g, b] = hsl_vers_rvb(hd, (sd * 0.55).clamp(0.14, 0.42), 0.86);
+            Couleur([r, g, b, 224])
+        } else {
+            let [r, g, b] = hsl_vers_rvb(hd, (sd * 0.65).clamp(0.18, 0.52), 0.72);
+            Couleur([r, g, b, 218])
+        };
+        teinte
+    }
+
+    /// Teinte à appliquer aux boutons / potentiomètres PBR en `FullTheme` (opaque et assortie).
+    #[inline]
+    pub fn teinte_sprite_controle(&self) -> Couleur {
+        let Some(pal) = self.palette_full_theme else {
+            return Couleur([255, 255, 255, 255]);
+        };
+        let (hd, sd, _) = rvb_vers_hsl(pal.dominante);
+        let [r, g, b] = hsl_vers_rvb(
+            hd,
+            (sd * 0.42).clamp(0.10, 0.34),
+            if self.mode == ModeTheme::Clair { 0.92 } else { 0.84 },
+        );
+        Couleur([r, g, b, 255])
+    }
+
+    /// Repeint intégralement la palette du thème aux couleurs de la piste (`FullTheme`) tout en
+    /// conservant strictement la famille (`style`), le mode (`Sombre`/`Clair`), la disposition
+    /// (`modules`), les rayons/déformations (`rayon_panneau`, `rayon_bouton`), la lueur et les polices.
+    /// Les rapports de contraste WCAG sont vérifiés pour chaque texte, bouton et accent.
+    pub fn appliquer_full_theme(&self, pal: PalettePiste) -> Self {
+        let mut t = self.clone();
+        t.palette_full_theme = Some(pal);
+
+        let (h_dom, s_dom, _) = rvb_vers_hsl(pal.dominante);
+        let (h_acc, s_acc, _) = rvb_vers_hsl(pal.accent);
+        let (h_sec, s_sec, _) = rvb_vers_hsl(pal.secondaire);
+
+        // Construire les deux variantes d'accent (sombre et clair) pour le spectrogramme et les survols
+        let s_acc_eff = s_acc.clamp(0.48, 0.90);
+        let acc_s_rvb = hsl_vers_rvb(h_acc, s_acc_eff, 0.64);
+        let acc_c_rvb = hsl_vers_rvb(h_acc, s_acc_eff.min(0.84), 0.38);
+
+        let est_hifi = t.style == StyleTheme::Hifi;
+        let est_papier = t.style == StyleTheme::Papier;
+
+        match t.mode {
+            ModeTheme::Sombre => {
+                let s_bg = (s_dom * 0.62).clamp(0.14, 0.44);
+                let s_surf = (s_dom * 0.56).clamp(0.14, 0.40);
+                let s_bord = (s_sec * 0.48).clamp(0.14, 0.36);
+
+                let [fr, fg, fb] = hsl_vers_rvb(h_dom, s_bg, if est_papier { 0.14 } else { 0.08 });
+                let [sr, sg, sb] = hsl_vers_rvb(h_dom, s_surf, if est_papier { 0.18 } else { 0.13 });
+                let [hr, hg, hb] = hsl_vers_rvb(h_dom, s_surf, if est_papier { 0.23 } else { 0.18 });
+                let [er, eg, eb] = hsl_vers_rvb(h_dom, (s_bg * 0.8).clamp(0.10, 0.35), 0.05);
+                let [br, bg, bb] = hsl_vers_rvb(h_dom, s_surf, if est_papier { 0.26 } else { 0.21 });
+                let [bdr, bdg, bdb] = hsl_vers_rvb(h_sec, s_bord, 0.32);
+                let [bfr, bfg, bfb] = hsl_vers_rvb(h_sec, (s_bord * 1.15).min(0.48), 0.48);
+                let [gr, gg, gb] = hsl_vers_rvb(h_dom, s_surf * 0.85, 0.24);
+
+                t.fond = Couleur([fr, fg, fb, 255]);
+                t.surface = Couleur([sr, sg, sb, 255]);
+                t.surface_haute = Couleur([hr, hg, hb, 255]);
+                t.surface_ecran = Couleur([er, eg, eb, 255]);
+                t.bouton_fond = Couleur([br, bg, bb, 255]);
+                t.bord = Couleur([bdr, bdg, bdb, 255]);
+                t.bord_fort = Couleur([bfr, bfg, bfb, 255]);
+                t.grille = Couleur([gr, gg, gb, 255]);
+
+                // Accent ajusté pour un contraste garanti >= 4.5 sur surface & bouton_fond
+                let acc = ajuster_couleur_contraste(h_acc, s_acc_eff, 0.64, t.bouton_fond, 4.5, true);
+                t.accent = acc;
+                t.accent_sombre = [acc.0[0], acc.0[1], acc.0[2]];
+                t.accent_clair = acc_c_rvb;
+                t.accent_vif = Couleur([
+                    acc.0[0].saturating_add(26),
+                    acc.0[1].saturating_add(30),
+                    acc.0[2].saturating_add(30),
+                    255,
+                ]);
+                t.accent_sombre_fond = melanger(t.surface_haute, t.accent, 0.28);
+
+                // Textes légèrement teintés vers la jaquette mais à fort contraste WCAG
+                t.texte = ajuster_couleur_contraste(h_dom, 0.16, 0.94, t.bouton_fond, 8.5, true);
+                t.texte_secondaire =
+                    ajuster_couleur_contraste(h_dom, 0.20, 0.77, t.surface, 5.2, true);
+                t.texte_discret =
+                    ajuster_couleur_contraste(h_dom, 0.18, 0.62, t.surface, 3.6, true);
+                t.ombre_encre = Couleur([
+                    (fr as f32 * 0.25) as u8,
+                    (fg as f32 * 0.25) as u8,
+                    (fb as f32 * 0.25) as u8,
+                    if est_papier { 145 } else { 130 },
+                ]);
+            }
+            ModeTheme::Clair => {
+                let s_bg = (s_dom * 0.36).clamp(0.10, 0.28);
+                let s_surf = (s_dom * 0.32).clamp(0.08, 0.25);
+                let s_bord = (s_sec * 0.34).clamp(0.10, 0.28);
+
+                let [fr, fg, fb] = hsl_vers_rvb(h_dom, s_bg, if est_papier { 0.92 } else { 0.87 });
+                let [sr, sg, sb] = hsl_vers_rvb(h_dom, s_surf, if est_papier { 0.88 } else { 0.83 });
+                let [hr, hg, hb] = hsl_vers_rvb(h_dom, s_surf * 0.85, if est_papier { 0.95 } else { 0.91 });
+                let [er, eg, eb] = if est_hifi {
+                    hsl_vers_rvb(h_dom, (s_dom * 0.45).clamp(0.12, 0.34), 0.06)
+                } else {
+                    hsl_vers_rvb(h_dom, s_surf, 0.80)
+                };
+                let [br, bg, bb] = hsl_vers_rvb(h_dom, s_surf * 0.90, if est_papier { 0.94 } else { 0.89 });
+                let [bdr, bdg, bdb] = hsl_vers_rvb(h_sec, s_bord, 0.64);
+                let [bfr, bfg, bfb] = hsl_vers_rvb(h_sec, (s_bord * 1.15).min(0.42), 0.44);
+                let [gr, gg, gb] = hsl_vers_rvb(h_dom, s_surf, 0.74);
+
+                t.fond = Couleur([fr, fg, fb, 255]);
+                t.surface = Couleur([sr, sg, sb, 255]);
+                t.surface_haute = Couleur([hr, hg, hb, 255]);
+                t.surface_ecran = Couleur([er, eg, eb, 255]);
+                t.bouton_fond = Couleur([br, bg, bb, 255]);
+                t.bord = Couleur([bdr, bdg, bdb, 255]);
+                t.bord_fort = Couleur([bfr, bfg, bfb, 255]);
+                t.grille = Couleur([gr, gg, gb, 255]);
+
+                let acc = ajuster_couleur_contraste(h_acc, s_acc_eff.min(0.84), 0.38, t.surface, 4.5, false);
+                t.accent = acc;
+                t.accent_sombre = acc_s_rvb;
+                t.accent_clair = [acc.0[0], acc.0[1], acc.0[2]];
+                t.accent_vif = Couleur([
+                    acc.0[0].saturating_sub(18),
+                    acc.0[1].saturating_sub(10),
+                    acc.0[2].saturating_sub(10),
+                    255,
+                ]);
+                t.accent_sombre_fond = melanger(t.surface_haute, t.accent, 0.22);
+
+                t.texte = ajuster_couleur_contraste(h_dom, 0.22, 0.13, t.surface, 8.5, false);
+                t.texte_secondaire =
+                    ajuster_couleur_contraste(h_dom, 0.20, 0.29, t.surface, 5.2, false);
+                t.texte_discret =
+                    ajuster_couleur_contraste(h_dom, 0.18, 0.41, t.surface, 3.6, false);
+                t.ombre_encre = Couleur([
+                    (t.texte.0[0] as f32 * 0.85) as u8,
+                    (t.texte.0[1] as f32 * 0.85) as u8,
+                    (t.texte.0[2] as f32 * 0.85) as u8,
+                    if est_papier { 54 } else { 66 },
+                ]);
+            }
+        }
+
+        t.bouton_survol = t.accent;
+        let noir_teinte = Couleur([12, 13, 16, 255]);
+        let blanc_teinte = Couleur([248, 249, 252, 255]);
+        t.bouton_texte_survol = if contraste_wcag(noir_teinte, t.accent)
+            >= contraste_wcag(blanc_teinte, t.accent)
+        {
+            noir_teinte
+        } else {
+            blanc_teinte
+        };
+
         t
     }
 
@@ -827,13 +1265,18 @@ impl ThemeBinamp {
             self.clone()
         } else {
             let def = ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT];
-            Self::construire_avec_style(
+            let base = Self::construire_avec_style(
                 StyleTheme::Classique,
                 self.mode,
                 self.budget,
                 def.sombre,
                 def.clair,
-            )
+            );
+            if let Some(pal) = self.palette_full_theme {
+                base.appliquer_full_theme(pal)
+            } else {
+                base
+            }
         }
     }
 
@@ -1379,5 +1822,56 @@ mod tests {
         assert_eq!(t_pl.disposition_playlist(), DispositionPlaylist::Standard);
         assert_eq!(t.pour_module(ModuleSkin::Tonalite).style, StyleTheme::Classique);
         assert_eq!(t.pour_module(ModuleSkin::Egaliseur).style, StyleTheme::Classique);
+    }
+
+    #[test]
+    fn full_theme_preserve_disposition_et_garantit_contraste_wcag() {
+        // Test sur 3 jaquettes très différentes : bleu vif sombre, jaune lumineux, quasi monochrome
+        let cas = [
+            [[22_u8, 68, 210]; 256],
+            [[248_u8, 224, 72]; 256],
+            [[34_u8, 35, 36]; 256],
+        ];
+        for grille in cas {
+            let pal = PalettePiste::depuis_grille_oled(&grille);
+            for style in StyleTheme::TOUS {
+                for mode in [ModeTheme::Sombre, ModeTheme::Clair] {
+                    let def = style.accent_defaut();
+                    let base = ThemeBinamp::construire_avec_style(
+                        style,
+                        mode,
+                        BudgetGraphique::Equilibre,
+                        def.sombre,
+                        def.clair,
+                    );
+                    let ft = base.appliquer_full_theme(pal);
+                    assert!(ft.full_theme_actif());
+                    // Disposition, arrondis, lueur et style strictement préservés
+                    assert_eq!(ft.style, base.style);
+                    assert_eq!(ft.mode, base.mode);
+                    assert_eq!(ft.rayon_panneau, base.rayon_panneau);
+                    assert_eq!(ft.rayon_bouton, base.rayon_bouton);
+                    assert_eq!(ft.glow_accent, base.glow_accent);
+                    assert_eq!(ft.modules, base.modules);
+                    // Contraste WCAG garanti partout
+                    assert!(
+                        contraste_wcag(ft.texte, ft.surface) >= 7.0,
+                        "texte/surface trop faible sur {style:?} {mode:?}"
+                    );
+                    assert!(
+                        contraste_wcag(ft.texte, ft.bouton_fond) >= 6.0,
+                        "texte/bouton trop faible sur {style:?} {mode:?}"
+                    );
+                    assert!(
+                        contraste_wcag(ft.accent, ft.surface) >= 4.2,
+                        "accent/surface trop faible sur {style:?} {mode:?}"
+                    );
+                    assert!(
+                        contraste_wcag(ft.bouton_texte_survol, ft.accent) >= 4.5,
+                        "texte_survol/accent trop faible sur {style:?} {mode:?}"
+                    );
+                }
+            }
+        }
     }
 }

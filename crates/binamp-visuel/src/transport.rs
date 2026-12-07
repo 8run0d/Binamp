@@ -12,7 +12,7 @@ use crate::disque::{
     peindre_disque_complet, EtatDisque, GeometrieDisque, OptionsDisque,
 };
 use crate::hifi_pbr::{
-    largeur_texte_dot_matrix, peindre_sprite, peindre_texte_dot_matrix, JeuSpritesHifi,
+    largeur_texte_dot_matrix, peindre_sprite_teinte, peindre_texte_dot_matrix, JeuSpritesHifi,
 };
 use crate::lecteur_vertical::peindre_lecteur_vertical;
 use crate::metal::{peindre_corps_bouton_hifi, peindre_ecran_verre_hifi};
@@ -26,7 +26,7 @@ use crate::visu::{
 use binamp_audio::{EtatLecture, FormeOndePiste, InfosFlux, TrameAnalyse};
 use binamp_biblio::{formater_duree, ModeRepetition};
 use glam::Mat4;
-use toile::{Couleur, Image, Toile};
+use toile::{Couleur, Image, Lecture, Toile, Vignette};
 
 /// Données affichées par le panneau de lecture.
 pub struct DonneesTransport<'a> {
@@ -190,7 +190,7 @@ pub fn peindre_transport(
     if disp.mode == DispositionTransport::MarantzCd70 {
         if let Some(sprites) = sprites_hifi {
             return peindre_transport_marantz(
-                toile, img, rep, theme, z, d, forme, trame, &disp, sprites, survol, densite,
+                toile, img, rep, theme, z, d, disque, forme, trame, &disp, sprites, survol, densite,
             );
         }
     }
@@ -208,10 +208,37 @@ pub fn peindre_transport(
     // - Disque CD / vinyle rotatif
     // - Cassette audio à 2 bobines proportionnelles
     // - Lecteur CD vertical métallique (sans boutons)
-    // - Aucune : le corps comble immédiatement 100 % de la largeur sans laisser de vide
-    let inner = if tout.l >= 340.0 && d.decoration != TypeDecoration::Aucune {
+    // - Image fixe : pochette carrée fixe intégrée au thème (sans rotation)
+    // - Aucune / FullTheme : le corps comble immédiatement 100 % de la largeur sans laisser de vide
+    let inner = if tout.l >= 340.0 && d.decoration.occupe_emplacement_corps() {
         match d.decoration {
-            TypeDecoration::Aucune => tout,
+            TypeDecoration::Aucune | TypeDecoration::FullTheme => tout,
+            TypeDecoration::ImageFixe => {
+                let cote = if tout.l >= 560.0 {
+                    (tout.h - 4.0).clamp(112.0, 168.0)
+                } else {
+                    (tout.h - 4.0).clamp(80.0, 114.0)
+                };
+                let z_img = Zone::new(tout.x + 2.0, tout.y + (tout.h - cote) * 0.5, cote, cote);
+                peindre_image_fixe_corps(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    z_img,
+                    d.options_disque.texture_jaquette,
+                    d.pochette_oled,
+                    survol.is_some_and(|[px, py]| z_img.contient(px, py)),
+                    densite,
+                );
+                geo.zone_cassette = z_img;
+                Zone::new(
+                    z_img.droite() + 18.0,
+                    tout.y,
+                    (tout.l - cote - 20.0).max(200.0),
+                    tout.h,
+                )
+            }
             TypeDecoration::Cassette => {
                 let w_cass = if tout.l >= 560.0 {
                     (tout.h * 1.38).clamp(176.0, 224.0)
@@ -1637,6 +1664,7 @@ fn peindre_transport_marantz(
     theme: &ThemeBinamp,
     z: Zone,
     d: &DonneesTransport<'_>,
+    disque: &EtatDisque,
     forme: &FormeOndePiste,
     trame: &TrameAnalyse,
     disp: &DispositionTransportPerso,
@@ -1654,6 +1682,9 @@ fn peindre_transport_marantz(
     }
 
     let clair = theme.mode == ModeTheme::Clair;
+    let ft = theme.full_theme_actif();
+    let teinte_fac = theme.teinte_sprite_facade();
+    let teinte_ctl = theme.teinte_sprite_controle();
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // Proportions exactes du Marantz CD 70 : ailes guillochées latérales (~14.5% chacune) + façade centrale flottante (~71%)
@@ -1662,12 +1693,14 @@ fn peindre_transport_marantz(
     let z_aile_d = Zone::new(fac.droite() - w_aile, fac.y, w_aile, fac.h);
     let z_centre = Zone::new(fac.x + w_aile, fac.y, (fac.l - 2.0 * w_aile).max(120.0), fac.h);
 
-    // 1. Ailes latérales guillochées diamant (PBR)
-    peindre_sprite(img, rep, sprites.aile_marantz_g, z_aile_g, 1.0);
-    peindre_sprite(img, rep, sprites.aile_marantz_d, z_aile_d, 1.0);
+    // 1. Ailes latérales guillochées diamant (PBR, anodisées aux couleurs de la piste en FullTheme)
+    peindre_sprite_teinte(img, rep, sprites.aile_marantz_g, z_aile_g, teinte_fac);
+    peindre_sprite_teinte(img, rep, sprites.aile_marantz_d, z_aile_d, teinte_fac);
 
     // Contour chanfreiné extérieur du châssis Marantz
-    let c_bord_ext = if clair {
+    let c_bord_ext = if ft {
+        theme.bord_fort
+    } else if clair {
         Couleur([156, 162, 170, 220])
     } else {
         Couleur([56, 62, 72, 230])
@@ -1688,7 +1721,7 @@ fn peindre_transport_marantz(
     );
 
     // 2. Façade centrale flottante en aluminium lisse microbillé
-    peindre_sprite(img, rep, sprites.plaque_marantz, z_centre, 1.0);
+    peindre_sprite_teinte(img, rep, sprites.plaque_marantz, z_centre, teinte_fac);
     // Fines arêtes verticales marquant le décrochement de la plaque centrale devant les ailes
     let c_joint_ombre = Couleur([0, 0, 0, if clair { 85 } else { 190 }]);
     let c_joint_clair = if clair {
@@ -1702,12 +1735,16 @@ fn peindre_transport_marantz(
     seg_marantz(img, rep, [z_centre.droite() - 0.5, z_centre.y + 1.0], [z_centre.droite() - 0.5, z_centre.bas() - 1.0], 1.0, c_joint_clair);
 
     // Sérigraphies de façade en haut (façon Marantz CD 70 : logo or centré, modèle à gauche, titre à droite)
-    let c_or = if clair {
+    let c_or = if ft {
+        theme.accent
+    } else if clair {
         Couleur([174, 146, 98, 240])
     } else {
         Couleur([198, 168, 114, 240])
     };
-    let c_serig = if clair {
+    let c_serig = if ft {
+        theme.texte_secondaire
+    } else if clair {
         Couleur([78, 84, 94, 210])
     } else {
         Couleur([178, 184, 196, 200])
@@ -1760,7 +1797,7 @@ fn peindre_transport_marantz(
         let cx_v = z_aile_g.x + z_aile_g.l * 0.50;
         let cy_v = z_aile_g.y + z_aile_g.h * 0.52;
         let z_vol = Zone::new(cx_v - diam_vol * 0.5, cy_v - diam_vol * 0.5, diam_vol, diam_vol);
-        peindre_sprite(img, rep, sprites.knob_marantz_vol, z_vol, 1.0);
+        peindre_sprite_teinte(img, rep, sprites.knob_marantz_vol, z_vol, teinte_ctl);
 
         // Encoche/repère gravé dynamique sur 270° (de 135° à 405°)
         let vol_eff = if d.muet { 0.0 } else { d.volume.clamp(0.0, 1.0) };
@@ -1826,7 +1863,7 @@ fn peindre_transport_marantz(
         let cx_o = z_aile_d.x + z_aile_d.l * 0.50;
         let cy_o = z_aile_d.y + z_aile_d.h * 0.52;
         let z_ouv = Zone::new(cx_o - diam_o * 0.5, cy_o - diam_o * 0.5, diam_o, diam_o);
-        peindre_sprite(img, rep, sprites.bouton_marantz_gros, z_ouv, 1.0);
+        peindre_sprite_teinte(img, rep, sprites.bouton_marantz_gros, z_ouv, teinte_ctl);
         let c_ic_o = if sur(z_ouv) {
             theme.accent
         } else if clair {
@@ -1887,7 +1924,7 @@ fn peindre_transport_marantz(
         let zb = Zone::new(cx - diam_petit * 0.5, y_rangee_btn - diam_petit * 0.5, diam_petit, diam_petit);
         let actif = commande_est_active(cmd, d);
         let surv = sur(zb);
-        peindre_sprite(img, rep, sprites.bouton_marantz_petit, zb, 1.0);
+        peindre_sprite_teinte(img, rep, sprites.bouton_marantz_petit, zb, teinte_ctl);
         if actif {
             img.disque(
                 toile::Disque::plein([cx, y_rangee_btn], 2.3, theme.accent, rep),
@@ -1925,7 +1962,7 @@ fn peindre_transport_marantz(
         let zb = Zone::new(cx - diam_petit * 0.5, y_rangee_btn - diam_petit * 0.5, diam_petit, diam_petit);
         let actif = commande_est_active(cmd, d);
         let surv = sur(zb);
-        peindre_sprite(img, rep, sprites.bouton_marantz_petit, zb, 1.0);
+        peindre_sprite_teinte(img, rep, sprites.bouton_marantz_petit, zb, teinte_ctl);
         if actif {
             img.disque(
                 toile::Disque::plein([cx, y_rangee_btn], 2.4, theme.accent, rep),
@@ -1959,7 +1996,7 @@ fn peindre_transport_marantz(
         let cx_p = x0_d + pas_d * 0.35;
         let cy_p = (y_rangee_btn + diam_petit * 0.5 + diam_p * 0.5 + 14.0).min(z_centre.bas() - diam_p * 0.5 - 6.0);
         let z_pan = Zone::new(cx_p - diam_p * 0.5, cy_p - diam_p * 0.5, diam_p, diam_p);
-        peindre_sprite(img, rep, sprites.knob_marantz_pan, z_pan, 1.0);
+        peindre_sprite_teinte(img, rep, sprites.knob_marantz_pan, z_pan, teinte_ctl);
 
         let norm_pan = ((d.balance + 1.0) * 0.5).clamp(0.0, 1.0);
         let a_pan = (135.0 + norm_pan * 270.0).to_radians();
@@ -2034,7 +2071,13 @@ fn peindre_transport_marantz(
         1.4,
         4.5,
     );
-    rect_arrondi(img, rep, z_ecran, Couleur([5, 6, 9, 255]), 3.0);
+    rect_arrondi(
+        img,
+        rep,
+        z_ecran,
+        if ft { theme.surface_ecran } else { Couleur([5, 6, 9, 255]) },
+        3.0,
+    );
     let h_fente = (h_ecran * 0.16).clamp(8.0, 14.0);
     rect_arrondi(
         img,
@@ -2069,9 +2112,21 @@ fn peindre_transport_marantz(
         (z_ecran.l - 2.0 * pad_e).max(60.0),
         (z_ecran.h - h_fente - 11.0).max(38.0),
     );
-    let c_led_principal = Couleur([232, 238, 246, 245]); // Blanc-glacé OLED fidèle au CD 70
-    let c_led_dim = Couleur([146, 158, 174, 210]);
-    let c_led_accent = melanger(c_led_principal, theme.accent, 0.55);
+    let c_led_principal = if ft {
+        melanger(Couleur([242, 246, 252, 248]), theme.accent, 0.22)
+    } else {
+        Couleur([232, 238, 246, 245]) // Blanc-glacé OLED fidèle au CD 70
+    };
+    let c_led_dim = if ft {
+        melanger(Couleur([158, 168, 184, 215]), theme.accent, 0.30)
+    } else {
+        Couleur([146, 158, 174, 210])
+    };
+    let c_led_accent = if ft {
+        theme.accent_vif
+    } else {
+        melanger(c_led_principal, theme.accent, 0.55)
+    };
 
     // Ligne 1 (pleine largeur OLED) : État (> / ‖ / ■) + Titre en dot-matrix LED
     let prefixe_etat = match d.etat {
@@ -2105,12 +2160,13 @@ fn peindre_transport_marantz(
         pas_titre * 8.0 + 3.0,
     );
 
-    // Corps bas de l'écran OLED : miniature pochette couleur 16×16 à gauche (sauf si Décoration = Aucune :
-    // dans ce cas le minutage et le VU-mètre comblent 100 % de la largeur de l'écran OLED !)
+    // Corps bas de l'écran OLED : décoration matricielle OLED à gauche selon le choix de l'utilisateur
+    // (ImageFixe = miniature pochette 16×16 ; Disque / Cassette / LecteurVertical = graphisme OLED dédié ;
+    // Aucune / FullTheme = 100 % de la largeur réallouée aux textes et au VU-mètre/onde).
     let y_bas = z_oled_int.y + pas_titre * 7.0 + 5.0;
     let h_bas = (z_oled_int.bas() - y_bas).max(32.0);
     let z_txt_oled =
-        if d.decoration != TypeDecoration::Aucune && z_oled_int.l >= 210.0 && h_bas >= 36.0 {
+        if d.decoration.occupe_emplacement_corps() && z_oled_int.l >= 210.0 && h_bas >= 36.0 {
             let cote = h_bas.clamp(38.0, 62.0);
             let z_art = Zone::new(
                 z_oled_int.x,
@@ -2118,14 +2174,54 @@ fn peindre_transport_marantz(
                 cote,
                 cote,
             );
-            peindre_miniature_pochette_oled(
-                img,
-                rep,
-                z_art,
-                d.pochette_oled,
-                c_led_accent,
-                c_led_dim,
-            );
+            match d.decoration {
+                TypeDecoration::ImageFixe => {
+                    peindre_miniature_pochette_oled(
+                        img,
+                        rep,
+                        z_art,
+                        d.pochette_oled,
+                        c_led_accent,
+                        c_led_dim,
+                    );
+                }
+                TypeDecoration::Disque => {
+                    peindre_disque_oled(
+                        img,
+                        rep,
+                        z_art,
+                        disque.angle_rad,
+                        d.pochette_oled,
+                        c_led_principal,
+                        c_led_accent,
+                        c_led_dim,
+                    );
+                }
+                TypeDecoration::Cassette => {
+                    peindre_cassette_oled(
+                        img,
+                        rep,
+                        z_art,
+                        disque.angle_bobine_g,
+                        c_led_principal,
+                        c_led_accent,
+                        c_led_dim,
+                    );
+                }
+                TypeDecoration::LecteurVertical => {
+                    peindre_lecteur_vertical_oled(
+                        img,
+                        rep,
+                        z_art,
+                        disque.angle_rad,
+                        d.etat == EtatLecture::EnLecture,
+                        c_led_principal,
+                        c_led_accent,
+                        c_led_dim,
+                    );
+                }
+                TypeDecoration::Aucune | TypeDecoration::FullTheme => {}
+            }
             geo.zone_miniature_oled = z_art;
             let x_d = z_art.droite() + 9.0;
             Zone::new(x_d, y_bas, (z_oled_int.droite() - x_d).max(80.0), h_bas)
@@ -2302,6 +2398,313 @@ fn peindre_miniature_pochette_oled(
         Zone::new(inner.x, inner.y, inner.l, (inner.h * 0.14).max(3.0)),
         Couleur([255, 255, 255, 16]),
     );
+}
+
+/// Peint la décoration `ImageFixe` dans le corps standard (Classique, Papier, packs) :
+/// miniature carrée fixe de la pochette de la piste, intégrée dans un cadre aux codes du thème.
+#[allow(clippy::too_many_arguments)]
+fn peindre_image_fixe_corps(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    tex_jaquette: Option<toile::Texture>,
+    pochette_oled: Option<&[[u8; 3]; 256]>,
+    survole: bool,
+    densite: f32,
+) {
+    let bord = if survole { theme.accent } else { theme.bord_fort };
+    if theme.style == StyleTheme::Papier {
+        ombre_portee_theme(img, rep, theme, z);
+    }
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z,
+        theme.surface_ecran,
+        bord,
+        if survole { 1.4 } else { 1.0 },
+        theme.rayon_bouton.min(10.0),
+    );
+    let inner = z.retrait(3.0);
+    if let Some(tex) = tex_jaquette {
+        img.vignette(
+            tex,
+            Vignette {
+                rect: [inner.x, inner.y, inner.l, inner.h],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                teinte: Couleur([255, 255, 255, 255]),
+                repere: rep,
+                lecture: Lecture::Image as u32,
+            },
+        );
+        // Fin cadre intérieur de finition
+        cadre(img, rep, inner, Couleur::TRANSPARENT, theme.bord.alpha(0.65), 1.0);
+    } else if let Some(grille) = pochette_oled {
+        peindre_miniature_pochette_oled(img, rep, inner, Some(grille), theme.accent, theme.texte_discret);
+    } else {
+        // Repli sobre intégré au thème lorsque la piste n'a pas de pochette
+        let c = inner.centre();
+        let r_ext = inner.l.min(inner.h) * 0.34;
+        img.disque(
+            toile::Disque::plein(c, r_ext, theme.surface_haute, rep),
+            toile::Melange::Normal,
+        );
+        img.disque(
+            toile::Disque::plein(c, r_ext * 0.36, theme.accent.alpha(0.85), rep),
+            toile::Melange::Normal,
+        );
+        img.disque(
+            toile::Disque::plein(c, r_ext * 0.14, theme.surface_ecran, rep),
+            toile::Melange::Normal,
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            "POCHETTE",
+            &theme.police_mono,
+            7.6,
+            600.0,
+            Zone::new(inner.x, inner.bas() - 14.0, inner.l, 12.0),
+            theme.texte_discret,
+            densite,
+        );
+    }
+}
+
+/// Peint un disque CD / vinyle OLED matriciel 16×16 animé (sillons, reflet rotatif, étiquette centrale).
+#[allow(clippy::too_many_arguments)]
+fn peindre_disque_oled(
+    img: &mut Image,
+    rep: u32,
+    z: Zone,
+    angle: f32,
+    pochette: Option<&[[u8; 3]; 256]>,
+    c_blanc: Couleur,
+    c_accent: Couleur,
+    c_dim: Couleur,
+) {
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur([3, 4, 6, 255]),
+        Couleur([54, 62, 74, 210]),
+        1.0,
+    );
+    let inner = z.retrait(2.0);
+    let pas = inner.l / 16.0;
+    let gap = (pas * 0.18).clamp(0.4, 1.0);
+    let cote_px = (pas - gap).max(1.2);
+    let c_etiquette = pochette
+        .map(|g| {
+            let [r, gr, b] = g[8 * 16 + 8];
+            Couleur([r.max(70), gr.max(70), b.max(70), 245])
+        })
+        .unwrap_or(c_accent);
+    let ca = angle.cos();
+    let sa = angle.sin();
+
+    for gy in 0..16usize {
+        let py = inner.y + gy as f32 * pas + gap * 0.5;
+        let dy = gy as f32 - 7.5;
+        for gx in 0..16usize {
+            let px = inner.x + gx as f32 * pas + gap * 0.5;
+            let dx = gx as f32 - 7.5;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let col = if dist > 7.4 {
+                Couleur([8, 10, 14, 210])
+            } else if dist < 1.15 {
+                // Moyeu central percé
+                Couleur([4, 5, 8, 255])
+            } else if dist < 2.95 {
+                // Étiquette centrale colorée avec repère tournant
+                let proj = dx * ca + dy * sa;
+                if proj > 1.35 {
+                    c_blanc
+                } else {
+                    c_etiquette
+                }
+            } else if dist > 6.65 {
+                // Tranche lumineuse extérieure du CD
+                c_dim.alpha(0.85)
+            } else {
+                // Sillons + double faisceau spéculaire tournant façon CD
+                let a_px = dy.atan2(dx) - angle;
+                let reflet = a_px.cos().abs().powf(6.0);
+                let sillon = if ((dist * 1.8).floor() as i32) % 2 == 0 {
+                    0.85
+                } else {
+                    0.55
+                };
+                if reflet > 0.52 {
+                    melanger(c_accent, c_blanc, (reflet - 0.52) * 1.9)
+                } else {
+                    melanger(Couleur([22, 27, 36, 235]), c_dim, sillon * 0.42)
+                }
+            };
+            rect(img, rep, Zone::new(px, py, cote_px, cote_px), col);
+        }
+    }
+}
+
+/// Peint une cassette audio OLED matricielle 16×16 animée (coque, étiquette, deux bobines qui tournent).
+fn peindre_cassette_oled(
+    img: &mut Image,
+    rep: u32,
+    z: Zone,
+    angle: f32,
+    c_blanc: Couleur,
+    c_accent: Couleur,
+    c_dim: Couleur,
+) {
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur([3, 4, 6, 255]),
+        Couleur([54, 62, 74, 210]),
+        1.0,
+    );
+    let inner = z.retrait(2.0);
+    let pas = inner.l / 16.0;
+    let gap = (pas * 0.18).clamp(0.4, 1.0);
+    let cote_px = (pas - gap).max(1.2);
+    // Position angulaire des dents sur les 2 bobines (4 états nets)
+    let phase = ((angle * 2.0).rem_euclid(std::f32::consts::TAU) / (std::f32::consts::FRAC_PI_2)) as usize;
+
+    for gy in 0..16usize {
+        let py = inner.y + gy as f32 * pas + gap * 0.5;
+        for gx in 0..16usize {
+            let px = inner.x + gx as f32 * pas + gap * 0.5;
+            let dans_boitier = (2..=13).contains(&gy) && (1..=14).contains(&gx);
+            let col = if !dans_boitier {
+                Couleur([8, 10, 14, 210])
+            } else if gy == 2 || gy == 13 || gx == 1 || gx == 14 {
+                // Bordure de la coque cassette
+                c_dim.alpha(0.92)
+            } else if gy == 3 || gy == 4 {
+                // Bandeau d'étiquette coloré en haut de la cassette
+                if gx >= 3 && gx <= 12 {
+                    c_accent
+                } else {
+                    Couleur([28, 34, 44, 235])
+                }
+            } else if gy >= 11 {
+                // Trapèze inférieur de passage de bande magnétique
+                if gx >= 4 && gx <= 11 {
+                    if gy == 12 && (gx == 5 || gx == 10) {
+                        c_blanc.alpha(0.85)
+                    } else {
+                        Couleur([14, 18, 24, 240])
+                    }
+                } else {
+                    Couleur([30, 36, 46, 235])
+                }
+            } else if (6..=9).contains(&gy) && (3..=12).contains(&gx) {
+                // Fenêtre transparente avec 2 bobines tournantes aux centres (4.5, 7.5) et (10.5, 7.5)
+                let d_g = ((gx as f32 - 4.5).powi(2) + (gy as f32 - 7.5).powi(2)).sqrt();
+                let d_d = ((gx as f32 - 10.5).powi(2) + (gy as f32 - 7.5).powi(2)).sqrt();
+                let est_dent = |cx: f32, cy: f32, ph: usize| -> bool {
+                    let dx = gx as f32 - cx;
+                    let dy = gy as f32 - cy;
+                    match ph % 2 {
+                        0 => dx.abs() < 0.7 || dy.abs() < 0.7,
+                        _ => (dx - dy).abs() < 0.8 || (dx + dy).abs() < 0.8,
+                    }
+                };
+                if d_g < 1.9 {
+                    if est_dent(4.5, 7.5, phase) { c_blanc } else { c_accent }
+                } else if d_d < 1.9 {
+                    if est_dent(10.5, 7.5, phase + 1) { c_blanc } else { c_accent }
+                } else if (gx == 7 || gx == 8) && (gy == 7 || gy == 8) {
+                    // Bande visible entre les 2 bobines
+                    c_dim.alpha(0.55)
+                } else {
+                    Couleur([9, 12, 17, 245])
+                }
+            } else {
+                Couleur([26, 32, 42, 235])
+            };
+            rect(img, rep, Zone::new(px, py, cote_px, cote_px), col);
+        }
+    }
+}
+
+/// Peint un lecteur CD vertical OLED matriciel 16×16 animé (châssis vertical, plateau supérieur, bras laser).
+#[allow(clippy::too_many_arguments)]
+fn peindre_lecteur_vertical_oled(
+    img: &mut Image,
+    rep: u32,
+    z: Zone,
+    angle: f32,
+    en_lecture: bool,
+    c_blanc: Couleur,
+    c_accent: Couleur,
+    c_dim: Couleur,
+) {
+    cadre(
+        img,
+        rep,
+        z,
+        Couleur([3, 4, 6, 255]),
+        Couleur([54, 62, 74, 210]),
+        1.0,
+    );
+    let inner = z.retrait(2.0);
+    let pas = inner.l / 16.0;
+    let gap = (pas * 0.18).clamp(0.4, 1.0);
+    let cote_px = (pas - gap).max(1.2);
+    let ca = angle.cos();
+    let sa = angle.sin();
+
+    for gy in 0..16usize {
+        let py = inner.y + gy as f32 * pas + gap * 0.5;
+        for gx in 0..16usize {
+            let px = inner.x + gx as f32 * pas + gap * 0.5;
+            let dans_chassis = (3..=12).contains(&gx) && (1..=14).contains(&gy);
+            let dx = gx as f32 - 7.5;
+            let dy = gy as f32 - 6.0;
+            let dist = (dx * dx + dy * dy).sqrt();
+
+            let col = if !dans_chassis {
+                Couleur([8, 10, 14, 210])
+            } else if gx == 3 || gx == 12 || gy == 1 || gy == 14 {
+                // Cadre aluminium vertical fin
+                c_dim.alpha(0.90)
+            } else if gy == 12 && (5..=10).contains(&gx) {
+                // Socle / fente inférieure avec témoin LED d'état
+                if gx == 10 && en_lecture {
+                    c_accent
+                } else {
+                    Couleur([14, 18, 25, 240])
+                }
+            } else if gx == 11 && (6..=11).contains(&gy) {
+                // Bras / glissière verticale lumineuse sur la tranche droite
+                if gy == 7 { c_blanc } else { c_accent.alpha(0.85) }
+            } else if dist < 4.3 {
+                // Disque suspendu dans le lecteur vertical
+                if dist < 1.0 {
+                    Couleur([6, 8, 12, 255])
+                } else if dist < 2.0 {
+                    c_accent
+                } else {
+                    let proj = (dx * ca + dy * sa) / dist.max(0.1);
+                    if proj > 0.55 {
+                        c_blanc
+                    } else {
+                        melanger(Couleur([34, 40, 52, 235]), c_dim, 0.50)
+                    }
+                }
+            } else {
+                Couleur([20, 25, 34, 235])
+            };
+            rect(img, rep, Zone::new(px, py, cote_px, cote_px), col);
+        }
+    }
 }
 
 /// Peint l'afficheur VU-mètre / forme d'onde au choix dans l'écran OLED Hi-Fi, en conservant

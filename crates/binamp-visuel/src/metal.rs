@@ -194,7 +194,27 @@ pub fn peindre_fond_alu(
     mode: ModeTheme,
     densite: f32,
 ) {
-    paver_metal(img, rep, jeu.plaque, zone, 1.0, 1.0, densite);
+    peindre_fond_alu_alpha(img, rep, zone, jeu, mode, 1.0, densite);
+}
+
+/// Peint le fond aluminium brossé avec opacité réglable : lorsque `alpha < 0.99` (ex. `FullTheme`),
+/// pose les stries de brossage par-dessus la jaquette de fond afin de conserver le motif métallique.
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_fond_alu_alpha(
+    img: &mut Image,
+    rep: u32,
+    zone: Zone,
+    jeu: JeuTexturesMetal,
+    mode: ModeTheme,
+    alpha: f32,
+    densite: f32,
+) {
+    if alpha >= 0.99 {
+        paver_metal(img, rep, jeu.plaque, zone, 1.0, 1.0, densite);
+    } else {
+        paver_metal(img, rep, jeu.plaque, zone, 1.0, alpha * 0.45, densite);
+        paver_metal(img, rep, jeu.brossage, zone, 0.90, 0.85, densite);
+    }
     // Reflet spéculaire rasant subtil traversant la façade (lumière studio haut-gauche)
     let a_reflet = if mode == ModeTheme::Clair { 26 } else { 15 };
     let r_hal = zone.l.max(zone.h) * 0.72;

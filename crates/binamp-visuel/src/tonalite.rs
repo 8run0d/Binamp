@@ -5,7 +5,7 @@
 use crate::dessin::{
     bouton_texte, cadre, cadre_arrondi, ligne, lueur_rect, rect, texte, texte_centre, Zone,
 };
-use crate::hifi_pbr::{peindre_sprite, peindre_texte_dot_matrix, JeuSpritesHifi};
+use crate::hifi_pbr::{peindre_sprite, peindre_sprite_teinte, peindre_texte_dot_matrix, JeuSpritesHifi};
 use crate::theme::{DispositionTonalite, ModeTheme, ModuleSkin, ThemeBinamp};
 use binamp_audio::{TrameAnalyse, NOTES_FR, NOTES_INTL};
 use toile::{Couleur, Disque, Image, Melange, Toile};
@@ -431,13 +431,15 @@ fn peindre_tonalite_rack500(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // Façade série 500 + 4 vis cruciformes
-    peindre_sprite(img, rep, sprites.facade_rack500, z, 1.0);
+    peindre_sprite_teinte(img, rep, sprites.facade_rack500, z, theme.teinte_sprite_facade());
     cadre(
         img,
         rep,
         z,
         Couleur::TRANSPARENT,
-        if clair {
+        if theme.full_theme_actif() {
+            theme.bord_fort
+        } else if clair {
             Couleur([126, 138, 152, 220])
         } else {
             Couleur([68, 86, 106, 230])
@@ -455,7 +457,9 @@ fn peindre_tonalite_rack500(
         peindre_sprite(img, rep, sprites.vis_cruciforme, zv, 0.94);
     }
 
-    let c_serig = if clair {
+    let c_serig = if theme.full_theme_actif() {
+        theme.texte
+    } else if clair {
         Couleur([24, 34, 46, 240])
     } else {
         Couleur([232, 240, 248, 240])

@@ -107,7 +107,7 @@ pub struct GeometrieParametres {
     // Réglages spécifiques au thème Papier
     pub barre_grain_papier: Zone,
     // Décoration indépendante (.binampdeco) + finitions
-    pub boutons_deco: [(Zone, TypeDecoration); 4],
+    pub boutons_deco: [(Zone, TypeDecoration); 6],
     pub bouton_importer_deco: Zone,
     pub bouton_exporter_deco: Zone,
     pub boutons_style_cassette: [(Zone, StyleCassette); 3],
@@ -2572,34 +2572,37 @@ fn peindre_onglet_apparence(
     );
     cy += 14.0;
     let gap_dc = 4.0;
-    let w_io_d = 42.0;
-    let l_tabs_dc = (inner.l - 2.0 * w_io_d - 2.0 * gap_dc).max(180.0);
-    let w_dc = ((l_tabs_dc - 3.0 * gap_dc) / 4.0).floor();
+    let w_io_d = 50.0;
+    let l_tabs_dc = (inner.l - w_io_d - gap_dc).max(180.0);
+    let w_dc = ((l_tabs_dc - 2.0 * gap_dc) / 3.0).floor();
+    let w_dc_der = (l_tabs_dc - 2.0 * gap_dc - 2.0 * w_dc).max(52.0);
     for (i, td) in TypeDecoration::TOUS.into_iter().enumerate() {
-        let lbl = match td {
-            TypeDecoration::Disque => "DISQUE",
-            TypeDecoration::Cassette => "CASSETTE",
-            TypeDecoration::LecteurVertical => "VERTICAL",
-            TypeDecoration::Aucune => "AUCUNE",
-        };
-        let zd = Zone::new(inner.x + i as f32 * (w_dc + gap_dc), cy, w_dc, 22.0);
+        let col = i % 3;
+        let lig = i / 3;
+        let w_cur = if col == 2 { w_dc_der } else { w_dc };
+        let zd = Zone::new(
+            inner.x + col as f32 * (w_dc + gap_dc),
+            cy + lig as f32 * 25.0,
+            w_cur,
+            21.0,
+        );
         bouton_texte(
             toile,
             img,
             rep,
             theme,
             zd,
-            lbl,
+            td.etiquette_courte(),
             deco_act == td,
             sur(zd),
             true,
-            7.6,
+            7.5,
             densite,
         );
         geo.boutons_deco[i] = (zd, td);
     }
-    geo.bouton_importer_deco = Zone::new(inner.droite() - 2.0 * w_io_d - gap_dc, cy, w_io_d, 22.0);
-    geo.bouton_exporter_deco = Zone::new(inner.droite() - w_io_d, cy, w_io_d, 22.0);
+    geo.bouton_importer_deco = Zone::new(inner.droite() - w_io_d, cy, w_io_d, 21.0);
+    geo.bouton_exporter_deco = Zone::new(inner.droite() - w_io_d, cy + 25.0, w_io_d, 21.0);
     bouton_texte(
         toile,
         img,
@@ -2626,9 +2629,39 @@ fn peindre_onglet_apparence(
         7.8,
         densite,
     );
-    cy += 26.0;
+    cy += 50.0;
 
     match deco_act {
+        TypeDecoration::ImageFixe => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Miniature fixe de la pochette intégrée au thème (corps / écran OLED).",
+                &theme.police_sans,
+                8.8,
+                500.0,
+                inner.x,
+                cy + 5.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
+        TypeDecoration::FullTheme => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Jaquette en fond et palette entière adaptée à la piste (disposition & motif conservés).",
+                &theme.police_sans,
+                8.6,
+                500.0,
+                inner.x,
+                cy + 5.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
         TypeDecoration::Aucune => {
             texte(
                 toile,

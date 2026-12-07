@@ -5,7 +5,7 @@
 use crate::metal::peindre_corps_bouton_hifi;
 use crate::theme::{BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
 use glam::{Vec2, Vec3};
-use toile::{Boite, Couleur, Disque, Image, Melange, StyleTexte, Toile};
+use toile::{Boite, Couleur, Disque, Image, Lecture, Melange, StyleTexte, Texture, Toile, Vignette};
 
 const POLICE_HANKEN: &[u8] = include_bytes!("../polices/HankenGrotesk-wght.ttf");
 
@@ -148,6 +148,160 @@ pub fn ligne(img: &mut Image, rep: u32, x0: f32, y0: f32, x1: f32, y1: f32, c: C
     img.segment(rep, Vec3::new(x0, y0, 0.0), Vec3::new(x1, y1, 0.0), c, ep);
 }
 
+/// Produit une version carrée doucement floutée (128×128 RGBA) de la jaquette afin de la poser
+/// en arrière-plan plein cadre (`FullTheme`) sans bruit visuel derrière le texte.
+pub fn adoucir_jaquette_fond(rgba: &[u8], largeur: u32, hauteur: u32) -> (Vec<u8>, u32, u32) {
+    const N: usize = 128;
+    let l = largeur.max(1) as usize;
+    let h = hauteur.max(1) as usize;
+    let mut buf = vec![0.0_f32; N * N * 3];
+    if rgba.len() >= l * h * 4 {
+        for y in 0..N {
+            let sy0 = (y * h) / N;
+            let sy1 = (((y + 1) * h) / N).max(sy0 + 1).min(h);
+            for x in 0..N {
+                let sx0 = (x * l) / N;
+                let sx1 = (((x + 1) * l) / N).max(sx0 + 1).min(l);
+                let mut sr = 0.0_f32;
+                let mut sg = 0.0_f32;
+                let mut sb = 0.0_f32;
+                let mut nb = 0.0_f32;
+                for sy in sy0..sy1 {
+                    for sx in sx0..sx1 {
+                        let i = (sy * l + sx) * 4;
+                        sr += rgba[i] as f32;
+                        sg += rgba[i + 1] as f32;
+                        sb += rgba[i + 2] as f32;
+                        nb += 1.0;
+                    }
+                }
+                let inv = 1.0 / nb.max(1.0);
+                let o = (y * N + x) * 3;
+                buf[o] = sr * inv;
+                buf[o + 1] = sg * inv;
+                buf[o + 2] = sb * inv;
+            }
+        }
+    }
+    // Flou séparable doux (2 passes de rayon 3) pour conserver les formes tout en lissant le grain
+    let mut tmp = vec![0.0_f32; N * N * 3];
+    for _ in 0..2 {
+        for y in 0..N {
+            for x in 0..N {
+                let mut sr = 0.0_f32;
+                let mut sg = 0.0_f32;
+                let mut sb = 0.0_f32;
+                let mut w = 0.0_f32;
+                for dx in -3_i32..=3 {
+                    let nx = (x as i32 + dx).clamp(0, (N - 1) as i32) as usize;
+                    let k = (4 - dx.abs()) as f32;
+                    let i = (y * N + nx) * 3;
+                    sr += buf[i] * k;
+                    sg += buf[i + 1] * k;
+                    sb += buf[i + 2] * k;
+                    w += k;
+                }
+                let o = (y * N + x) * 3;
+                tmp[o] = sr / w;
+                tmp[o + 1] = sg / w;
+                tmp[o + 2] = sb / w;
+            }
+        }
+        for y in 0..N {
+            for x in 0..N {
+                let mut sr = 0.0_f32;
+                let mut sg = 0.0_f32;
+                let mut sb = 0.0_f32;
+                let mut w = 0.0_f32;
+                for dy in -3_i32..=3 {
+                    let ny = (y as i32 + dy).clamp(0, (N - 1) as i32) as usize;
+                    let k = (4 - dy.abs()) as f32;
+                    let i = (ny * N + x) * 3;
+                    sr += tmp[i] * k;
+                    sg += tmp[i + 1] * k;
+                    sb += tmp[i + 2] * k;
+                    w += k;
+                }
+                let o = (y * N + x) * 3;
+                buf[o] = sr / w;
+                buf[o + 1] = sg / w;
+                buf[o + 2] = sb / w;
+            }
+        }
+    }
+    let mut out = vec![255_u8; N * N * 4];
+    for i in 0..(N * N) {
+        out[i * 4] = buf[i * 3].round().clamp(0.0, 255.0) as u8;
+        out[i * 4 + 1] = buf[i * 3 + 1].round().clamp(0.0, 255.0) as u8;
+        out[i * 4 + 2] = buf[i * 3 + 2].round().clamp(0.0, 255.0) as u8;
+        out[i * 4 + 3] = 255;
+    }
+    (out, N as u32, N as u32)
+}
+
+/// Peint la jaquette de la piste en arrière-plan plein cadre (`FullTheme`) en conservant son ratio 1:1
+/// (recadrage centré *cover*), puis pose un voile harmonisé aux couleurs de la piste pour garantir la lisibilité.
+pub fn peindre_fond_jaquette_full_theme(
+    img: &mut Image,
+    rep: u32,
+    zone: Zone,
+    tex_jaquette: Option<Texture>,
+    theme: &ThemeBinamp,
+) {
+    if zone.l <= 1.0 || zone.h <= 1.0 {
+        return;
+    }
+    if let Some(tex) = tex_jaquette {
+        // Recadrage proportionnel centré d'une texture carrée 1:1 sur la zone (w, h)
+        let (u0, v0, u1, v1) = if zone.l >= zone.h {
+            let ratio_v = (zone.h / zone.l).clamp(0.05, 1.0);
+            let m = (1.0 - ratio_v) * 0.5;
+            (0.0, m, 1.0, 1.0 - m)
+        } else {
+            let ratio_u = (zone.l / zone.h).clamp(0.05, 1.0);
+            let m = (1.0 - ratio_u) * 0.5;
+            (m, 0.0, 1.0 - m, 1.0)
+        };
+        img.vignette(
+            tex,
+            Vignette {
+                rect: [zone.x, zone.y, zone.l, zone.h],
+                uv: [u0, v0, u1, v1],
+                teinte: Couleur([255, 255, 255, 255]),
+                repere: rep,
+                lecture: Lecture::Image as u32,
+            },
+        );
+        // Voile chromatique assorti pour fondre la jaquette dans le mode choisi (sombre ou clair)
+        let alpha_voile = match (theme.mode, theme.style) {
+            (ModeTheme::Sombre, StyleTheme::Hifi) => 0.48,
+            (ModeTheme::Sombre, StyleTheme::Papier) => 0.54,
+            (ModeTheme::Sombre, StyleTheme::Classique) => 0.52,
+            (ModeTheme::Clair, StyleTheme::Papier) => 0.62,
+            (ModeTheme::Clair, _) => 0.58,
+        };
+        rect(img, rep, zone, theme.fond.alpha(alpha_voile));
+    } else {
+        // Repli dégradé radial harmonieux lorsque la piste n'a pas de pochette embarquée
+        let r = zone.l.max(zone.h) * 0.85;
+        img.disque(
+            Disque::plein(
+                [zone.x + zone.l * 0.25, zone.y + zone.h * 0.20],
+                r,
+                theme.accent.alpha(0.22),
+                rep,
+            )
+            .degrade(
+                theme.accent.alpha(0.22),
+                Couleur::TRANSPARENT,
+                [0.0, 0.0],
+                1.6,
+            ),
+            Melange::Normal,
+        );
+    }
+}
+
 /// Conservée pour compatibilité de signature ; le repérage par coins de visée
 /// est remplacé par les châssis matériels (`cadre_materiel`) et les prises
 /// micro-perforées (`grip_perfore`, `poignet_redim_perfore`).
@@ -158,7 +312,16 @@ pub fn coins_visee(img: &mut Image, rep: u32, z: Zone, c: Couleur, taille: f32, 
 
 /// Châssis matériel sobre : en `Binamp Classique`, fond droit avec fin biseau supérieur
 /// et lèvre inférieure ; en `Papier`, fiche papier arrondie avec ombre douce d'encre.
+/// Lorsque la décoration `FullTheme` est active, le fond des panneaux devient légèrement
+/// translucide afin que la jaquette en arrière-plan reste perceptible tout en préservant
+/// la lisibilité, les bordures, biseaux et ombres du thème choisi.
 pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, fond: Couleur) {
+    let fond = if theme.full_theme_actif() && fond.0[3] == 255 {
+        let alpha = if theme.mode == ModeTheme::Clair { 0.80 } else { 0.74 };
+        fond.alpha(alpha)
+    } else {
+        fond
+    };
     if theme.style == StyleTheme::Papier {
         let r = theme.rayon_boite(z.l, z.h, theme.rayon_panneau);
         // Double ombre douce d'imprimerie façon carte papier posée sur la table

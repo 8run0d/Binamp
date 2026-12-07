@@ -186,6 +186,12 @@ fn main() {
                         "disque" | "cd" | "vinyle" => Some(TypeDecoration::Disque),
                         "cassette" | "tape" => Some(TypeDecoration::Cassette),
                         "vertical" | "lecteur" | "hifi" => Some(TypeDecoration::LecteurVertical),
+                        "image" | "fixe" | "image-fixe" | "miniature" => {
+                            Some(TypeDecoration::ImageFixe)
+                        }
+                        "full" | "full-theme" | "fulltheme" | "piste" => {
+                            Some(TypeDecoration::FullTheme)
+                        }
                         "aucune" | "sans" | "none" => Some(TypeDecoration::Aucune),
                         _ => None,
                     };

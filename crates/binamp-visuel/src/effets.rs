@@ -5,7 +5,7 @@
 use crate::dessin::{
     cadre, cadre_arrondi, ligne, lueur_rect, onglet_minimal, rect, texte, texte_centre, Zone,
 };
-use crate::hifi_pbr::{peindre_sprite, JeuSpritesHifi};
+use crate::hifi_pbr::{peindre_sprite, peindre_sprite_teinte, JeuSpritesHifi};
 use crate::theme::{
     DispositionCompresseur, DispositionStereo, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
 };
@@ -1300,7 +1300,7 @@ fn peindre_knob_pbr(
 
     // Sprite PBR du potentiomètre
     let z_k = Zone::new(cx - diam * 0.5, cy - diam * 0.5, diam, diam);
-    peindre_sprite(img, rep, sprite, z_k, 1.0);
+    peindre_sprite_teinte(img, rep, sprite, z_k, theme.teinte_sprite_controle());
 
     // Repère rotatif blanc/accent sur le capuchon
     let a_val = a_min + norm.clamp(0.0, 1.0) * a_span;
@@ -1392,13 +1392,15 @@ fn peindre_compresseur_1176(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // 1. Façade brossée 1176LN + vis cruciformes réalistes aux 4 coins
-    peindre_sprite(img, rep, sprites.facade_1176, z, 1.0);
+    peindre_sprite_teinte(img, rep, sprites.facade_1176, z, theme.teinte_sprite_facade());
     cadre(
         img,
         rep,
         z,
         Couleur::TRANSPARENT,
-        if clair {
+        if theme.full_theme_actif() {
+            theme.bord_fort
+        } else if clair {
             Couleur([132, 138, 146, 220])
         } else {
             Couleur([52, 56, 66, 230])
@@ -1770,13 +1772,15 @@ fn peindre_spatial_rack500(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // 1. Façade bleu-ardoise anodisé série 500 + 4 vis cruciformes
-    peindre_sprite(img, rep, sprites.facade_rack500, z, 1.0);
+    peindre_sprite_teinte(img, rep, sprites.facade_rack500, z, theme.teinte_sprite_facade());
     cadre(
         img,
         rep,
         z,
         Couleur::TRANSPARENT,
-        if clair {
+        if theme.full_theme_actif() {
+            theme.bord_fort
+        } else if clair {
             Couleur([126, 138, 152, 220])
         } else {
             Couleur([68, 86, 106, 230])
@@ -1785,7 +1789,9 @@ fn peindre_spatial_rack500(
     );
     peindre_vis_coins(img, rep, sprites, z);
 
-    let c_serig = if clair {
+    let c_serig = if theme.full_theme_actif() {
+        theme.texte
+    } else if clair {
         Couleur([24, 34, 46, 240])
     } else {
         Couleur([232, 240, 248, 240])

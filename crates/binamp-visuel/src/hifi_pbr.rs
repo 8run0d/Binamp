@@ -953,16 +953,22 @@ pub fn mettre_a_jour_sprites_hifi(
 /// Peint un sprite PBR dans `zone` avec opacité `alpha`.
 #[inline]
 pub fn peindre_sprite(img: &mut Image, rep: u32, tex: Texture, zone: Zone, alpha: f32) {
-    if zone.l <= 0.5 || zone.h <= 0.5 || alpha <= 0.002 {
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    peindre_sprite_teinte(img, rep, tex, zone, Couleur([255, 255, 255, a]));
+}
+
+/// Peint un sprite PBR dans `zone` en multipliant sa couleur par `teinte` (utile pour l'anodisation `FullTheme`).
+#[inline]
+pub fn peindre_sprite_teinte(img: &mut Image, rep: u32, tex: Texture, zone: Zone, teinte: Couleur) {
+    if zone.l <= 0.5 || zone.h <= 0.5 || teinte.0[3] == 0 {
         return;
     }
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
     img.vignette(
         tex,
         Vignette {
             rect: [zone.x, zone.y, zone.l, zone.h],
             uv: [0.0, 0.0, 1.0, 1.0],
-            teinte: Couleur([255, 255, 255, a]),
+            teinte,
             repere: rep,
             lecture: 0,
         },

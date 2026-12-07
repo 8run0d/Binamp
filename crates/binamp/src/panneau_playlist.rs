@@ -73,7 +73,7 @@ pub fn peindre_playlist(
             if mode_initial == ModeTheme::Clair {
                 peindre_boitier_moniteur_blanc(toile, img, rep, &theme_eff, z_boitier, densite)
             } else {
-                peindre_boitier_crt_noir(img, rep, z_boitier)
+                peindre_boitier_crt_noir(img, rep, &theme_eff, z_boitier)
             }
         } else {
             z_boitier
@@ -84,15 +84,17 @@ pub fn peindre_playlist(
         } else {
             theme_eff.clone()
         };
-        tm.surface = Couleur([18, 24, 23, 255]);
-        tm.surface_haute = Couleur([26, 34, 33, 255]);
-        tm.surface_ecran = Couleur([15, 21, 20, 255]);
-        tm.bouton_fond = Couleur([26, 33, 32, 255]);
-        tm.bord = Couleur([52, 64, 62, 255]);
-        tm.bord_fort = Couleur([82, 98, 94, 255]);
-        tm.texte = Couleur([232, 242, 234, 255]);
-        tm.texte_secondaire = Couleur([164, 180, 172, 255]);
-        tm.texte_discret = Couleur([114, 130, 124, 255]);
+        if !theme_eff.full_theme_actif() {
+            tm.surface = Couleur([18, 24, 23, 255]);
+            tm.surface_haute = Couleur([26, 34, 33, 255]);
+            tm.surface_ecran = Couleur([15, 21, 20, 255]);
+            tm.bouton_fond = Couleur([26, 33, 32, 255]);
+            tm.bord = Couleur([52, 64, 62, 255]);
+            tm.bord_fort = Couleur([82, 98, 94, 255]);
+            tm.texte = Couleur([232, 242, 234, 255]);
+            tm.texte_secondaire = Couleur([164, 180, 172, 255]);
+            tm.texte_discret = Couleur([114, 130, 124, 255]);
+        }
         theme_crt_stock = tm;
         (&theme_crt_stock, Some(z_ecran_int), z_ecran_int.retrait(9.0))
     } else {
@@ -525,12 +527,33 @@ pub fn peindre_playlist(
 
 /// Peint le boîtier téléviseur rétro noir à double filet laiton/champagne et grille de haut-parleur
 /// latérale, puis retourne la zone du tube CRT bombé intérieur.
-fn peindre_boitier_crt_noir(img: &mut Image, rep: u32, z: Zone) -> Zone {
-    let c_boitier = Couleur([20, 21, 24, 255]);
-    let c_laiton = Couleur([172, 152, 112, 225]);
-    let c_laiton_sombre = Couleur([110, 96, 68, 210]);
-    let c_lunette = Couleur([8, 9, 11, 255]);
-    let c_tube = Couleur([22, 29, 28, 255]);
+fn peindre_boitier_crt_noir(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone) -> Zone {
+    let ft = theme.full_theme_actif();
+    let c_boitier = if ft {
+        theme.surface.alpha(0.84)
+    } else {
+        Couleur([20, 21, 24, 255])
+    };
+    let c_laiton = if ft {
+        theme.accent.alpha(0.82)
+    } else {
+        Couleur([172, 152, 112, 225])
+    };
+    let c_laiton_sombre = if ft {
+        theme.bord_fort.alpha(0.80)
+    } else {
+        Couleur([110, 96, 68, 210])
+    };
+    let c_lunette = if ft {
+        theme.fond.alpha(0.88)
+    } else {
+        Couleur([8, 9, 11, 255])
+    };
+    let c_tube = if ft {
+        theme.surface_ecran.alpha(0.88)
+    } else {
+        Couleur([22, 29, 28, 255])
+    };
 
     // Boîtier extérieur noir arrondi + fin reflet haut
     cadre_arrondi(img, rep, z, c_boitier, Couleur([58, 60, 66, 230]), 1.3, 10.0);
@@ -631,12 +654,13 @@ fn peindre_boitier_moniteur_blanc(
     z: Zone,
     densite: f32,
 ) -> Zone {
-    let c_beige = Couleur([205, 199, 189, 255]);
-    let c_beige_clair = Couleur([226, 222, 214, 255]);
-    let c_beige_ombre = Couleur([146, 140, 130, 255]);
-    let c_biseau_ext = Couleur([64, 65, 68, 255]);
-    let c_biseau_int = Couleur([42, 43, 46, 255]);
-    let c_tube = Couleur([20, 26, 27, 255]);
+    let ft = theme.full_theme_actif();
+    let c_beige = if ft { theme.surface.alpha(0.86) } else { Couleur([205, 199, 189, 255]) };
+    let c_beige_clair = if ft { theme.surface_haute } else { Couleur([226, 222, 214, 255]) };
+    let c_beige_ombre = if ft { theme.bord_fort } else { Couleur([146, 140, 130, 255]) };
+    let c_biseau_ext = if ft { theme.bord } else { Couleur([64, 65, 68, 255]) };
+    let c_biseau_int = if ft { theme.bord_fort } else { Couleur([42, 43, 46, 255]) };
+    let c_tube = if ft { theme.surface_ecran } else { Couleur([20, 26, 27, 255]) };
 
     let h_bandeau_bas = (z.h * 0.135).clamp(44.0, 62.0);
     let z_haut = Zone::new(z.x, z.y, z.l, (z.h - h_bandeau_bas).max(90.0));

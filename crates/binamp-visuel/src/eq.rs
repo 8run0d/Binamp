@@ -5,7 +5,7 @@ use crate::dessin::{
     bouton_texte, cadre, cadre_arrondi, ligne, lueur_rect, onglet_minimal, rect, rect_arrondi,
     texte_centre, texte_droite, tronquer, Zone,
 };
-use crate::hifi_pbr::{peindre_sprite, JeuSpritesHifi};
+use crate::hifi_pbr::{peindre_sprite_teinte, JeuSpritesHifi};
 use crate::metal::peindre_ecran_verre_hifi;
 use crate::theme::{
     melanger, BudgetGraphique, DispositionEq, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
@@ -1222,13 +1222,15 @@ fn peindre_egaliseur_brik(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
     // 1. Plaque aluminium brossé horizontal façon BRIK Equalizer Stage
-    peindre_sprite(img, rep, sprites.facade_brik, z, 1.0);
+    peindre_sprite_teinte(img, rep, sprites.facade_brik, z, theme.teinte_sprite_facade());
     cadre(
         img,
         rep,
         z,
         Couleur::TRANSPARENT,
-        if clair {
+        if theme.full_theme_actif() {
+            theme.bord_fort
+        } else if clair {
             Couleur([142, 146, 152, 220])
         } else {
             Couleur([56, 60, 70, 220])
@@ -1236,7 +1238,9 @@ fn peindre_egaliseur_brik(
         1.0,
     );
 
-    let c_serig = if clair {
+    let c_serig = if theme.full_theme_actif() {
+        theme.texte
+    } else if clair {
         Couleur([58, 44, 52, 235]) // Sérigraphie prune/anthracite subtile fidèle au BRIK Silver
     } else {
         Couleur([212, 218, 228, 230])
@@ -1390,7 +1394,7 @@ fn peindre_egaliseur_brik(
     let z_knob = Zone::new(cx_k - diam_k * 0.5, cy_k - diam_k * 0.5, diam_k, diam_k);
 
     // Puits sombre sous le fût cylindrique + sprite PBR knob_brik_pre
-    peindre_sprite(img, rep, sprites.knob_brik_pre, z_knob, 1.0);
+    peindre_sprite_teinte(img, rep, sprites.knob_brik_pre, z_knob, theme.teinte_sprite_controle());
     let norm_pre = ((eq.preampli_db + 12.0) / 24.0).clamp(0.0, 1.0);
     let a_pre = (135.0 + norm_pre * 270.0).to_radians();
     let rk = diam_k * 0.28;
@@ -1482,7 +1486,7 @@ fn peindre_egaliseur_brik(
         let norm = ((g_db + 12.0) / 24.0).clamp(0.0, 1.0);
         let y_centre_cap = y_corps + marge_cap + (1.0 - norm) * (h_fente - 2.0 * marge_cap).max(4.0);
         let z_cap = Zone::new(cx - l_cap * 0.5, y_centre_cap - h_cap * 0.5, l_cap, h_cap);
-        peindre_sprite(img, rep, sprites.fader_brik, z_cap, 1.0);
+        peindre_sprite_teinte(img, rep, sprites.fader_brik, z_cap, theme.teinte_sprite_controle());
         // Fine lueur sur la rainure centrale si survolé ou non-nul
         if sur(z_piste) || (eq.actif && g_db.abs() > 0.35) {
             ligne(

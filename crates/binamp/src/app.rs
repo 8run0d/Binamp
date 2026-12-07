@@ -50,23 +50,25 @@ use binamp_audio::{
 };
 use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
 use binamp_visuel::{
-    bouton_texte, cadre, cadre_materiel, cadre_theme, clic_droit_panneau_fx, clic_panneau_fx,
-    clic_rack_fx_seul, echantillonner_pochette_oled_16x16, enregistrer_polices, entete_modale,
-    entete_panneau, glisser_egaliseur, glisser_potard_effet, grip_perfore, ligne, lueur_rect,
-    mettre_a_jour_textures_metal, mettre_a_jour_textures_papier, molette_egaliseur,
-    molette_rack_effets, ombre_portee_theme, onglet_minimal, peindre_barre_legere,
-    peindre_brossage_plaque_hifi, peindre_calques_media, peindre_finition_plaque_hifi,
-    peindre_fond_alu, peindre_fond_media, peindre_logo_binamp, peindre_lumiere_papier,
-    peindre_module_visu, peindre_neuf_tranches, peindre_panneau_fx, peindre_pate_papier,
-    peindre_popover_vitesse, peindre_rack_fx_seul, peindre_relief_papier, peindre_transport,
-    poignet_redim_perfore, rect, rect_theme, texte, texte_centre, valeur_norm_effet,
-    vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx, BanqueMediasGpu,
-    BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport, EtatDisque, EtatRacksFx,
-    EtatVisualiseur, FichierTheme, GeometrieLegere, GeometriePanneauFx, GeometriePopoverVitesse,
-    GeometrieRackSeul, GeometrieTransport, GeometrieVisu, JeuTexturesMetal, JeuTexturesPapier,
-    ModeFormeOnde, ModeRotationVisu, ModeTheme, ModeVisualiseur, NiveauPapier, OptionsDisque,
-    PaletteVisu, PlanCalque, RackFxId, StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration,
-    Zone, EXTENSION_DECO, EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU,
+    adoucir_jaquette_fond, bouton_texte, cadre, cadre_materiel, cadre_theme,
+    clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, echantillonner_pochette_oled_16x16,
+    enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur, glisser_potard_effet,
+    grip_perfore, ligne, lueur_rect, mettre_a_jour_textures_metal, mettre_a_jour_textures_papier,
+    molette_egaliseur, molette_rack_effets, ombre_portee_theme, onglet_minimal,
+    peindre_barre_legere, peindre_brossage_plaque_hifi, peindre_calques_media,
+    peindre_finition_plaque_hifi, peindre_fond_alu_alpha,
+    peindre_fond_jaquette_full_theme, peindre_fond_media, peindre_logo_binamp,
+    peindre_lumiere_papier, peindre_module_visu, peindre_neuf_tranches, peindre_panneau_fx,
+    peindre_pate_papier_alpha, peindre_popover_vitesse, peindre_rack_fx_seul,
+    peindre_relief_papier, peindre_transport, poignet_redim_perfore, rect, rect_theme, texte,
+    texte_centre, valeur_norm_effet, vitesse_depuis_x, ActionEq, ActionPanneauFx, AffichageRackFx,
+    BanqueMediasGpu, BudgetGraphique, CurseurEffetActif, CurseurEqActif, DonneesTransport,
+    EtatDisque, EtatRacksFx, EtatVisualiseur, FichierTheme, GeometrieLegere, GeometriePanneauFx,
+    GeometriePopoverVitesse, GeometrieRackSeul, GeometrieTransport, GeometrieVisu,
+    JeuTexturesMetal, JeuTexturesPapier, ModeFormeOnde, ModeRotationVisu, ModeTheme,
+    ModeVisualiseur, NiveauPapier, OptionsDisque, PalettePiste, PaletteVisu, PlanCalque, RackFxId,
+    StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration, Zone, EXTENSION_DECO, EXTENSION_FX,
+    EXTENSION_THEME, EXTENSION_VISU,
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
@@ -287,10 +289,12 @@ pub struct BinampApp {
     modale_aide: bool,
     message_statut: Option<(String, Instant)>,
     presse_papiers: Option<Box<dyn PressePapiers>>,
-    // Cache GPU unique pour la pochette d'album circulaire du disque
+    // Cache GPU unique pour la pochette d'album circulaire du disque et le fond Full Thème
     texture_pochette: Option<Texture>,
     texture_pochette_carree: Option<Texture>,
+    texture_fond_full_theme: Option<Texture>,
     pochette_oled_pixels: Option<[[u8; 3]; 256]>,
+    palette_piste: Option<PalettePiste>,
     a_pochette_courante: bool,
     pochette_chemin: Option<PathBuf>,
     // Cache GPU des 3 textures papier (pâte + relief vélin + relief toilé, thème Papier)
@@ -673,7 +677,9 @@ impl BinampApp {
             presse_papiers: None,
             texture_pochette: None,
             texture_pochette_carree: None,
+            texture_fond_full_theme: None,
             pochette_oled_pixels: None,
+            palette_piste: None,
             a_pochette_courante: false,
             pochette_chemin: None,
             textures_papier: None,
@@ -2309,12 +2315,26 @@ impl BinampApp {
                     }
                 };
                 toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
-                self.pochette_oled_pixels = Some(echantillonner_pochette_oled_16x16(
+                let (fond_rgba, fl, fh) =
+                    adoucir_jaquette_fond(&poch.rgba_carre, poch.largeur, poch.hauteur);
+                let tex_f = match self.texture_fond_full_theme {
+                    Some(t) => t,
+                    None => {
+                        let t = toile.creer_texture(fl, fh, FormatTexture::Couleur, false);
+                        self.texture_fond_full_theme = Some(t);
+                        t
+                    }
+                };
+                toile.ecrire_texture(tex_f, [0, 0, fl, fh], &fond_rgba);
+                let grille = echantillonner_pochette_oled_16x16(
                     &poch.rgba_carre,
                     poch.largeur,
                     poch.hauteur,
-                ));
+                );
+                self.pochette_oled_pixels = Some(grille);
+                self.palette_piste = Some(PalettePiste::depuis_grille_oled(&grille));
                 self.a_pochette_courante = true;
+                self.appliquer_theme_effectif();
             }
             return;
         }
@@ -2328,6 +2348,8 @@ impl BinampApp {
         self.pochette_oled_pixels = None;
 
         let Some(chemin) = chemin_actuel else {
+            self.palette_piste = None;
+            self.appliquer_theme_effectif();
             return;
         };
         if let Some(poch) = charger_pochette_disque(&chemin) {
@@ -2359,12 +2381,34 @@ impl BinampApp {
                 }
             };
             toile.ecrire_texture(tex_c, [0, 0, poch.largeur, poch.hauteur], &poch.rgba_carre);
-            self.pochette_oled_pixels = Some(echantillonner_pochette_oled_16x16(
+            let (fond_rgba, fl, fh) =
+                adoucir_jaquette_fond(&poch.rgba_carre, poch.largeur, poch.hauteur);
+            let tex_f = match self.texture_fond_full_theme {
+                Some(t) => t,
+                None => {
+                    let t = toile.creer_texture(fl, fh, FormatTexture::Couleur, false);
+                    self.texture_fond_full_theme = Some(t);
+                    t
+                }
+            };
+            toile.ecrire_texture(tex_f, [0, 0, fl, fh], &fond_rgba);
+            let grille = echantillonner_pochette_oled_16x16(
                 &poch.rgba_carre,
                 poch.largeur,
                 poch.hauteur,
-            ));
+            );
+            self.pochette_oled_pixels = Some(grille);
+            self.palette_piste = Some(PalettePiste::depuis_grille_oled(&grille));
             self.a_pochette_courante = true;
+            self.appliquer_theme_effectif();
+        } else {
+            let cle = self
+                .playlist
+                .piste_courante()
+                .map(|p| format!("{}|{}", p.titre, p.artiste))
+                .unwrap_or_else(|| chemin.display().to_string());
+            self.palette_piste = Some(PalettePiste::depuis_cle_texte(&cle));
+            self.appliquer_theme_effectif();
         }
     }
 
@@ -2488,6 +2532,7 @@ impl BinampApp {
             }
             ActionMenuContextuel::ChoisirDecoration(td) => {
                 self.reglages.choisir_decoration(td);
+                self.appliquer_theme_effectif();
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(format!("DÉCORATION : {}", td.etiquette()));
             }
@@ -2514,8 +2559,9 @@ impl BinampApp {
             ActionMenuContextuel::AppliquerDecoPerso(idx) => {
                 if let Some((chemin, fd)) = self.params_ui.decos_utilisateur.get(idx).cloned() {
                     let nom = fd.nom.clone();
-                    self.reglages.appliquer_fichier_deco_depuis(Some(chemin), fd);
                     menu.fermer();
+                    self.reglages.appliquer_fichier_deco_depuis(Some(chemin), fd);
+                    self.appliquer_theme_effectif();
                     self.planifier_sauvegarde(false);
                     self.notifier_statut(format!("DÉCORATION : {nom}"));
                 }
@@ -3234,9 +3280,26 @@ impl BinampApp {
         }
     }
 
+    fn appliquer_theme_effectif(&mut self) {
+        let base = self.reglages.theme();
+        self.theme = if self.reglages.decoration_effective() == TypeDecoration::FullTheme {
+            let pal = self.palette_piste.unwrap_or_else(|| {
+                let cle = self
+                    .playlist
+                    .piste_courante()
+                    .map(|p| format!("{}|{}", p.titre, p.artiste))
+                    .unwrap_or_else(|| "Binamp".to_string());
+                PalettePiste::depuis_cle_texte(&cle)
+            });
+            base.appliquer_full_theme(pal)
+        } else {
+            base
+        };
+    }
+
     fn rafraichir_theme(&mut self) {
         self.reglages.memoriser_prefs_theme_courant();
-        self.theme = self.reglages.theme();
+        self.appliquer_theme_effectif();
         self.planifier_sauvegarde(true);
     }
 
@@ -4268,14 +4331,44 @@ impl BinampApp {
         afficher_entete: bool,
     ) {
         let z_ecran = Zone::new(0.0, 0.0, w, h);
-        cadre_materiel(image, rep, &self.theme, z_ecran, self.theme.surface);
+        rect(image, rep, z_ecran, self.theme.fond);
+        if self.theme.full_theme_actif() {
+            peindre_fond_jaquette_full_theme(
+                image,
+                rep,
+                z_ecran,
+                if self.a_pochette_courante {
+                    self.texture_fond_full_theme
+                } else {
+                    None
+                },
+                &self.theme,
+            );
+        } else {
+            cadre_materiel(image, rep, &self.theme, z_ecran, self.theme.surface);
+        }
         let jeu_fille = self.synchroniser_textures_papier(toile);
         if let Some(jeu) = jeu_fille {
-            peindre_pate_papier(image, rep, z_ecran, jeu, d);
+            peindre_pate_papier_alpha(
+                image,
+                rep,
+                z_ecran,
+                jeu,
+                if self.theme.full_theme_actif() { 0.28 } else { 1.0 },
+                d,
+            );
         }
         let jeu_metal_fille = self.synchroniser_textures_metal(toile);
         if let Some(jeu_m) = jeu_metal_fille {
-            peindre_fond_alu(image, rep, z_ecran, jeu_m, self.theme.mode, d);
+            peindre_fond_alu_alpha(
+                image,
+                rep,
+                z_ecran,
+                jeu_m,
+                self.theme.mode,
+                if self.theme.full_theme_actif() { 0.55 } else { 1.0 },
+                d,
+            );
         }
         let corps = if afficher_entete {
             let z_ent = Zone::new(0.0, 0.0, w, 28.0);
@@ -4473,6 +4566,7 @@ impl BinampApp {
         for (zd, td) in geo.boutons_deco {
             if zd.l > 0.0 && zd.contient(x, y) {
                 self.reglages.choisir_decoration(td);
+                self.appliquer_theme_effectif();
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(format!("DÉCORATION : {}", td.etiquette()));
                 return true;
@@ -5028,18 +5122,47 @@ impl Application for BinampApp {
             self.peindre_contenu_fenetre_themes(toile, image, rep, w, h, d, self.survol, true);
             return false;
         }
-        rect(image, rep, Zone::new(0.0, 0.0, w, h), self.theme.fond);
+        self.synchroniser_pochette(toile);
+        let z_ecran_fond = Zone::new(0.0, 0.0, w, h);
+        rect(image, rep, z_ecran_fond, self.theme.fond);
+        if self.theme.full_theme_actif() {
+            peindre_fond_jaquette_full_theme(
+                image,
+                rep,
+                z_ecran_fond,
+                if self.a_pochette_courante {
+                    self.texture_fond_full_theme
+                } else {
+                    None
+                },
+                &self.theme,
+            );
+        }
         let jeu_papier = self.synchroniser_textures_papier(toile);
         if let Some(jeu) = jeu_papier {
-            peindre_pate_papier(image, rep, Zone::new(0.0, 0.0, w, h), jeu, d);
+            peindre_pate_papier_alpha(
+                image,
+                rep,
+                z_ecran_fond,
+                jeu,
+                if self.theme.full_theme_actif() { 0.26 } else { 1.0 },
+                d,
+            );
         }
         let jeu_metal = self.synchroniser_textures_metal(toile);
         if let Some(jeu_m) = jeu_metal {
-            peindre_fond_alu(image, rep, Zone::new(0.0, 0.0, w, h), jeu_m, self.theme.mode, d);
+            peindre_fond_alu_alpha(
+                image,
+                rep,
+                z_ecran_fond,
+                jeu_m,
+                self.theme.mode,
+                if self.theme.full_theme_actif() { 0.55 } else { 1.0 },
+                d,
+            );
         }
         self.synchroniser_medias_paquets(toile);
 
-        self.synchroniser_pochette(toile);
         let trame = if self.demo || self.dernier_analyse_active {
             self.trame_courante()
         } else {
@@ -7397,14 +7520,44 @@ impl Application for BinampApp {
         let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
         let survol = self.survol_fille.get(id).copied();
 
-        cadre_materiel(image, rep, &self.theme, Zone::new(0.0, 0.0, w, h), self.theme.surface);
+        let z_fille_fond = Zone::new(0.0, 0.0, w, h);
+        rect(image, rep, z_fille_fond, self.theme.fond);
+        if self.theme.full_theme_actif() {
+            peindre_fond_jaquette_full_theme(
+                image,
+                rep,
+                z_fille_fond,
+                if self.a_pochette_courante {
+                    self.texture_fond_full_theme
+                } else {
+                    None
+                },
+                &self.theme,
+            );
+        }
+        cadre_materiel(image, rep, &self.theme, z_fille_fond, self.theme.surface);
         let jeu_fille = self.synchroniser_textures_papier(toile);
         if let Some(jeu) = jeu_fille {
-            peindre_pate_papier(image, rep, Zone::new(0.0, 0.0, w, h), jeu, d);
+            peindre_pate_papier_alpha(
+                image,
+                rep,
+                z_fille_fond,
+                jeu,
+                if self.theme.full_theme_actif() { 0.26 } else { 1.0 },
+                d,
+            );
         }
         let jeu_metal_fille = self.synchroniser_textures_metal(toile);
         if let Some(jeu_m) = jeu_metal_fille {
-            peindre_fond_alu(image, rep, Zone::new(0.0, 0.0, w, h), jeu_m, self.theme.mode, d);
+            peindre_fond_alu_alpha(
+                image,
+                rep,
+                z_fille_fond,
+                jeu_m,
+                self.theme.mode,
+                if self.theme.full_theme_actif() { 0.55 } else { 1.0 },
+                d,
+            );
         }
         self.synchroniser_medias_paquets(toile);
         if let Some(ref medias_th) = self.reglages.theme_perso.as_ref().and_then(|t| t.medias.as_ref()) {

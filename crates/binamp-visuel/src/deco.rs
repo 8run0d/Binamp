@@ -14,7 +14,7 @@ pub const EXTENSION_DECO: &str = "binampdeco";
 /// Version du schéma JSON des fichiers `.binampdeco`.
 pub const VERSION_SCHEMA_DECO: u32 = 1;
 
-/// Type de décoration animée affichée à gauche des commandes de transport.
+/// Type de décoration affichée dans le lecteur (platine latérale, écran OLED Hi-Fi ou habillage intégral).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TypeDecoration {
     /// Plateau CD / vinyle circulaire rotatif.
@@ -24,15 +24,21 @@ pub enum TypeDecoration {
     Cassette,
     /// Lecteur CD vertical métallique minimaliste (sans boutons).
     LecteurVertical,
+    /// Miniature fixe de la pochette intégrée dans le thème (sans rotation).
+    ImageFixe,
+    /// Habillage complet : jaquette de la piste en fond et palette du thème assortie à la piste.
+    FullTheme,
     /// Aucune décoration : le corps (ou l'écran OLED Hi-Fi) comble l'espace libéré.
     Aucune,
 }
 
 impl TypeDecoration {
-    pub const TOUS: [Self; 4] = [
+    pub const TOUS: [Self; 6] = [
         Self::Disque,
         Self::Cassette,
         Self::LecteurVertical,
+        Self::ImageFixe,
+        Self::FullTheme,
         Self::Aucune,
     ];
 
@@ -41,6 +47,19 @@ impl TypeDecoration {
             Self::Disque => "DISQUE CD",
             Self::Cassette => "CASSETTE",
             Self::LecteurVertical => "LECTEUR VERTICAL",
+            Self::ImageFixe => "IMAGE FIXE",
+            Self::FullTheme => "FULL THÈME",
+            Self::Aucune => "AUCUNE",
+        }
+    }
+
+    pub fn etiquette_courte(self) -> &'static str {
+        match self {
+            Self::Disque => "DISQUE",
+            Self::Cassette => "CASSETTE",
+            Self::LecteurVertical => "VERTICAL",
+            Self::ImageFixe => "IMAGE FIXE",
+            Self::FullTheme => "FULL THÈME",
             Self::Aucune => "AUCUNE",
         }
     }
@@ -50,8 +69,16 @@ impl TypeDecoration {
             Self::Disque => "Disque CD",
             Self::Cassette => "Cassette audio",
             Self::LecteurVertical => "Lecteur CD vertical",
+            Self::ImageFixe => "Image fixe",
+            Self::FullTheme => "Full Thème (jaquette)",
             Self::Aucune => "Aucune décoration",
         }
+    }
+
+    /// Indique si cette décoration occupe un emplacement dédié dans le corps / l'écran OLED.
+    #[inline]
+    pub fn occupe_emplacement_corps(self) -> bool {
+        !matches!(self, Self::Aucune | Self::FullTheme)
     }
 
     pub fn suivant(self) -> Self {
@@ -64,7 +91,7 @@ impl TypeDecoration {
         match style {
             StyleTheme::Classique => Self::Disque,
             StyleTheme::Papier => Self::Cassette,
-            StyleTheme::Hifi => Self::LecteurVertical,
+            StyleTheme::Hifi => Self::ImageFixe,
         }
     }
 }
@@ -198,6 +225,10 @@ impl FichierDeco {
             TypeDecoration::LecteurVertical => {
                 "Décoration lecteur CD vertical métallique minimaliste."
             }
+            TypeDecoration::ImageFixe => "Miniature fixe de la pochette intégrée au thème.",
+            TypeDecoration::FullTheme => {
+                "Habillage intégral aux couleurs de la piste avec jaquette en fond."
+            }
             TypeDecoration::Aucune => "Sans décoration de platine (corps étendu).",
         };
         Self {
@@ -278,9 +309,14 @@ mod tests {
         );
         assert_eq!(
             TypeDecoration::LecteurVertical.suivant(),
-            TypeDecoration::Aucune
+            TypeDecoration::ImageFixe
         );
+        assert_eq!(TypeDecoration::ImageFixe.suivant(), TypeDecoration::FullTheme);
+        assert_eq!(TypeDecoration::FullTheme.suivant(), TypeDecoration::Aucune);
         assert_eq!(TypeDecoration::Aucune.suivant(), TypeDecoration::Disque);
+        assert!(!TypeDecoration::Aucune.occupe_emplacement_corps());
+        assert!(!TypeDecoration::FullTheme.occupe_emplacement_corps());
+        assert!(TypeDecoration::ImageFixe.occupe_emplacement_corps());
         assert_eq!(
             TypeDecoration::defaut_pour_theme(StyleTheme::Classique),
             TypeDecoration::Disque
@@ -291,7 +327,7 @@ mod tests {
         );
         assert_eq!(
             TypeDecoration::defaut_pour_theme(StyleTheme::Hifi),
-            TypeDecoration::LecteurVertical
+            TypeDecoration::ImageFixe
         );
     }
 }

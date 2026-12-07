@@ -351,7 +351,19 @@ pub fn peindre_pate_papier(
     jeu: JeuTexturesPapier,
     densite: f32,
 ) {
-    paver_zone(img, rep, jeu.pate, zone, 1.0, 1.0, densite);
+    peindre_pate_papier_alpha(img, rep, zone, jeu, 1.0, densite);
+}
+
+/// Peint la pâte nuageuse du papier avec opacité réglable (ex. en `FullTheme` par-dessus la jaquette).
+pub fn peindre_pate_papier_alpha(
+    img: &mut Image,
+    rep: u32,
+    zone: Zone,
+    jeu: JeuTexturesPapier,
+    alpha: f32,
+    densite: f32,
+) {
+    paver_zone(img, rep, jeu.pate, zone, 1.0, alpha, densite);
 }
 
 /// Pose le relief papier transparent *par-dessus* une zone (y compris les cartes, boutons et texte)

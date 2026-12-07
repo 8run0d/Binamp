@@ -36,10 +36,11 @@ pub use deco::{
     VERSION_SCHEMA_DECO,
 };
 pub use dessin::{
-    bouton_texte, cadre, cadre_arrondi, cadre_materiel, cadre_theme, coins_visee,
-    enregistrer_polices, entete_modale, entete_panneau, grip_perfore, ligne, lueur_rect,
-    ombre_portee, ombre_portee_theme, onglet_minimal, peindre_logo_binamp, poignet_redim_perfore,
-    rect, rect_arrondi, rect_theme, texte, texte_centre, texte_droite, tronquer, Zone,
+    adoucir_jaquette_fond, bouton_texte, cadre, cadre_arrondi, cadre_materiel, cadre_theme,
+    coins_visee, enregistrer_polices, entete_modale, entete_panneau, grip_perfore, ligne,
+    lueur_rect, ombre_portee, ombre_portee_theme, onglet_minimal, peindre_fond_jaquette_full_theme,
+    peindre_logo_binamp, poignet_redim_perfore, rect, rect_arrondi, rect_theme, texte,
+    texte_centre, texte_droite, tronquer, Zone,
 };
 pub use disque::{
     peindre_disque, peindre_disque_avec_titre, peindre_disque_complet, EtatDisque, GeometrieDisque,
@@ -55,19 +56,20 @@ pub use eq::{
 };
 pub use fx_fichier::{CiblePackFx, FichierFx, EXTENSION_FX, VERSION_SCHEMA_FX};
 pub use hifi_pbr::{
-    largeur_texte_dot_matrix, mettre_a_jour_sprites_hifi, peindre_sprite, peindre_texte_dot_matrix,
-    JeuSpritesHifi,
+    largeur_texte_dot_matrix, mettre_a_jour_sprites_hifi, peindre_sprite, peindre_sprite_teinte,
+    peindre_texte_dot_matrix, JeuSpritesHifi,
 };
 pub use lecteur_vertical::{peindre_lecteur_vertical, GeometrieLecteurVertical};
 pub use metal::{
     finaliser_cadre_tele_uhd, mettre_a_jour_textures_metal, peindre_brossage_plaque_hifi,
     peindre_corps_bouton_hifi, peindre_ecran_verre_hifi, peindre_finition_plaque_hifi,
-    peindre_fond_alu, peindre_vis_hifi, preparer_cadre_tele_uhd, JeuTexturesMetal,
-    TAILLE_TUILE_METAL,
+    peindre_fond_alu, peindre_fond_alu_alpha, peindre_vis_hifi, preparer_cadre_tele_uhd,
+    JeuTexturesMetal, TAILLE_TUILE_METAL,
 };
 pub use papier::{
     mettre_a_jour_textures_papier, peindre_lumiere_papier, peindre_pate_papier,
-    peindre_relief_papier, JeuTexturesPapier, NiveauPapier, TAILLE_TUILE_PAPIER,
+    peindre_pate_papier_alpha, peindre_relief_papier, JeuTexturesPapier, NiveauPapier,
+    TAILLE_TUILE_PAPIER,
 };
 pub use paquet::{
     calcul_neuf_tranches, calcul_rect_et_uv_fond, deballer_paquet, decoder_image_rgba, ecrire_zip,
@@ -83,12 +85,12 @@ pub use rack_fx::{
     GeometriePanneauFx, GeometrieRackSeul, RackFxId,
 };
 pub use theme::{
-    melanger, AccentPreset, AccentThemePerso, BudgetGraphique, CommandeTransport,
-    DispositionCompresseur, DispositionEq, DispositionPlaylist, DispositionStereo,
-    DispositionTonalite, DispositionTransport, DispositionTransportPerso, DispositionVisu,
-    FichierTheme, ModeTheme, ModuleSkin, ModulesTheme, PaletteClimatTheme, StyleTheme,
-    ThemeBinamp, ACCENTS_HIFI, ACCENTS_PAPIER, ACCENTS_PROPOSES, EXTENSION_THEME,
-    INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
+    contraste_wcag, luminance_relative, melanger, AccentPreset, AccentThemePerso, BudgetGraphique,
+    CommandeTransport, DispositionCompresseur, DispositionEq, DispositionPlaylist,
+    DispositionStereo, DispositionTonalite, DispositionTransport, DispositionTransportPerso,
+    DispositionVisu, FichierTheme, ModeTheme, ModuleSkin, ModulesTheme, PaletteClimatTheme,
+    PalettePiste, StyleTheme, ThemeBinamp, ACCENTS_HIFI, ACCENTS_PAPIER, ACCENTS_PROPOSES,
+    EXTENSION_THEME, INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{

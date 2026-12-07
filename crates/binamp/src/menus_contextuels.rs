@@ -339,7 +339,7 @@ fn peindre_menu_decoration(
         TypeDecoration::Disque => StyleDisque::TOUS.len() + 1, // + glow
         TypeDecoration::Cassette => StyleCassette::TOUS.len(),
         TypeDecoration::LecteurVertical => StyleLecteurVertical::TOUS.len(),
-        TypeDecoration::Aucune => 1,
+        TypeDecoration::ImageFixe | TypeDecoration::FullTheme | TypeDecoration::Aucune => 1,
     };
     let nb_persos = decos_utilisateur.len().min(4);
     let h_persos = if nb_persos > 0 {
@@ -348,7 +348,7 @@ fn peindre_menu_decoration(
         0.0
     };
     let mw = 296.0_f32;
-    let mh = 34.0 + 36.0 + 16.0 + nb_styles as f32 * 26.0 + h_persos + 34.0 + 10.0;
+    let mh = 34.0 + 62.0 + 16.0 + nb_styles as f32 * 26.0 + h_persos + 34.0 + 10.0;
     let titre = if theme.style == StyleTheme::Papier {
         "Décoration · Platine"
     } else {
@@ -366,38 +366,46 @@ fn peindre_menu_decoration(
     let x0 = boite.x + 8.0;
     let w_btn = (boite.l - 16.0).max(40.0);
 
-    // 1. Switch direct entre Disque CD, Cassette, Lecteur vertical et Aucune (indépendant du thème)
-    let w_tab = (w_btn - 12.0) / 4.0;
+    // 1. Switch direct entre les 6 décorations sur 2 lignes × 3 colonnes (indépendant du thème)
+    let w_tab = ((w_btn - 8.0) / 3.0).floor();
     for (i, td) in TypeDecoration::TOUS.into_iter().enumerate() {
-        let lbl = match td {
-            TypeDecoration::Disque => "DISQUE",
-            TypeDecoration::Cassette => "CASSETTE",
-            TypeDecoration::LecteurVertical => "VERTICAL",
-            TypeDecoration::Aucune => "AUCUNE",
+        let col = i % 3;
+        let lig = i / 3;
+        let w_c = if col == 2 {
+            (w_btn - 8.0 - 2.0 * w_tab).max(40.0)
+        } else {
+            w_tab
         };
-        let zt = Zone::new(x0 + i as f32 * (w_tab + 4.0), cy, w_tab, 24.0);
+        let zt = Zone::new(
+            x0 + col as f32 * (w_tab + 4.0),
+            cy + lig as f32 * 26.0,
+            w_c,
+            22.0,
+        );
         bouton_texte(
             toile,
             img,
             rep,
             theme,
             zt,
-            lbl,
+            td.etiquette_courte(),
             td == decoration_active && nom_deco_perso_actif.is_none(),
             sur(zt),
             true,
-            7.8,
+            7.6,
             densite,
         );
         geo.deco_types.push((zt, td));
     }
-    cy += 32.0;
+    cy += 58.0;
 
     // 2. Finitions propres à la décoration active
     let lbl_sec = match decoration_active {
         TypeDecoration::Disque => "FINITION DU DISQUE",
         TypeDecoration::Cassette => "FINITION DE LA CASSETTE",
         TypeDecoration::LecteurVertical => "FINITION DU LECTEUR VERTICAL",
+        TypeDecoration::ImageFixe => "MINIATURE FIXE INTÉGRÉE",
+        TypeDecoration::FullTheme => "HABILLAGE FULL THÈME",
         TypeDecoration::Aucune => "DÉCORATION MASQUÉE",
     };
     texte(
@@ -500,6 +508,38 @@ fn peindre_menu_decoration(
                 geo.lecteur_styles.push((zr, st));
                 cy += 26.0;
             }
+        }
+        TypeDecoration::ImageFixe => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Pochette carrée fixe intégrée au thème.",
+                &theme.police_sans,
+                9.0,
+                400.0,
+                x0,
+                cy + 4.0,
+                theme.texte_secondaire,
+                densite,
+            );
+            cy += 26.0;
+        }
+        TypeDecoration::FullTheme => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Jaquette en fond & palette assortie à la piste.",
+                &theme.police_sans,
+                8.8,
+                400.0,
+                x0,
+                cy + 4.0,
+                theme.texte_secondaire,
+                densite,
+            );
+            cy += 26.0;
         }
         TypeDecoration::Aucune => {
             texte(
