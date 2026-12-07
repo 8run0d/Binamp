@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "nom": "Warm Vulf",
+  "auteur": "Binamp",
+  "description": "Compression analogique chaleureuse et basses rondes inspirées du mix funk studio.",
+  "cible": "Compresseur",
+  "eq": {
+    "actif": true,
+    "preampli_db": -0.5,
+    "bandes_db": [2.4, 2.0, 0.8, -0.8, -0.6, 0.4, 1.0, 0.6, -0.4, -1.0],
+    "mode_bandes": "Bandes10"
+  },
+  "effets": {
+    "spatial": {
+      "actif": true,
+      "largeur": 0.96,
+      "mono_graves_hz": 140.0,
+      "espace": 0.18
+    },
+    "compresseur": {
+      "actif": true,
+      "seuil_db": -22.0,
+      "ratio": 5.5,
+      "attaque_ms": 8.0,
+      "relachement_ms": 95.0,
+      "knee_db": 8.0,
+      "gain_db": 4.0,
+      "mix": 0.85
+    }
+  }
+}

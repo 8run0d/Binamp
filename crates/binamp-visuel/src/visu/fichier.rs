@@ -2,6 +2,7 @@
 //! permet d'enregistrer, charger et échanger une configuration complète de visualisation
 //! (moteur graphique, palette ou couleurs personnalisées, affichage HUD).
 
+use crate::paquet::{deballer_paquet, MediasPaquet, RessourcesPaquet};
 use crate::theme::ThemeBinamp;
 use crate::visu::palette::{CouleursVisu, PaletteVisu};
 use crate::visu::ModeVisualiseur;
@@ -94,6 +95,9 @@ pub struct FichierVisu {
     pub couleurs_perso: Option<CouleursVisuPerso>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub afficher_hud: Option<bool>,
+    /// Médias déclaratifs embarqués dans un paquet ZIP v3 (fond, calques animés/réactifs au son).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medias: Option<MediasPaquet>,
 }
 
 impl FichierVisu {
@@ -129,6 +133,7 @@ impl FichierVisu {
             palette,
             couleurs_perso,
             afficher_hud: Some(afficher_hud),
+            medias: None,
         }
     }
 
@@ -140,6 +145,12 @@ impl FichierVisu {
             return Err("La visualisation doit définir un nom non vide.".into());
         }
         Ok(f)
+    }
+
+    pub fn depuis_octets(octets: &[u8]) -> Result<(Self, RessourcesPaquet), String> {
+        let (json, res) = deballer_paquet(octets, &["visu.json", "manifest.json"])?;
+        let f = Self::depuis_json(&json)?;
+        Ok((f, res))
     }
 
     pub fn vers_json(&self) -> Result<String, String> {

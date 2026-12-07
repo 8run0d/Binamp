@@ -155,6 +155,12 @@ fn main() {
                     };
                 }
             }
+            "--theme-fichier" => {
+                i += 1;
+                if let Some(s) = args.get(i) {
+                    opts.theme_fichier_initial = Some(chemin_depuis_arg(s));
+                }
+            }
             "--deco" => {
                 i += 1;
                 if let Some(s) = args.get(i) {

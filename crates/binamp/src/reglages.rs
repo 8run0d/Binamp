@@ -4,11 +4,11 @@
 use crate::assignations::TableAssignations;
 use binamp_audio::{ReglageEffets, ReglageEq};
 use binamp_visuel::{
-    BudgetGraphique, ConfigShowcase, CouleursVisuPerso, EtatRacksFx, FichierDeco, FichierTheme,
-    FichierVisu, ModeFormeOnde, ModeTheme, ModeVisualiseur, PaletteDecoPerso, PaletteVisu,
-    RackFxId, StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp,
-    TypeDecoration, ACCENTS_PROPOSES, EXTENSION_DECO, EXTENSION_THEME, EXTENSION_VISU,
-    INDEX_ACCENT_DEFAUT,
+    deballer_paquet, est_archive_zip, BudgetGraphique, ConfigShowcase, CouleursVisuPerso,
+    EtatRacksFx, FichierDeco, FichierFx, FichierTheme, FichierVisu, ModeFormeOnde, ModeTheme,
+    ModeVisualiseur, PaletteDecoPerso, PaletteVisu, RackFxId, RessourcesPaquet, StyleCassette,
+    StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, ACCENTS_PROPOSES,
+    EXTENSION_DECO, EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU, INDEX_ACCENT_DEFAUT,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -613,6 +613,9 @@ pub struct ReglagesBinamp {
     /// Thème personnalisé chargé depuis un fichier `.binamptheme` (si `None`, utilise le thème intégré).
     #[serde(default)]
     pub theme_perso: Option<FichierTheme>,
+    /// Chemin source du paquet `.binamptheme` actif (permet de recharger ses médias ZIP v3).
+    #[serde(default)]
+    pub theme_perso_chemin: Option<PathBuf>,
     pub mode_theme: ModeTheme,
     pub budget: BudgetGraphique,
     pub accent_sombre: [u8; 3],
@@ -627,6 +630,9 @@ pub struct ReglagesBinamp {
     /// Visualisation personnalisée chargée depuis un fichier `.binampvisu` (si `None`, utilise la palette intégrée).
     #[serde(default)]
     pub visu_perso: Option<FichierVisu>,
+    /// Chemin source du paquet `.binampvisu` actif (permet de recharger ses médias ZIP v3).
+    #[serde(default)]
+    pub visu_perso_chemin: Option<PathBuf>,
     #[serde(default)]
     pub showcase: ConfigShowcase,
     /// Décoration de platine active (`None` = décoration naturelle du thème actif).
@@ -635,6 +641,15 @@ pub struct ReglagesBinamp {
     /// Décoration personnalisée chargée depuis un fichier `.binampdeco`.
     #[serde(default)]
     pub deco_perso: Option<FichierDeco>,
+    /// Chemin source du paquet `.binampdeco` actif (permet de recharger ses médias ZIP v3).
+    #[serde(default)]
+    pub deco_perso_chemin: Option<PathBuf>,
+    /// Pack FX personnalisé chargé depuis un fichier `.binampfx`.
+    #[serde(default)]
+    pub fx_perso: Option<FichierFx>,
+    /// Chemin source du paquet `.binampfx` actif (permet de recharger ses médias ZIP v3).
+    #[serde(default)]
+    pub fx_perso_chemin: Option<PathBuf>,
     #[serde(default)]
     pub style_disque: StyleDisque,
     #[serde(default = "vrai_defaut")]
@@ -696,6 +711,7 @@ impl Default for ReglagesBinamp {
         Self {
             style_theme: StyleTheme::Classique,
             theme_perso: None,
+            theme_perso_chemin: None,
             mode_theme: ModeTheme::Sombre,
             budget: BudgetGraphique::Equilibre,
             accent_sombre: ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT].sombre,
@@ -705,9 +721,13 @@ impl Default for ReglagesBinamp {
             mode_visu: ModeVisualiseur::Constellation,
             palette_visu: PaletteVisu::Accent,
             visu_perso: None,
+            visu_perso_chemin: None,
             showcase: ConfigShowcase::default(),
             decoration: None,
             deco_perso: None,
+            deco_perso_chemin: None,
+            fx_perso: None,
+            fx_perso_chemin: None,
             style_disque: StyleDisque::AlbumAuto,
             glow_disque: true,
             grain_papier: grain_papier_defaut(),
@@ -831,6 +851,12 @@ impl ReglagesBinamp {
         self.memoriser_prefs_theme_courant();
     }
 
+    /// Applique une décoration avec son chemin source (conserve l'accès aux médias ZIP v3).
+    pub fn appliquer_fichier_deco_depuis(&mut self, chemin: Option<PathBuf>, deco: FichierDeco) {
+        self.deco_perso_chemin = chemin;
+        self.appliquer_fichier_deco(deco);
+    }
+
     /// Construit le `.binampdeco` représentatif de la décoration actuelle (prêt à exporter/partager).
     pub fn fichier_deco_courant(&self) -> FichierDeco {
         if let Some(ref d) = self.deco_perso {
@@ -856,6 +882,25 @@ impl ReglagesBinamp {
             self.showcase.afficher_hud = hud;
         }
         self.visu_perso = Some(visu);
+    }
+
+    /// Applique une visualisation avec son chemin source (conserve l'accès aux médias ZIP v3).
+    pub fn appliquer_fichier_visu_depuis(&mut self, chemin: Option<PathBuf>, visu: FichierVisu) {
+        self.visu_perso_chemin = chemin;
+        self.appliquer_fichier_visu(visu);
+    }
+
+    /// Applique un pack FX (`.binampfx`) : préréglages DSP éventuels + habillage médias v3.
+    pub fn appliquer_fichier_fx_depuis(&mut self, chemin: Option<PathBuf>, fx: FichierFx) {
+        if let Some(ref eq) = fx.eq {
+            self.eq = eq.clone();
+            self.nom_preset_eq = Some(fx.nom.clone());
+        }
+        if let Some(ref eff) = fx.effets {
+            self.effets = eff.clone();
+        }
+        self.fx_perso_chemin = chemin;
+        self.fx_perso = Some(fx);
     }
 
     /// Construit le `.binampvisu` représentatif de la visualisation actuelle (prêt à exporter/partager).
@@ -926,6 +971,7 @@ impl ReglagesBinamp {
         }
         self.memoriser_prefs_theme_courant();
         self.theme_perso = None;
+        self.theme_perso_chemin = None;
         self.style_theme = style;
         let clef = self.clef_theme_courant();
         self.charger_prefs_theme(&clef, PreferencesTheme::pour_style(style));
@@ -940,6 +986,12 @@ impl ReglagesBinamp {
         self.theme_perso = Some(fichier);
         let clef = self.clef_theme_courant();
         self.charger_prefs_theme(&clef, defaut);
+    }
+
+    /// Applique un thème avec son chemin source (conserve l'accès aux médias ZIP v3).
+    pub fn appliquer_fichier_theme_depuis(&mut self, chemin: Option<PathBuf>, fichier: FichierTheme) {
+        self.theme_perso_chemin = chemin;
+        self.appliquer_fichier_theme(fichier);
     }
 
     /// Construit le `.binamptheme` représentatif du thème actuel (prêt à exporter/partager).
@@ -1227,46 +1279,49 @@ pub fn chemin_reglages() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("binamp").join("reglages.json"))
 }
 
-/// Dossier des thèmes utilisateur échangeables (`~/.config/binamp/themes/`).
-pub fn dossier_themes() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("binamp").join("themes"))
-}
-
-/// Liste tous les fichiers `.binamptheme` valides trouvés dans le dossier thèmes utilisateur.
-pub fn lister_themes_utilisateur() -> Vec<(PathBuf, FichierTheme)> {
-    let Some(dir) = dossier_themes() else {
-        return Vec::new();
-    };
-    let Ok(entrees) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for e in entrees.flatten() {
-        let p = e.path();
-        if p.extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_THEME))
-        {
-            if let Ok(txt) = fs::read_to_string(&p) {
-                if let Ok(f) = FichierTheme::depuis_json(&txt) {
-                    out.push((p, f));
+/// Retourne les dossiers où chercher les packs d'une catégorie (`themes`, `decos`, `visus`, `fx`),
+/// par ordre de priorité décroissante :
+/// 1. dossier personnel de l'utilisateur (`~/.config/binamp/<cat>` ou `%APPDATA%\binamp\<cat>`),
+/// 2. dossier des packs installés à côté du binaire (`<exe>/packs/<cat>`),
+/// 3. dossier du dépôt en mode développement (si le binaire tourne depuis `target/`).
+pub fn dossiers_packs_categorie(sous_dossier: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(cfg) = dirs::config_dir() {
+        dirs.push(cfg.join("binamp").join(sous_dossier));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let inst = parent.join("packs").join(sous_dossier);
+            if inst.is_dir() && !dirs.contains(&inst) {
+                dirs.push(inst);
+            }
+            // En développement (`target/debug` ou `target/release`), remonter jusqu'à la racine du dépôt
+            if let Some(racine) = parent.parent().and_then(Path::parent) {
+                let dev = racine.join(sous_dossier);
+                if dev.is_dir() && !dirs.contains(&dev) {
+                    dirs.push(dev);
                 }
             }
         }
     }
-    out.sort_by(|a, b| a.1.nom.to_lowercase().cmp(&b.1.nom.to_lowercase()));
-    out
+    dirs
 }
 
-/// Importe et valide un fichier `.binamptheme`, le copie dans le dossier thèmes utilisateur.
-pub fn importer_fichier_theme(source: &Path) -> Result<(PathBuf, FichierTheme), String> {
-    let txt = fs::read_to_string(source)
-        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
-    let theme = FichierTheme::depuis_json(&txt)?;
-    let dir = dossier_themes().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| format!("Création dossier thèmes impossible : {e}"))?;
-    let slug: String = theme
-        .nom
+/// Charge les ressources binaires embarquées (images, polices) d'un paquet ZIP v3 sur disque.
+pub fn charger_ressources_paquet(chemin: &Path, noms_manifeste: &[&str]) -> RessourcesPaquet {
+    let Ok(octets) = fs::read(chemin) else {
+        return RessourcesPaquet::vide();
+    };
+    if !est_archive_zip(&octets) {
+        return RessourcesPaquet::vide();
+    }
+    deballer_paquet(&octets, noms_manifeste)
+        .map(|(_, res)| res)
+        .unwrap_or_default()
+}
+
+fn slug_nom_pack(nom: &str, defaut: &str, ext: &str) -> String {
+    let slug: String = nom
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() {
@@ -1277,14 +1332,62 @@ pub fn importer_fichier_theme(source: &Path) -> Result<(PathBuf, FichierTheme), 
         })
         .collect();
     let slug = slug.trim_matches('-');
-    let nom_fich = if slug.is_empty() {
-        format!("theme.{EXTENSION_THEME}")
+    if slug.is_empty() {
+        format!("{defaut}.{ext}")
     } else {
-        format!("{slug}.{EXTENSION_THEME}")
-    };
-    let dest = dir.join(nom_fich);
-    let json = theme.vers_json()?;
-    fs::write(&dest, json).map_err(|e| format!("Écriture thème impossible : {e}"))?;
+        format!("{slug}.{ext}")
+    }
+}
+
+/// Dossier des thèmes utilisateur échangeables (`~/.config/binamp/themes/`).
+pub fn dossier_themes() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("binamp").join("themes"))
+}
+
+/// Liste tous les fichiers `.binamptheme` valides (JSON v1/v2 ou paquet ZIP v3) dans le dossier
+/// utilisateur et dans les packs installés.
+pub fn lister_themes_utilisateur() -> Vec<(PathBuf, FichierTheme)> {
+    let mut out: Vec<(PathBuf, FichierTheme)> = Vec::new();
+    let mut vus = std::collections::HashSet::new();
+    for dir in dossiers_packs_categorie("themes") {
+        let Ok(entrees) = fs::read_dir(dir) else {
+            continue;
+        };
+        for e in entrees.flatten() {
+            let p = e.path();
+            if p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_THEME))
+            {
+                if let Ok(octets) = fs::read(&p) {
+                    if let Ok((f, _)) = FichierTheme::depuis_octets(&octets) {
+                        let clef = f.nom.to_lowercase();
+                        if vus.insert(clef) {
+                            out.push((p, f));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.nom.to_lowercase().cmp(&b.1.nom.to_lowercase()));
+    out
+}
+
+/// Importe et valide un fichier `.binamptheme` (JSON ou paquet ZIP v3), le copie dans le dossier thèmes utilisateur.
+pub fn importer_fichier_theme(source: &Path) -> Result<(PathBuf, FichierTheme), String> {
+    let octets = fs::read(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    let (theme, _) = FichierTheme::depuis_octets(&octets)?;
+    let dir = dossier_themes().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Création dossier thèmes impossible : {e}"))?;
+    let dest = dir.join(slug_nom_pack(&theme.nom, "theme", EXTENSION_THEME));
+    if est_archive_zip(&octets) {
+        fs::write(&dest, &octets).map_err(|e| format!("Écriture paquet thème impossible : {e}"))?;
+    } else {
+        let json = theme.vers_json()?;
+        fs::write(&dest, json).map_err(|e| format!("Écriture thème impossible : {e}"))?;
+    }
     Ok((dest, theme))
 }
 
@@ -1311,24 +1414,27 @@ pub fn dossier_decos() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("binamp").join("decos"))
 }
 
-/// Liste tous les fichiers `.binampdeco` valides trouvés dans le dossier utilisateur.
+/// Liste tous les fichiers `.binampdeco` valides (JSON ou paquet ZIP v3) dans le dossier utilisateur et les packs installés.
 pub fn lister_decos_utilisateur() -> Vec<(PathBuf, FichierDeco)> {
-    let Some(dir) = dossier_decos() else {
-        return Vec::new();
-    };
-    let Ok(entrees) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for e in entrees.flatten() {
-        let p = e.path();
-        if p.extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_DECO))
-        {
-            if let Ok(txt) = fs::read_to_string(&p) {
-                if let Ok(f) = FichierDeco::depuis_json(&txt) {
-                    out.push((p, f));
+    let mut out: Vec<(PathBuf, FichierDeco)> = Vec::new();
+    let mut vus = std::collections::HashSet::new();
+    for dir in dossiers_packs_categorie("decos") {
+        let Ok(entrees) = fs::read_dir(dir) else {
+            continue;
+        };
+        for e in entrees.flatten() {
+            let p = e.path();
+            if p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_DECO))
+            {
+                if let Ok(octets) = fs::read(&p) {
+                    if let Ok((f, _)) = FichierDeco::depuis_octets(&octets) {
+                        let clef = f.nom.to_lowercase();
+                        if vus.insert(clef) {
+                            out.push((p, f));
+                        }
+                    }
                 }
             }
         }
@@ -1337,33 +1443,21 @@ pub fn lister_decos_utilisateur() -> Vec<(PathBuf, FichierDeco)> {
     out
 }
 
-/// Importe et valide un fichier `.binampdeco`, le copie dans le dossier utilisateur.
+/// Importe et valide un fichier `.binampdeco` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
 pub fn importer_fichier_deco(source: &Path) -> Result<(PathBuf, FichierDeco), String> {
-    let txt = fs::read_to_string(source)
+    let octets = fs::read(source)
         .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
-    let deco = FichierDeco::depuis_json(&txt)?;
+    let (deco, _) = FichierDeco::depuis_octets(&octets)?;
     let dir = dossier_decos().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| format!("Création dossier décos impossible : {e}"))?;
-    let slug: String = deco
-        .nom
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let slug = slug.trim_matches('-');
-    let nom_fich = if slug.is_empty() {
-        format!("deco.{EXTENSION_DECO}")
+    let dest = dir.join(slug_nom_pack(&deco.nom, "deco", EXTENSION_DECO));
+    if est_archive_zip(&octets) {
+        fs::write(&dest, &octets)
+            .map_err(|e| format!("Écriture paquet décoration impossible : {e}"))?;
     } else {
-        format!("{slug}.{EXTENSION_DECO}")
-    };
-    let dest = dir.join(nom_fich);
-    let json = deco.vers_json()?;
-    fs::write(&dest, json).map_err(|e| format!("Écriture décoration impossible : {e}"))?;
+        let json = deco.vers_json()?;
+        fs::write(&dest, json).map_err(|e| format!("Écriture décoration impossible : {e}"))?;
+    }
     Ok((dest, deco))
 }
 
@@ -1390,24 +1484,27 @@ pub fn dossier_visus() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("binamp").join("visus"))
 }
 
-/// Liste tous les fichiers `.binampvisu` valides trouvés dans le dossier utilisateur.
+/// Liste tous les fichiers `.binampvisu` valides (JSON ou paquet ZIP v3) dans le dossier utilisateur et les packs installés.
 pub fn lister_visus_utilisateur() -> Vec<(PathBuf, FichierVisu)> {
-    let Some(dir) = dossier_visus() else {
-        return Vec::new();
-    };
-    let Ok(entrees) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for e in entrees.flatten() {
-        let p = e.path();
-        if p.extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_VISU))
-        {
-            if let Ok(txt) = fs::read_to_string(&p) {
-                if let Ok(f) = FichierVisu::depuis_json(&txt) {
-                    out.push((p, f));
+    let mut out: Vec<(PathBuf, FichierVisu)> = Vec::new();
+    let mut vus = std::collections::HashSet::new();
+    for dir in dossiers_packs_categorie("visus") {
+        let Ok(entrees) = fs::read_dir(dir) else {
+            continue;
+        };
+        for e in entrees.flatten() {
+            let p = e.path();
+            if p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_VISU))
+            {
+                if let Ok(octets) = fs::read(&p) {
+                    if let Ok((f, _)) = FichierVisu::depuis_octets(&octets) {
+                        let clef = f.nom.to_lowercase();
+                        if vus.insert(clef) {
+                            out.push((p, f));
+                        }
+                    }
                 }
             }
         }
@@ -1416,33 +1513,21 @@ pub fn lister_visus_utilisateur() -> Vec<(PathBuf, FichierVisu)> {
     out
 }
 
-/// Importe et valide un fichier `.binampvisu`, le copie dans le dossier utilisateur.
+/// Importe et valide un fichier `.binampvisu` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
 pub fn importer_fichier_visu(source: &Path) -> Result<(PathBuf, FichierVisu), String> {
-    let txt = fs::read_to_string(source)
+    let octets = fs::read(source)
         .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
-    let visu = FichierVisu::depuis_json(&txt)?;
+    let (visu, _) = FichierVisu::depuis_octets(&octets)?;
     let dir = dossier_visus().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| format!("Création dossier visus impossible : {e}"))?;
-    let slug: String = visu
-        .nom
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let slug = slug.trim_matches('-');
-    let nom_fich = if slug.is_empty() {
-        format!("visu.{EXTENSION_VISU}")
+    let dest = dir.join(slug_nom_pack(&visu.nom, "visu", EXTENSION_VISU));
+    if est_archive_zip(&octets) {
+        fs::write(&dest, &octets)
+            .map_err(|e| format!("Écriture paquet visualisation impossible : {e}"))?;
     } else {
-        format!("{slug}.{EXTENSION_VISU}")
-    };
-    let dest = dir.join(nom_fich);
-    let json = visu.vers_json()?;
-    fs::write(&dest, json).map_err(|e| format!("Écriture visualisation impossible : {e}"))?;
+        let json = visu.vers_json()?;
+        fs::write(&dest, json).map_err(|e| format!("Écriture visualisation impossible : {e}"))?;
+    }
     Ok((dest, visu))
 }
 
@@ -1462,6 +1547,57 @@ pub fn exporter_fichier_visu(visu: &FichierVisu, dest: &Path) -> Result<PathBuf,
     let json = visu.vers_json()?;
     fs::write(&cible, json).map_err(|e| format!("Export .{EXTENSION_VISU} impossible : {e}"))?;
     Ok(cible)
+}
+
+/// Dossier des packs FX utilisateur échangeables (`~/.config/binamp/fx/`).
+pub fn dossier_fx() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("binamp").join("fx"))
+}
+
+/// Liste tous les fichiers `.binampfx` valides (JSON ou paquet ZIP v3) dans le dossier utilisateur et les packs installés.
+pub fn lister_fx_utilisateur() -> Vec<(PathBuf, FichierFx)> {
+    let mut out: Vec<(PathBuf, FichierFx)> = Vec::new();
+    let mut vus = std::collections::HashSet::new();
+    for dir in dossiers_packs_categorie("fx") {
+        let Ok(entrees) = fs::read_dir(dir) else {
+            continue;
+        };
+        for e in entrees.flatten() {
+            let p = e.path();
+            if p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_FX))
+            {
+                if let Ok(octets) = fs::read(&p) {
+                    if let Ok((f, _)) = FichierFx::depuis_octets(&octets) {
+                        let clef = f.nom.to_lowercase();
+                        if vus.insert(clef) {
+                            out.push((p, f));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.nom.to_lowercase().cmp(&b.1.nom.to_lowercase()));
+    out
+}
+
+/// Importe et valide un fichier `.binampfx` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
+pub fn importer_fichier_fx(source: &Path) -> Result<(PathBuf, FichierFx), String> {
+    let octets = fs::read(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    let (fx, _) = FichierFx::depuis_octets(&octets)?;
+    let dir = dossier_fx().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Création dossier FX impossible : {e}"))?;
+    let dest = dir.join(slug_nom_pack(&fx.nom, "fx", EXTENSION_FX));
+    if est_archive_zip(&octets) {
+        fs::write(&dest, &octets).map_err(|e| format!("Écriture paquet FX impossible : {e}"))?;
+    } else {
+        let json = fx.vers_json()?;
+        fs::write(&dest, json).map_err(|e| format!("Écriture pack FX impossible : {e}"))?;
+    }
+    Ok((dest, fx))
 }
 
 /// Convertit une teinte TSL (H en degrés, S et L en 0..1) vers RVB 8 bits.

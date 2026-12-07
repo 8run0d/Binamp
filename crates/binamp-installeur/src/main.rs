@@ -31,6 +31,11 @@ fn main() {
             "--sans-menu" => opts.raccourci_menu = false,
             "--sans-assoc" => opts.associer_fichiers = false,
             "--sans-registre" => opts.inscrire_desinstallation = false,
+            "--minimal" => opts.appliquer_minimal(),
+            "--sans-themes" => opts.installer_themes = false,
+            "--sans-decos" => opts.installer_decos = false,
+            "--sans-visus" => opts.installer_visus = false,
+            "--sans-fx" => opts.installer_fx = false,
             "--dossier" => {
                 i += 1;
                 if let Some(d) = args.get(i) {

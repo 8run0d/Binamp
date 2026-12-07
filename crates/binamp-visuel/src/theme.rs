@@ -1,6 +1,7 @@
 //! Thèmes visuels de Binamp (`Binamp Classique` et `Papier`), budget graphique et rampes du spectrogramme.
 
 use crate::cassette::StyleCassette;
+use crate::paquet::{deballer_paquet, MediasPaquet, RessourcesPaquet};
 use serde::{Deserialize, Serialize};
 use toile::Couleur;
 
@@ -1023,6 +1024,9 @@ pub struct FichierTheme {
     pub clair: PaletteClimatTheme,
     #[serde(default)]
     pub accents: Vec<AccentThemePerso>,
+    /// Médias déclaratifs embarqués dans un paquet ZIP v3 (fond, 9-slice, calques illustrés/animés, sprites).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medias: Option<MediasPaquet>,
 }
 
 fn formater_couleur_hex(c: Couleur) -> String {
@@ -1109,6 +1113,7 @@ impl FichierTheme {
             sombre: palette_depuis_theme(&sombre_t),
             clair: palette_depuis_theme(&clair_t),
             accents,
+            medias: None,
         }
     }
 
@@ -1135,6 +1140,12 @@ impl FichierTheme {
                 .collect();
         }
         Ok(f)
+    }
+
+    pub fn depuis_octets(octets: &[u8]) -> Result<(Self, RessourcesPaquet), String> {
+        let (json, res) = deballer_paquet(octets, &["theme.json", "manifest.json"])?;
+        let f = Self::depuis_json(&json)?;
+        Ok((f, res))
     }
 
     pub fn vers_json(&self) -> Result<String, String> {

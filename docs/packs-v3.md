@@ -1,0 +1,80 @@
+# Paquets Binamp v3 — Thèmes, Décorations, Visualisations et Racks FX
+
+Depuis le 07/12/2026, les quatre formats d'extensions partageables de Binamp partagent un conteneur commun **rétrocompatible JSON / ZIP v3** :
+
+| Famille | Extension | Manifeste ZIP | Dossier installé | Dossier utilisateur |
+| --- | --- | --- | --- | --- |
+| Thèmes | `.binamptheme` | `theme.json` | `<install>/packs/themes/` | `binamp/themes/` |
+| Décorations | `.binampdeco` | `deco.json` | `<install>/packs/decos/` | `binamp/decos/` |
+| Visualisations | `.binampvisu` | `visu.json` | `<install>/packs/visus/` | `binamp/visus/` |
+| Racks FX | `.binampfx` | `fx.json` | `<install>/packs/fx/` | `binamp/fx/` |
+
+Le dossier utilisateur (`~/.config/binamp/` sous Linux, `%APPDATA%\binamp\` sous Windows) est toujours prioritaire sur les packs installés et n'est jamais supprimé lors d'une désinstallation.
+
+## 1. JSON pur ou archive ZIP v3
+- Un fichier commençant par `{` est lu comme un manifeste JSON léger (v1/v2).
+- Un fichier commençant par la signature ZIP (`PK`) est lu comme une archive ZIP standard contenant son manifeste JSON à la racine et ses médias dans `images/` (PNG, WebP ou JPEG, canal alpha pris en charge) et `polices/`.
+- Aucun script ni code exécutable n'est lu dans un paquet ; les archives sont vérifiées par CRC-32, filtrées contre toute traversée de dossier (`..`), et plafonnées en taille (16 Mo par fichier, 64 Mo décompressés, 4096 × 4096 pixels par image).
+- Un créateur n'est jamais obligé de tout redessiner : tout élément absent retombe automatiquement sur le socle intégré (*Binamp Classique*, *Papier* ou *Hi-Fi*).
+
+## 2. Bloc déclaratif `medias`
+Chaque manifeste (`theme.json`, `deco.json`, `visu.json`, `fx.json`) accepte un bloc optionnel `medias` :
+
+```json
+"medias": {
+  "fond": {
+    "chemin": "images/fond.png",
+    "mode": "Couvrir",
+    "opacite": 0.92
+  },
+  "cadre_9slice": {
+    "chemin": "images/cadre-9slice.png",
+    "marges": [16, 16, 16, 16],
+    "echelle": 1.0,
+    "opacite": 0.9
+  },
+  "calques": [
+    {
+      "chemin": "images/mascotte-sprites.png",
+      "plan": "AvantPlan",
+      "ancrage": "BasDroite",
+      "taille_px": [96.0, 96.0],
+      "decalage_px": [-14.0, -10.0],
+      "opacite": 0.94,
+      "sprite": {
+        "colonnes": 4,
+        "lignes": 1,
+        "nb_images": 4,
+        "ips": 4.0,
+        "pilote": "Temps"
+      },
+      "reactif_audio": {
+        "echelle_beat": 0.08,
+        "opacite_beat": 0.06,
+        "decalage_y_beat": -7.0
+      }
+    }
+  ],
+  "sprites": {
+    "volume": {
+      "chemin": "images/knob-volume.png",
+      "nb_images": 64,
+      "vertical": true
+    }
+  }
+}
+```
+
+- **Modes de fond** : `Couvrir`, `Contenir`, `Etirer`, `Tuile`.
+- **Cadres 9-slice** : `marges` en pixels source `[gauche, haut, droite, bas]` ; les 4 coins restent nets quelle que soit la taille de la fenêtre.
+- **Plans et ancrages** : `ArrierePlan` / `AvantPlan` ; `Centre`, `HautGauche`, `HautDroite`, `BasGauche`, `BasDroite`, `BasCentre`, `Plein`.
+- **Pilotes d'animation** : `Temps` (boucle continue), `Lecture` (animé en lecture seule), `Basses`, `Niveau`, `Crete`.
+- **Filmstrips** : planches empilées verticalement (standard VST / KnobMan) ou horizontalement pour les potentiomètres, VU-mètres et boutons multi-états.
+
+Un exemple complet prêt à ouvrir ou dézipper est fourni dans `themes/atelier-mascotte.binamptheme`.
+
+## 3. Choix des packs dans l'installeur
+L'installeur `Binamp-Setup.exe` embarque hors-ligne les quatre catégories officielles (`themes/`, `decos/`, `visus/`, `fx/`). À l'étape **Packs** :
+- les quatre catégories sont cochées par défaut ;
+- la case **Installation minimale** décoche les quatre catégories pour n'installer que le lecteur autonome (avec *Binamp Classique* et toutes les fonctions audio, visualisation et FX de base intégrés) ;
+- en ligne de commande : `--minimal`, `--sans-themes`, `--sans-decos`, `--sans-visus`, `--sans-fx`.

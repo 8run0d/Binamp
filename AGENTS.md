@@ -9,9 +9,10 @@
 ## La carte
 - `crates/binamp-audio/` : cœur audio temps réel 4 fils sans UI (Symphonia, Media Foundation sous Windows, `ffmpeg` pour les pistes audio des vidéos, anneau circulaire fixe bit-perfect + Hermite 4 points, DSP `f64` anti-clic égaliseur 5/10/20B + compresseur studio + imagerie stéréo, analyseur spectral + détecteur de tonalité YIN/Krumhansl-Schmuckler, export/conversion audio).
 - `crates/binamp-biblio/` : playlists (`.playlist`, `.m3u`, `.m3u8`, `.pls`), file d'attente, aléatoire/répétition, métadonnées `lofty`, extraction de pochettes.
-- `crates/binamp-visuel/` : composants graphiques (thème sombre/clair, budget graphique 3 crans, disque rotatif, 13 visualisations + 6 palettes, 4 racks FX studio 19", transport, barre légère).
+- `crates/binamp-visuel/` : composants graphiques (thème sombre/clair, budget graphique 3 crans, disque rotatif, 13 visualisations + 6 palettes, 4 racks FX studio 19", transport, barre légère, chargeur de paquets ZIP v3 `paquet.rs` et format `.binampfx` dans `fx_fichier.rs`).
 - `crates/binamp/` : application desktop (`hote::Application`, fenêtres filles détachables, IPC, MPRIS2 sous Linux, mode léger, modale d'export, mises à jour optionnelles GitHub dans `maj.rs`, captures hors écran `--capture`).
-- `crates/binamp-installeur/` : installeur autonome Windows Win32 (`Binamp-Setup.exe`) avec mode mise à jour `--maj`.
+- `crates/binamp-installeur/` : installeur autonome Windows Win32 (`Binamp-Setup.exe`) avec choix des packs (Thèmes, Décos, Visus, FX + `--minimal`) et mode mise à jour `--maj`.
+- `themes/`, `decos/`, `visus/`, `fx/` : packs officiels embarqués hors-ligne dans l'installeur (JSON v1/v2 ou paquets ZIP v3 ; spécification dans `docs/packs-v3.md`).
 - `outils/` : lanceur Linux `binamp`, script de build Windows `construire-installeur-windows.ps1`, icônes et fichiers `.desktop`.
 
 ## Les règles
@@ -30,5 +31,5 @@
 - Build installeur Windows : `powershell -ExecutionPolicy Bypass -File outils\construire-installeur-windows.ps1`
 
 ## Condensé
-- Lecteur de musique desktop natif en Rust (licence `0BSD`, `8run0d/Binamp`) : `binamp-audio` (lecture multi-formats + pistes son vidéo + DSP studio + analyse tonale + export audio), `binamp-biblio` (playlists + tags + pochettes), `binamp-visuel` (13 visualisations + 4 racks FX studio 19" + disque CD), `binamp` (desktop modulable + mode léger + MAJ GitHub optionnelles), `binamp-installeur` (setup Windows autonome + `--maj`).
-- Mis à jour le 05/12/2026.
+- Lecteur de musique desktop natif en Rust (licence `0BSD`, `8run0d/Binamp`) : `binamp-audio` (lecture multi-formats + pistes son vidéo + DSP studio + analyse tonale + export audio), `binamp-biblio` (playlists + tags + pochettes), `binamp-visuel` (13 visualisations + 4 racks FX studio 19" + disque/cassette + paquets ZIP v3 `.binamptheme`/`.binampdeco`/`.binampvisu`/`.binampfx`), `binamp` (desktop modulable multi-écrans + mode léger + MAJ GitHub optionnelles), `binamp-installeur` (setup Windows autonome avec choix des packs / `--minimal` + `--maj`).
+- Mis à jour le 07/12/2026.

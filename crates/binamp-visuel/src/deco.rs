@@ -3,6 +3,7 @@
 
 use crate::cassette::StyleCassette;
 use crate::disque::StyleDisque;
+use crate::paquet::{deballer_paquet, MediasPaquet, RessourcesPaquet};
 use crate::theme::StyleTheme;
 use serde::{Deserialize, Serialize};
 use toile::Couleur;
@@ -166,6 +167,9 @@ pub struct FichierDeco {
     pub style_lecteur: Option<StyleLecteurVertical>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub couleurs: Option<PaletteDecoPerso>,
+    /// Médias déclaratifs embarqués dans un paquet ZIP v3 (platine illustrée, sprites animés, fond).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medias: Option<MediasPaquet>,
 }
 
 impl FichierDeco {
@@ -197,6 +201,7 @@ impl FichierDeco {
             style_cassette: (socle == TypeDecoration::Cassette).then_some(style_cassette),
             style_lecteur: (socle == TypeDecoration::LecteurVertical).then_some(style_lecteur),
             couleurs: couleurs.filter(|c| !c.est_vide()),
+            medias: None,
         }
     }
 
@@ -208,6 +213,12 @@ impl FichierDeco {
             return Err("La décoration doit définir un nom non vide.".into());
         }
         Ok(f)
+    }
+
+    pub fn depuis_octets(octets: &[u8]) -> Result<(Self, RessourcesPaquet), String> {
+        let (json, res) = deballer_paquet(octets, &["deco.json", "manifest.json"])?;
+        let f = Self::depuis_json(&json)?;
+        Ok((f, res))
     }
 
     pub fn vers_json(&self) -> Result<String, String> {

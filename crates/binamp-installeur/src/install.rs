@@ -3,11 +3,19 @@
 
 use flate2::read::ZlibDecoder;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// Binaire `binamp.exe` compressé en zlib lors du build (`BINAMP_PAYLOAD_EXE`).
 pub const PAYLOAD_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/binamp.exe.zlib"));
+
+/// Blobs compressés des 4 catégories de packs officiels embarqués hors-ligne.
+pub const PACK_THEMES_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pack_themes.bin.zlib"));
+pub const PACK_DECOS_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pack_decos.bin.zlib"));
+pub const PACK_VISUS_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pack_visus.bin.zlib"));
+pub const PACK_FX_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pack_fx.bin.zlib"));
+
+include!(concat!(env!("OUT_DIR"), "/packs_meta.rs"));
 
 /// Icône `.ico` de Binamp embarquée.
 pub const ICONE_ICO: &[u8] = include_bytes!("../../../outils/binamp.ico");
@@ -35,6 +43,11 @@ pub struct OptionsInstallation {
     pub icone_bureau: bool,
     pub raccourci_menu: bool,
     pub inscrire_desinstallation: bool,
+    /// Catégories de packs officiels à extraire dans `<dossier>/packs/` (toutes cochées par défaut).
+    pub installer_themes: bool,
+    pub installer_decos: bool,
+    pub installer_visus: bool,
+    pub installer_fx: bool,
 }
 
 impl Default for OptionsInstallation {
@@ -45,8 +58,104 @@ impl Default for OptionsInstallation {
             icone_bureau: true,
             raccourci_menu: true,
             inscrire_desinstallation: true,
+            installer_themes: true,
+            installer_decos: true,
+            installer_visus: true,
+            installer_fx: true,
         }
     }
+}
+
+impl OptionsInstallation {
+    /// Désactive l'ensemble des packs additionnels (installation minimale : lecteur seul).
+    pub fn appliquer_minimal(&mut self) {
+        self.installer_themes = false;
+        self.installer_decos = false;
+        self.installer_visus = false;
+        self.installer_fx = false;
+    }
+
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub fn est_minimal(&self) -> bool {
+        !self.installer_themes
+            && !self.installer_decos
+            && !self.installer_visus
+            && !self.installer_fx
+    }
+}
+
+/// Décompresse un blob pack zlib et écrit les fichiers dans `dossier_dest`.
+pub fn extraire_pack_categorie(blob_zlib: &[u8], dossier_dest: &Path) -> Result<(usize, u64), String> {
+    if blob_zlib.is_empty() {
+        return Ok((0, 0));
+    }
+    let mut dec = ZlibDecoder::new(blob_zlib);
+    let mut brut = Vec::new();
+    dec.read_to_end(&mut brut)
+        .map_err(|e| format!("Décompression du pack impossible : {e}"))?;
+    if brut.len() < 4 {
+        return Ok((0, 0));
+    }
+    let nb = u32::from_le_bytes([brut[0], brut[1], brut[2], brut[3]]) as usize;
+    if nb == 0 {
+        return Ok((0, 0));
+    }
+    fs::create_dir_all(dossier_dest)
+        .map_err(|e| format!("Création de {} impossible : {e}", dossier_dest.display()))?;
+    let mut cur = 4usize;
+    let mut ecrits = 0usize;
+    let mut total_octets = 0u64;
+    for _ in 0..nb {
+        if cur + 4 > brut.len() {
+            return Err("Archive de pack tronquée (longueur nom).".into());
+        }
+        let len_nom =
+            u32::from_le_bytes([brut[cur], brut[cur + 1], brut[cur + 2], brut[cur + 3]]) as usize;
+        cur += 4;
+        if cur + len_nom + 4 > brut.len() {
+            return Err("Archive de pack tronquée (nom).".into());
+        }
+        let nom = std::str::from_utf8(&brut[cur..cur + len_nom])
+            .map_err(|_| "Nom de fichier non UTF-8 dans le pack.")?;
+        cur += len_nom;
+        let len_data =
+            u32::from_le_bytes([brut[cur], brut[cur + 1], brut[cur + 2], brut[cur + 3]]) as usize;
+        cur += 4;
+        if cur + len_data > brut.len() {
+            return Err(format!("Données tronquées pour {nom}."));
+        }
+        if nom.contains('/') || nom.contains('\\') || nom.contains("..") || nom.is_empty() {
+            return Err(format!("Nom de fichier interdit dans le pack : {nom}"));
+        }
+        let cible = dossier_dest.join(nom);
+        fs::write(&cible, &brut[cur..cur + len_data])
+            .map_err(|e| format!("Écriture de {} impossible : {e}", cible.display()))?;
+        cur += len_data;
+        ecrits += 1;
+        total_octets += len_data as u64;
+    }
+    Ok((ecrits, total_octets))
+}
+
+/// Extrait les catégories de packs cochées dans `<dossier>/packs/{themes,decos,visus,fx}/`.
+pub fn installer_packs_selectionnes(opts: &OptionsInstallation) -> Result<(usize, u64), String> {
+    let racine_packs = opts.dossier.join("packs");
+    let mut nb_total = 0usize;
+    let mut octets_total = 0u64;
+    let categories: [(bool, &[u8], &str); 4] = [
+        (opts.installer_themes, PACK_THEMES_ZLIB, "themes"),
+        (opts.installer_decos, PACK_DECOS_ZLIB, "decos"),
+        (opts.installer_visus, PACK_VISUS_ZLIB, "visus"),
+        (opts.installer_fx, PACK_FX_ZLIB, "fx"),
+    ];
+    for (actif, blob, sous) in categories {
+        if actif {
+            let (n, o) = extraire_pack_categorie(blob, &racine_packs.join(sous))?;
+            nb_total += n;
+            octets_total += o;
+        }
+    }
+    Ok((nb_total, octets_total))
 }
 
 /// Emplacement par défaut : `%LOCALAPPDATA%\Programs\Binamp` (installation utilisateur sans UAC).
@@ -104,6 +213,10 @@ where
             let _ = fs::copy(&courant, &chemin_desinst);
         }
     }
+
+    progres(62, "Installation des packs sélectionnés…");
+    let (_, octets_packs) = installer_packs_selectionnes(opts)?;
+    let octets = octets.saturating_add(octets_packs);
 
     #[cfg(windows)]
     {
@@ -239,6 +352,7 @@ pub fn executer_desinstallation(dossier_explicite: Option<&Path>, silencieux: bo
 
     let _ = fs::remove_file(dossier.join("binamp.exe"));
     let _ = fs::remove_file(dossier.join("binamp.ico"));
+    let _ = fs::remove_dir_all(dossier.join("packs"));
 
     #[cfg(windows)]
     {
@@ -753,5 +867,62 @@ pub mod windows_impl {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_defaut_cochent_tous_les_packs_et_minimal_decoche_tout() {
+        let mut opts = OptionsInstallation::default();
+        assert!(opts.installer_themes);
+        assert!(opts.installer_decos);
+        assert!(opts.installer_visus);
+        assert!(opts.installer_fx);
+        assert!(!opts.est_minimal());
+
+        opts.appliquer_minimal();
+        assert!(opts.est_minimal());
+    }
+
+    #[test]
+    fn extraction_packs_selective_et_minimale() {
+        assert!(NB_PACK_THEMES >= 3, "les thèmes officiels doivent être embarqués");
+        assert!(NB_PACK_DECOS >= 1, "les décorations officielles doivent être embarquées");
+        assert!(NB_PACK_VISUS >= 1, "les visualisations officielles doivent être embarquées");
+        assert!(NB_PACK_FX >= 1, "les packs FX officiels doivent être embarqués");
+
+        let base = std::env::temp_dir().join(format!("binamp-inst-packs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        // 1. Extraction sélective : Thèmes + FX seulement
+        let d_sel = base.join("selectif");
+        let mut opts = OptionsInstallation {
+            dossier: d_sel.clone(),
+            installer_themes: true,
+            installer_decos: false,
+            installer_visus: false,
+            installer_fx: true,
+            ..Default::default()
+        };
+        let (n, octets) = installer_packs_selectionnes(&opts).expect("extraction sélective");
+        assert_eq!(n, NB_PACK_THEMES + NB_PACK_FX);
+        assert!(octets > 0);
+        assert!(d_sel.join("packs/themes/atelier-mascotte.binamptheme").is_file());
+        assert!(d_sel.join("packs/fx/studio-master.binampfx").is_file());
+        assert!(!d_sel.join("packs/decos").exists());
+        assert!(!d_sel.join("packs/visus").exists());
+
+        // 2. Installation minimale : aucun pack extrait
+        let d_min = base.join("minimal");
+        opts.dossier = d_min.clone();
+        opts.appliquer_minimal();
+        let (n_min, o_min) = installer_packs_selectionnes(&opts).expect("extraction minimale");
+        assert_eq!((n_min, o_min), (0, 0));
+        assert!(!d_min.join("packs").exists());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

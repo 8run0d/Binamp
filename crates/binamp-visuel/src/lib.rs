@@ -17,10 +17,12 @@ pub mod dessin;
 pub mod disque;
 pub mod effets;
 pub mod eq;
+pub mod fx_fichier;
 pub mod hifi_pbr;
 pub mod lecteur_vertical;
 pub mod metal;
 pub mod papier;
+pub mod paquet;
 pub mod rack_fx;
 pub mod theme;
 pub mod tonalite;
@@ -51,6 +53,7 @@ pub use eq::{
     clic_egaliseur, glisser_egaliseur, molette_egaliseur, peindre_egaliseur,
     peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
+pub use fx_fichier::{CiblePackFx, FichierFx, EXTENSION_FX, VERSION_SCHEMA_FX};
 pub use hifi_pbr::{
     largeur_texte_dot_matrix, mettre_a_jour_sprites_hifi, peindre_sprite, peindre_texte_dot_matrix,
     JeuSpritesHifi,
@@ -65,6 +68,14 @@ pub use metal::{
 pub use papier::{
     mettre_a_jour_textures_papier, peindre_lumiere_papier, peindre_pate_papier,
     peindre_relief_papier, JeuTexturesPapier, NiveauPapier, TAILLE_TUILE_PAPIER,
+};
+pub use paquet::{
+    calcul_neuf_tranches, calcul_rect_et_uv_fond, deballer_paquet, decoder_image_rgba, ecrire_zip,
+    est_archive_zip, indice_frame_sprite, lire_zip, peindre_bouton_sprite, peindre_calques_media,
+    peindre_filmstrip, peindre_fond_media, peindre_neuf_tranches, uv_planche_sprites,
+    AncrageCalque, BanqueMediasGpu, CadreNeufTranches, CalqueMedia, FondImage, MediasPaquet,
+    ModeAjustementImage, PiloteAnimation, PlanCalque, PlancheSprites, ReactiviteAudioCalque,
+    RessourcesPaquet, SpriteControle, TextureMedia,
 };
 pub use rack_fx::{
     clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, peindre_panneau_fx,

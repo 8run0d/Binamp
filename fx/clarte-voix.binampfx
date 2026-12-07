@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "nom": "Clarté Voix",
+  "auteur": "Binamp",
+  "description": "Présence vocale nette et bas-médiums maîtrisés pour podcasts, chœurs et voix acoustiques.",
+  "cible": "Egaliseur",
+  "eq": {
+    "actif": true,
+    "preampli_db": 0.0,
+    "bandes_db": [-3.0, -1.5, -0.6, 0.4, 1.2, 2.2, 2.6, 1.8, 0.8, -0.5],
+    "mode_bandes": "Bandes10"
+  },
+  "effets": {
+    "spatial": {
+      "actif": false,
+      "largeur": 1.0,
+      "mono_graves_hz": 120.0,
+      "espace": 0.0
+    },
+    "compresseur": {
+      "actif": true,
+      "seuil_db": -18.0,
+      "ratio": 3.2,
+      "attaque_ms": 10.0,
+      "relachement_ms": 120.0,
+      "knee_db": 5.0,
+      "gain_db": 2.0,
+      "mix": 0.8
+    }
+  }
+}

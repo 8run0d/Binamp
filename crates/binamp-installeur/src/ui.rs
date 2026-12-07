@@ -61,6 +61,11 @@ const ID_CHK_LICENCE: i32 = 1010;
 const ID_EDIT_LICENCE: i32 = 1011;
 const ID_EDIT_DOSSIER: i32 = 1020;
 const ID_BTN_PARCOURIR: i32 = 1021;
+const ID_CHK_PACK_THEMES: i32 = 1025;
+const ID_CHK_PACK_DECOS: i32 = 1026;
+const ID_CHK_PACK_VISUS: i32 = 1027;
+const ID_CHK_PACK_FX: i32 = 1028;
+const ID_CHK_PACK_MINIMAL: i32 = 1029;
 const ID_CHK_ASSOC: i32 = 1030;
 const ID_CHK_BUREAU: i32 = 1031;
 const ID_CHK_MENU: i32 = 1032;
@@ -98,6 +103,7 @@ enum Page {
     Bienvenue,
     Licence,
     Emplacement,
+    Packs,
     Options,
     Installation,
     Termine,
@@ -134,6 +140,14 @@ struct RessourcesUi {
     edit_dossier: HWND,
     btn_parcourir: HWND,
     lbl_dossier_info: HWND,
+
+    lbl_packs_intro: HWND,
+    chk_pack_themes: HWND,
+    chk_pack_decos: HWND,
+    chk_pack_visus: HWND,
+    chk_pack_fx: HWND,
+    chk_pack_minimal: HWND,
+    lbl_packs_note: HWND,
 
     lbl_options_intro: HWND,
     chk_assoc: HWND,
@@ -273,6 +287,10 @@ fn titre_entete(page: Page) -> (&'static str, &'static str) {
             "Choisir l'emplacement d'installation",
             "Sélectionnez le dossier où Binamp sera installé.",
         ),
+        Page::Packs => (
+            "Choisir les packs à installer",
+            "Tout est coché par défaut, ou choisissez une installation minimale.",
+        ),
         Page::Options => (
             "Options supplémentaires",
             "Choisissez les intégrations Windows souhaitées.",
@@ -303,6 +321,14 @@ unsafe fn synchroniser_page(r: RessourcesUi, p: Page, licence_acceptee: bool) {
     montrer(r.btn_parcourir, p == Page::Emplacement);
     montrer(r.lbl_dossier_info, p == Page::Emplacement);
 
+    montrer(r.lbl_packs_intro, p == Page::Packs);
+    montrer(r.chk_pack_themes, p == Page::Packs);
+    montrer(r.chk_pack_decos, p == Page::Packs);
+    montrer(r.chk_pack_visus, p == Page::Packs);
+    montrer(r.chk_pack_fx, p == Page::Packs);
+    montrer(r.chk_pack_minimal, p == Page::Packs);
+    montrer(r.lbl_packs_note, p == Page::Packs);
+
     montrer(r.lbl_options_intro, p == Page::Options);
     montrer(r.chk_assoc, p == Page::Options);
     montrer(r.lbl_assoc_detail, p == Page::Options);
@@ -330,7 +356,7 @@ unsafe fn synchroniser_page(r: RessourcesUi, p: Page, licence_acceptee: bool) {
             EnableWindow(r.btn_annuler, 1);
             definir_texte(r.btn_suivant, "Suivant  >");
         }
-        Page::Emplacement => {
+        Page::Emplacement | Page::Packs => {
             EnableWindow(r.btn_precedent, 1);
             EnableWindow(r.btn_suivant, 1);
             EnableWindow(r.btn_annuler, 1);
@@ -394,6 +420,10 @@ unsafe fn demarrer_installation(r: RessourcesUi) {
         icone_bureau: est_coche(r.chk_bureau),
         raccourci_menu: est_coche(r.chk_menu),
         inscrire_desinstallation: true,
+        installer_themes: est_coche(r.chk_pack_themes),
+        installer_decos: est_coche(r.chk_pack_decos),
+        installer_visus: est_coche(r.chk_pack_visus),
+        installer_fx: est_coche(r.chk_pack_fx),
     };
 
     let (statut_partage, res_partage) = match LOGIQUE.with(|c| {
@@ -561,11 +591,32 @@ unsafe extern "system" fn wnd_proc(
                         definir_texte(r.edit_dossier, &cible.to_string_lossy());
                     }
                 }
+                ID_CHK_PACK_MINIMAL => {
+                    if est_coche(r.chk_pack_minimal) {
+                        cocher(r.chk_pack_themes, false);
+                        cocher(r.chk_pack_decos, false);
+                        cocher(r.chk_pack_visus, false);
+                        cocher(r.chk_pack_fx, false);
+                    } else {
+                        cocher(r.chk_pack_themes, true);
+                        cocher(r.chk_pack_decos, true);
+                        cocher(r.chk_pack_visus, true);
+                        cocher(r.chk_pack_fx, true);
+                    }
+                }
+                ID_CHK_PACK_THEMES | ID_CHK_PACK_DECOS | ID_CHK_PACK_VISUS | ID_CHK_PACK_FX => {
+                    let aucun = !est_coche(r.chk_pack_themes)
+                        && !est_coche(r.chk_pack_decos)
+                        && !est_coche(r.chk_pack_visus)
+                        && !est_coche(r.chk_pack_fx);
+                    cocher(r.chk_pack_minimal, aucun);
+                }
                 ID_BTN_PRECEDENT => {
                     let nouvelle = match page {
                         Page::Licence => Page::Bienvenue,
                         Page::Emplacement => Page::Licence,
-                        Page::Options => Page::Emplacement,
+                        Page::Packs => Page::Emplacement,
+                        Page::Options => Page::Packs,
                         autre => autre,
                     };
                     LOGIQUE.with(|c| {
@@ -595,6 +646,14 @@ unsafe extern "system" fn wnd_proc(
                         }
                     }
                     Page::Emplacement => {
+                        LOGIQUE.with(|c| {
+                            if let Some(l) = c.borrow_mut().as_mut() {
+                                l.page = Page::Packs;
+                            }
+                        });
+                        synchroniser_page(r, Page::Packs, licence_acceptee);
+                    }
+                    Page::Packs => {
                         LOGIQUE.with(|c| {
                             if let Some(l) = c.borrow_mut().as_mut() {
                                 l.page = Page::Options;
@@ -895,6 +954,71 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         m, y0 + s(82, dpi), cw, s(60, dpi), 0, police_normale,
     );
 
+    let lbl_packs_intro = creer_ctrl(
+        hwnd, hinst, "STATIC",
+        "Sélectionnez les catégories de packs à installer (tout est coché par défaut) :",
+        WS_CHILD | SS_LEFT, 0,
+        m, y0, cw, s(22, dpi), 0, police_normale,
+    );
+    let txt_th = format!(
+        "Pack Thèmes ({} fichiers · Papier, Hi-Fi, Atelier Mascotte v3…)",
+        install::NB_PACK_THEMES
+    );
+    let chk_pack_themes = creer_ctrl(
+        hwnd, hinst, "BUTTON", &txt_th,
+        WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
+        m, y0 + s(28, dpi), cw, s(24, dpi), ID_CHK_PACK_THEMES, police_gras,
+    );
+    cocher(chk_pack_themes, true);
+
+    let txt_dc = format!(
+        "Pack Décorations ({} fichiers · platines, cassettes et disques)",
+        install::NB_PACK_DECOS
+    );
+    let chk_pack_decos = creer_ctrl(
+        hwnd, hinst, "BUTTON", &txt_dc,
+        WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
+        m, y0 + s(56, dpi), cw, s(24, dpi), ID_CHK_PACK_DECOS, police_gras,
+    );
+    cocher(chk_pack_decos, true);
+
+    let txt_vi = format!(
+        "Pack Visualisations ({} fichiers · préréglages et habillages visu)",
+        install::NB_PACK_VISUS
+    );
+    let chk_pack_visus = creer_ctrl(
+        hwnd, hinst, "BUTTON", &txt_vi,
+        WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
+        m, y0 + s(84, dpi), cw, s(24, dpi), ID_CHK_PACK_VISUS, police_gras,
+    );
+    cocher(chk_pack_visus, true);
+
+    let txt_fx = format!(
+        "Pack Racks FX ({} fichiers · chaînes studio et habillages FX)",
+        install::NB_PACK_FX
+    );
+    let chk_pack_fx = creer_ctrl(
+        hwnd, hinst, "BUTTON", &txt_fx,
+        WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
+        m, y0 + s(112, dpi), cw, s(24, dpi), ID_CHK_PACK_FX, police_gras,
+    );
+    cocher(chk_pack_fx, true);
+
+    let chk_pack_minimal = creer_ctrl(
+        hwnd, hinst, "BUTTON", "Installation minimale (lecteur seul, sans packs additionnels)",
+        WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
+        m, y0 + s(148, dpi), cw, s(24, dpi), ID_CHK_PACK_MINIMAL, police_normale,
+    );
+    cocher(chk_pack_minimal, false);
+
+    let lbl_packs_note = creer_ctrl(
+        hwnd, hinst, "STATIC",
+        "Même en installation minimale, Binamp Classique et toutes les fonctions audio, \
+         visualisation et FX de base restent intégrés. Vous pourrez importer d'autres packs à tout moment.",
+        WS_CHILD | SS_LEFT, 0,
+        m, y0 + s(178, dpi), cw, s(44, dpi), 0, police_normale,
+    );
+
     let lbl_options_intro = creer_ctrl(
         hwnd, hinst, "STATIC",
         "Sélectionnez les tâches supplémentaires à effectuer :",
@@ -984,6 +1108,13 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         edit_dossier,
         btn_parcourir,
         lbl_dossier_info,
+        lbl_packs_intro,
+        chk_pack_themes,
+        chk_pack_decos,
+        chk_pack_visus,
+        chk_pack_fx,
+        chk_pack_minimal,
+        lbl_packs_note,
         lbl_options_intro,
         chk_assoc,
         lbl_assoc_detail,
@@ -1060,19 +1191,52 @@ pub fn tester_navigation_cachee() -> i32 {
             CoUninitialize();
             return 13;
         }
-        // 4. Clic Suivant -> Options
+        // 4. Clic Suivant -> Packs (tous cochés par défaut)
         SendMessageW(r.hwnd, WM_COMMAND, ID_BTN_SUIVANT as WPARAM, r.btn_suivant as LPARAM);
-        if page() != Some(Page::Options) {
+        if page() != Some(Page::Packs)
+            || !est_coche(r.chk_pack_themes)
+            || !est_coche(r.chk_pack_decos)
+            || !est_coche(r.chk_pack_visus)
+            || !est_coche(r.chk_pack_fx)
+            || est_coche(r.chk_pack_minimal)
+        {
             DestroyWindow(r.hwnd);
             CoUninitialize();
             return 14;
         }
-        // 5. Clic Précédent -> Emplacement
+        // 5. Bascule Installation minimale -> décoche les 4 packs, puis recocher Thèmes décoche Minimal
+        cocher(r.chk_pack_minimal, true);
+        SendMessageW(r.hwnd, WM_COMMAND, ID_CHK_PACK_MINIMAL as WPARAM, r.chk_pack_minimal as LPARAM);
+        if est_coche(r.chk_pack_themes) || est_coche(r.chk_pack_fx) {
+            DestroyWindow(r.hwnd);
+            CoUninitialize();
+            return 15;
+        }
+        cocher(r.chk_pack_themes, true);
+        SendMessageW(r.hwnd, WM_COMMAND, ID_CHK_PACK_THEMES as WPARAM, r.chk_pack_themes as LPARAM);
+        if est_coche(r.chk_pack_minimal) {
+            DestroyWindow(r.hwnd);
+            CoUninitialize();
+            return 16;
+        }
+        // 6. Clic Suivant -> Options -> Précédent -> Packs -> Précédent -> Emplacement
+        SendMessageW(r.hwnd, WM_COMMAND, ID_BTN_SUIVANT as WPARAM, r.btn_suivant as LPARAM);
+        if page() != Some(Page::Options) {
+            DestroyWindow(r.hwnd);
+            CoUninitialize();
+            return 17;
+        }
+        SendMessageW(r.hwnd, WM_COMMAND, ID_BTN_PRECEDENT as WPARAM, r.btn_precedent as LPARAM);
+        if page() != Some(Page::Packs) {
+            DestroyWindow(r.hwnd);
+            CoUninitialize();
+            return 18;
+        }
         SendMessageW(r.hwnd, WM_COMMAND, ID_BTN_PRECEDENT as WPARAM, r.btn_precedent as LPARAM);
         if page() != Some(Page::Emplacement) {
             DestroyWindow(r.hwnd);
             CoUninitialize();
-            return 15;
+            return 19;
         }
         DestroyWindow(r.hwnd);
         CoUninitialize();

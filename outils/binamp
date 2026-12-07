@@ -86,6 +86,15 @@ construire() {
   cp "$construit" "$BIN.nouveau"
   [ -e "$BIN" ] && mv "$BIN" "$BIN.$(date +%d-%m-%Y-%H%M%S)"
   mv "$BIN.nouveau" "$BIN"
+  if [ "${BINAMP_MINIMAL:-0}" != "1" ]; then
+    local cat
+    for cat in themes decos visus fx; do
+      if [ -d "$SOURCE/$cat" ]; then
+        mkdir -p "$INSTALLE/bin/packs/$cat"
+        cp -f "$SOURCE/$cat"/* "$INSTALLE/bin/packs/$cat/" 2>/dev/null || true
+      fi
+    done
+  fi
   installer_bureau || true
   echo "binamp : installé, $BIN" >&2
 }
