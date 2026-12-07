@@ -1088,13 +1088,13 @@ impl FichierTheme {
             .collect();
         let description = match style {
             StyleTheme::Classique => {
-                "Minimalisme technique a angles droits, chassis biseautes et lueur d'accent."
+                "Minimalisme technique à angles droits, châssis biseautés et lueur d'accent."
             }
             StyleTheme::Papier => {
-                "Papier chaud editorial aux coins arrondis organiques, encre mate et sans lueur."
+                "Papier chaud éditorial aux coins arrondis organiques, encre mate et sans lueur."
             }
             StyleTheme::Hifi => {
-                "Hyper-realisme materiel en aluminium brosse anodise, visserie discrete, faders motorises et ecran OLED."
+                "Hyper-réalisme matériel en aluminium brossé anodisé, visserie discrète, faders motorisés et écran OLED."
             }
         };
         Self {

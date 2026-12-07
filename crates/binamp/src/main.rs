@@ -118,13 +118,22 @@ fn main() {
             "--leger" => opts.forcer_leger = true,
             "--demo" => opts.mode_demo = true,
             "--params" => opts.ouvrir_parametres = true,
-            "--params-controles" => {
+            "--params-apparence" => {
                 opts.ouvrir_parametres = true;
                 opts.onglet_params_initial = 1;
             }
-            "--params-systeme" => {
+            "--params-controles" => {
                 opts.ouvrir_parametres = true;
                 opts.onglet_params_initial = 2;
+            }
+            "--params-systeme" => {
+                opts.ouvrir_parametres = true;
+                opts.onglet_params_initial = 3;
+            }
+            "--modale-themes" => {
+                opts.ouvrir_parametres = true;
+                opts.onglet_params_initial = 0;
+                opts.ouvrir_modale_themes = true;
             }
             "--vitesse-popover" => opts.ouvrir_popover_vitesse = true,
             "--sans-visu-fx" => opts.masquer_visu_fx = true,

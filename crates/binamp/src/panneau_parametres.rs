@@ -1,19 +1,23 @@
-//! Panneau Paramètres organisé en trois onglets épurés avec icônes vectorielles :
-//! 1. **Apparence** : Thèmes (`Binamp Classique`, `Papier`, fichiers `.binamptheme` échangeables),
-//!    Climat sombre/clair + Lueur/Finition, Couleur d'accent, Budget graphique.
-//! 2. **Contrôles & MIDI** : Raccourcis éditables (Clavier, Souris + boutons spéciaux, MIDI)
+//! Panneau Paramètres organisé en quatre onglets épurés avec icônes vectorielles :
+//! 1. **Thèmes** : Catalogue unifié sans doublon (intégrés, packs installés, paquets ZIP v3),
+//!    import et sous-modale dédiée de gestion des thèmes installés.
+//! 2. **Apparence** : Climat sombre/clair, Lueur/Texture papier, Couleur d'accent, Budget graphique,
+//!    Décoration de platine et Visualisation.
+//! 3. **Contrôles & MIDI** : Raccourcis éditables (Clavier, Souris + boutons spéciaux, MIDI)
 //!    et assignations continues MIDI (Volume, Balance/Pan, Vitesse, Rack FX) avec mode Apprentissage.
-//! 3. **Système** : Playlist au démarrage, Réancrer les panneaux, Réseau & Mises à jour.
+//! 4. **Système** : Playlist au démarrage, Décorations de fenêtre, Réseau & Mises à jour.
 
 use crate::assignations::{ActionRaccourci, CibleApprentissage, CibleContinueMidi};
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::midi::EtatMidi;
-use crate::reglages::{tsl_vers_rvb, DeclencheurDeco, ReglagesBinamp};
+use crate::reglages::{
+    tsl_vers_rvb, DeclencheurDeco, EntreeThemeInstalle, ReglagesBinamp, SourceTheme,
+};
 use binamp_visuel::{
-    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, peindre_corps_bouton_hifi, rect,
-    rect_theme, texte, texte_centre, tronquer, BudgetGraphique, FichierDeco, FichierTheme,
-    FichierVisu, ModeTheme, StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme,
-    ThemeBinamp, TypeDecoration, Zone,
+    bouton_texte, cadre, cadre_theme, entete_modale, ligne, lueur_rect, ombre_portee_theme,
+    peindre_corps_bouton_hifi, rect, rect_theme, texte, texte_centre, tronquer, BudgetGraphique,
+    FichierDeco, FichierVisu, ModeTheme, StyleCassette, StyleDisque, StyleLecteurVertical,
+    StyleTheme, ThemeBinamp, TypeDecoration, Zone,
 };
 use std::path::PathBuf;
 use toile::{Couleur, Disque, Image, Melange, Toile};
@@ -21,6 +25,7 @@ use toile::{Couleur, Disque, Image, Melange, Toile};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OngletParametres {
     #[default]
+    Themes,
     Apparence,
     ControlesMidi,
     Systeme,
@@ -33,26 +38,46 @@ pub enum SousVueControles {
     MidiContinu,
 }
 
-/// État visuel persistant du panneau Paramètres (onglet, défilement liste contrôles, thèmes scannés).
+/// État visuel persistant du panneau Paramètres (onglet, défilements, catalogue unifié des thèmes).
 #[derive(Clone, Debug, Default)]
 pub struct EtatUiParametres {
     pub onglet: OngletParametres,
     pub sous_vue: SousVueControles,
+    pub defilement_themes: f32,
+    pub defilement_modale_themes: f32,
+    pub modale_themes_ouverte: bool,
     pub defilement_controles: f32,
     pub apprentissage: Option<CibleApprentissage>,
-    pub themes_utilisateur: Vec<(PathBuf, FichierTheme)>,
+    pub catalogue_themes: Vec<EntreeThemeInstalle>,
     pub decos_utilisateur: Vec<(PathBuf, FichierDeco)>,
     pub visus_utilisateur: Vec<(PathBuf, FichierVisu)>,
 }
 
+/// Géométrie interactive de la sous-modale dédiée « Gestion des thèmes installés ».
+#[derive(Clone, Debug, Default)]
+pub struct GeometrieModaleThemes {
+    pub boite: Zone,
+    pub bouton_fermer: Zone,
+    pub bouton_fermer_bas: Zone,
+    pub bouton_importer: Zone,
+    pub bouton_actualiser: Zone,
+    pub zone_liste: Zone,
+    pub hauteur_totale: f32,
+    pub lignes_appliquer: Vec<(Zone, usize)>,
+    pub lignes_retirer: Vec<(Zone, usize)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct GeometrieParametres {
-    pub onglets: [(Zone, OngletParametres); 3],
-    // Onglet Apparence
-    pub boutons_style: [(Zone, StyleTheme); 3],
-    pub boutons_themes_perso: Vec<(Zone, usize)>,
+    pub onglets: [(Zone, OngletParametres); 4],
+    // Onglet Thèmes (dédié, sans doublon)
+    pub zone_liste_themes: Zone,
+    pub hauteur_totale_themes: f32,
+    pub cartes_themes: Vec<(Zone, usize)>,
     pub bouton_importer_theme: Zone,
-    pub bouton_exporter_theme: Zone,
+    pub bouton_gerer_themes: Zone,
+    // Onglet Apparence
+    pub bouton_aller_themes: Zone,
     pub boutons_mode: [(Zone, ModeTheme); 2],
     pub barre_budget: Zone,
     pub pastilles_accent: Vec<(Zone, usize)>,
@@ -112,6 +137,7 @@ pub fn budget_depuis_x(barre: Zone, x: f32) -> BudgetGraphique {
 /* ——— Petites icônes vectorielles 100 % portables (Linux & Windows) ——— */
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 enum IconeParam {
     Classique,
     Papier,
@@ -498,21 +524,22 @@ pub fn peindre_parametres(
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
     let mut cy = inner.y;
 
-    /* ——— BARRE DE 3 ONGLETS EN TÊTE ——— */
-    let gap_ong = 6.0;
-    let w_ong = ((inner.l - 2.0 * gap_ong) / 3.0).floor();
-    let w_ong_der = (inner.l - 2.0 * gap_ong - 2.0 * w_ong).max(70.0);
+    /* ——— BARRE DE 4 ONGLETS EN TÊTE ——— */
+    let gap_ong = 5.0;
+    let w_ong = ((inner.l - 3.0 * gap_ong) / 4.0).floor();
+    let w_ong_der = (inner.l - 3.0 * gap_ong - 3.0 * w_ong).max(64.0);
     let onglets = [
+        (OngletParametres::Themes, IconeParam::Hifi, "THÈMES"),
         (OngletParametres::Apparence, IconeParam::Papier, "APPARENCE"),
         (
             OngletParametres::ControlesMidi,
             IconeParam::ClavierMidi,
-            "CONTRÔLES & MIDI",
+            "CONTRÔLES",
         ),
         (OngletParametres::Systeme, IconeParam::Systeme, "SYSTÈME"),
     ];
     for (i, (ong, ic, lbl)) in onglets.into_iter().enumerate() {
-        let w_cur = if i == 2 { w_ong_der } else { w_ong };
+        let w_cur = if i == 3 { w_ong_der } else { w_ong };
         let zo = Zone::new(inner.x + i as f32 * (w_ong + gap_ong), cy, w_cur, 26.0);
         bouton_icone_sobre(
             toile,
@@ -525,7 +552,7 @@ pub fn peindre_parametres(
             ui.onglet == ong,
             sur(zo),
             true,
-            8.3,
+            8.1,
             densite,
         );
         geo.onglets[i] = (zo, ong);
@@ -536,6 +563,20 @@ pub fn peindre_parametres(
 
     let zone_contenu = Zone::new(inner.x, cy, inner.l, (inner.bas() - cy).max(40.0));
     match ui.onglet {
+        OngletParametres::Themes => {
+            peindre_onglet_themes(
+                toile,
+                img,
+                rep,
+                theme,
+                zone_contenu,
+                reglages,
+                ui,
+                survol,
+                densite,
+                &mut geo,
+            );
+        }
         OngletParametres::Apparence => {
             peindre_onglet_apparence(
                 toile,
@@ -584,34 +625,77 @@ pub fn peindre_parametres(
     geo
 }
 
-/* ——— ONGLET 1 : APPARENCE & THÈMES .BINAMPTHEME ——— */
+/// Peint un aperçu miniature à 4 pastilles chromatiques représentatives d'un thème.
+fn peindre_apercu_palette_theme(
+    img: &mut Image,
+    rep: u32,
+    theme_ui: &ThemeBinamp,
+    z: Zone,
+    entree: &EntreeThemeInstalle,
+) {
+    let pal = match entree.fichier.mode_defaut {
+        ModeTheme::Sombre => &entree.fichier.sombre,
+        ModeTheme::Clair => &entree.fichier.clair,
+    };
+    let (acc_s, acc_c) = entree.fichier.accent_defaut_rvb();
+    let acc = match entree.fichier.mode_defaut {
+        ModeTheme::Sombre => Couleur([acc_s[0], acc_s[1], acc_s[2], 255]),
+        ModeTheme::Clair => Couleur([acc_c[0], acc_c[1], acc_c[2], 255]),
+    };
+    let c_fond = Couleur::hex(&pal.fond);
+    let c_surf = Couleur::hex(&pal.surface_haute);
+    let c_txt = Couleur::hex(&pal.texte);
+
+    cadre_theme(
+        img,
+        rep,
+        theme_ui,
+        z,
+        c_fond,
+        theme_ui.bord_fort,
+        1.0,
+        theme_ui.rayon_bouton.min(4.0),
+    );
+    let iz = z.retrait(3.0);
+    let h_haut = (iz.h * 0.56).floor();
+    rect(img, rep, Zone::new(iz.x, iz.y, iz.l, h_haut), c_surf);
+    let y_bas = iz.y + h_haut + 2.0;
+    let h_bas = (iz.bas() - y_bas).max(3.0);
+    let w_acc = (iz.l * 0.62).floor();
+    rect(img, rep, Zone::new(iz.x, y_bas, w_acc, h_bas), acc);
+    rect(
+        img,
+        rep,
+        Zone::new(iz.x + w_acc + 2.0, y_bas, (iz.l - w_acc - 2.0).max(2.0), h_bas),
+        c_txt,
+    );
+}
+
+/* ——— ONGLET 1 : THÈMES (CATALOGUE UNIFIÉ SANS DOUBLON + GESTION) ——— */
 
 #[allow(clippy::too_many_arguments)]
-fn peindre_onglet_apparence(
+fn peindre_onglet_themes(
     toile: &mut Toile,
     img: &mut Image,
     rep: u32,
     theme: &ThemeBinamp,
     inner: Zone,
     reglages: &ReglagesBinamp,
-    ui: &EtatUiParametres,
+    ui: &mut EtatUiParametres,
     survol: Option<[f32; 2]>,
     densite: f32,
     geo: &mut GeometrieParametres,
 ) {
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
     let mut cy = inner.y;
-    let gap = 8.0;
-    let w_g = ((inner.l - gap) * 0.50).floor();
-    let w_d = (inner.l - gap - w_g).max(80.0);
-    let x_d = inner.x + w_g + gap;
 
-    // 1. Thèmes intégrés + boutons Importer / Exporter (.binamptheme)
+    // En-tête : titre + nombre de thèmes installés
+    let nb = ui.catalogue_themes.len();
     texte(
         toile,
         img,
         rep,
-        "THÈME",
+        &format!("THÈMES INSTALLÉS · {nb}"),
         &theme.police_mono,
         9.0,
         700.0,
@@ -620,72 +704,32 @@ fn peindre_onglet_apparence(
         theme.accent,
         densite,
     );
-    if let Some(ref perso) = reglages.theme_perso {
-        texte(
-            toile,
-            img,
-            rep,
-            &format!("· Fichier actif : {}", perso.nom),
-            &theme.police_sans,
-            9.0,
-            600.0,
-            inner.x + 48.0,
-            cy,
-            theme.texte_secondaire,
-            densite,
-        );
-    }
-    cy += 15.0;
+    let nom_actif = reglages
+        .theme_perso
+        .as_ref()
+        .map(|p| p.nom.as_str())
+        .unwrap_or_else(|| reglages.style_theme.nom());
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("Actif : {}", tronquer(nom_actif, 24)),
+        &theme.police_sans,
+        9.0,
+        600.0,
+        inner.x + 160.0,
+        cy,
+        theme.texte_secondaire,
+        densite,
+    );
+    cy += 18.0;
 
-    let styles = [
-        (StyleTheme::Classique, IconeParam::Classique, "CLASSIQUE"),
-        (StyleTheme::Papier, IconeParam::Papier, "PAPIER"),
-        (StyleTheme::Hifi, IconeParam::Hifi, "HI-FI"),
-    ];
-    let gap_st = 6.0;
-    let w_st = ((inner.l - 2.0 * gap_st) / 3.0).floor();
-    for (i, (st, ic, lbl)) in styles.into_iter().enumerate() {
-        let wi = if i == 2 {
-            (inner.l - 2.0 * gap_st - 2.0 * w_st).max(60.0)
-        } else {
-            w_st
-        };
-        let zb = Zone::new(inner.x + i as f32 * (w_st + gap_st), cy, wi, 26.0);
-        let actif = reglages.theme_perso.is_none() && reglages.style_theme == st;
-        bouton_icone_sobre(
-            toile, img, rep, theme, zb, ic, lbl, actif, sur(zb), true, 8.4, densite,
-        );
-        geo.boutons_style[i] = (zb, st);
-    }
-    cy += 31.0;
-
-    // Fichiers .binamptheme utilisateur détectés (si présents)
-    if !ui.themes_utilisateur.is_empty() {
-        let mut bx = inner.x;
-        let max_x = inner.droite();
-        for (idx, (_, ft)) in ui.themes_utilisateur.iter().enumerate() {
-            let nom_court = tronquer(&ft.nom, 18);
-            let bw = (nom_court.chars().count() as f32 * 6.5 + 18.0).clamp(64.0, 150.0);
-            if bx + bw > max_x {
-                break;
-            }
-            let zt = Zone::new(bx, cy, bw, 22.0);
-            let actif = reglages
-                .theme_perso
-                .as_ref()
-                .is_some_and(|p| p.nom == ft.nom);
-            bouton_texte(
-                toile, img, rep, theme, zt, &nom_court, actif, sur(zt), false, 8.8, densite,
-            );
-            geo.boutons_themes_perso.push((zt, idx));
-            bx += bw + 6.0;
-        }
-        cy += 27.0;
-    }
-
-    // Importer / Exporter un fichier .binamptheme
-    geo.bouton_importer_theme = Zone::new(inner.x, cy, w_g, 24.0);
-    geo.bouton_exporter_theme = Zone::new(x_d, cy, w_d, 24.0);
+    // Barre d'actions dédiée : Importer + Gérer les thèmes installés (sous-modale)
+    let gap = 8.0;
+    let w_g = ((inner.l - gap) * 0.50).floor();
+    let w_d = (inner.l - gap - w_g).max(90.0);
+    geo.bouton_importer_theme = Zone::new(inner.x, cy, w_g, 26.0);
+    geo.bouton_gerer_themes = Zone::new(inner.x + w_g + gap, cy, w_d, 26.0);
     bouton_icone_sobre(
         toile,
         img,
@@ -705,16 +749,553 @@ fn peindre_onglet_apparence(
         img,
         rep,
         theme,
-        geo.bouton_exporter_theme,
-        IconeParam::Exporter,
-        "EXPORTER CE THÈME",
-        false,
-        sur(geo.bouton_exporter_theme),
+        geo.bouton_gerer_themes,
+        IconeParam::Liste,
+        "GÉRER LES THÈMES…",
+        ui.modale_themes_ouverte,
+        sur(geo.bouton_gerer_themes),
         true,
         8.2,
         densite,
     );
-    cy += 33.0;
+    cy += 34.0;
+
+    // Pied réservé pour la mention Binamp Ardoise
+    let h_pied = 26.0;
+    let z_liste = Zone::new(
+        inner.x,
+        cy,
+        inner.l,
+        (inner.bas() - cy - h_pied - 6.0).max(80.0),
+    );
+    geo.zone_liste_themes = z_liste;
+
+    let h_carte = 54.0;
+    let ecart = 6.0;
+    let total_h = if ui.catalogue_themes.is_empty() {
+        0.0
+    } else {
+        ui.catalogue_themes.len() as f32 * (h_carte + ecart) - ecart
+    };
+    geo.hauteur_totale_themes = total_h;
+    let max_defil = (total_h - z_liste.h).max(0.0);
+    ui.defilement_themes = ui.defilement_themes.clamp(0.0, max_defil);
+
+    img.decouper(Some([z_liste.x, z_liste.y, z_liste.l, z_liste.h]));
+    for (idx, entree) in ui.catalogue_themes.iter().enumerate() {
+        let y_c = z_liste.y + idx as f32 * (h_carte + ecart) - ui.defilement_themes;
+        if y_c + h_carte < z_liste.y - 2.0 || y_c > z_liste.bas() + 2.0 {
+            continue;
+        }
+        let zc = Zone::new(z_liste.x, y_c, z_liste.l, h_carte);
+        let actif = entree.est_actif(reglages);
+        let surv_c = survol.is_some_and(|[px, py]| z_liste.contient(px, py) && zc.contient(px, py));
+        let fond_c = if actif {
+            theme.accent_sombre_fond
+        } else if surv_c {
+            theme.surface_haute
+        } else {
+            theme.surface_ecran
+        };
+        let bord_c = if actif || surv_c {
+            theme.accent
+        } else {
+            theme.bord
+        };
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            zc,
+            fond_c,
+            bord_c,
+            if actif { 1.4 } else { 1.0 },
+            theme.rayon_bouton,
+        );
+
+        // Aperçu miniature 4 pastilles à gauche
+        let z_ap = Zone::new(zc.x + 8.0, zc.y + 9.0, 38.0, 36.0);
+        peindre_apercu_palette_theme(img, rep, theme, z_ap, entree);
+
+        // Texte central : nom + badge + description courte
+        let x_txt = z_ap.droite() + 10.0;
+        let w_etat = 74.0;
+        let max_txt = (zc.droite() - x_txt - w_etat - 14.0).max(80.0);
+        let nom_aff = tronquer(&entree.fichier.nom, (max_txt / 6.8).max(12.0) as usize);
+        texte(
+            toile,
+            img,
+            rep,
+            &nom_aff,
+            &theme.police_sans,
+            11.0,
+            700.0,
+            x_txt,
+            zc.y + 8.0,
+            if actif { theme.accent } else { theme.texte },
+            densite,
+        );
+
+        // Badge d'origine discret sur la même ligne
+        let badge = entree.badge();
+        let x_badge = (x_txt + nom_aff.chars().count() as f32 * 6.4 + 10.0)
+            .min(zc.droite() - w_etat - 96.0)
+            .max(x_txt + 60.0);
+        let z_badge = Zone::new(x_badge, zc.y + 8.0, (badge.chars().count() as f32 * 5.6 + 10.0).min(88.0), 15.0);
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_badge,
+            theme.surface,
+            theme.bord,
+            1.0,
+            theme.rayon_bouton.min(3.0),
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            badge,
+            &theme.police_mono,
+            7.4,
+            700.0,
+            z_badge,
+            theme.texte_secondaire,
+            densite,
+        );
+
+        let desc_brut = if entree.fichier.description.is_empty() {
+            "Thème personnalisé .binamptheme"
+        } else {
+            entree.fichier.description.as_str()
+        };
+        let desc = tronquer(desc_brut, (max_txt / 5.4).max(18.0) as usize);
+        texte(
+            toile,
+            img,
+            rep,
+            &desc,
+            &theme.police_sans,
+            9.2,
+            400.0,
+            x_txt,
+            zc.y + 28.0,
+            theme.texte_secondaire,
+            densite,
+        );
+
+        // Pastille état à droite
+        let z_btn = Zone::new(zc.droite() - w_etat - 8.0, zc.y + 15.0, w_etat, 24.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            z_btn,
+            if actif { "ACTIF" } else { "APPLIQUER" },
+            actif,
+            surv_c,
+            true,
+            8.0,
+            densite,
+        );
+
+        geo.cartes_themes.push((zc, idx));
+    }
+    img.decouper(None);
+
+    // Note discrète sur le futur module créateur Binamp Ardoise
+    let y_pied = inner.bas() - h_pied + 4.0;
+    ligne(img, rep, inner.x, y_pied - 4.0, inner.droite(), y_pied - 4.0, theme.bord, 1.0);
+    texte(
+        toile,
+        img,
+        rep,
+        "Binamp Ardoise (éditeur et exporteur visuel de thèmes) — futur module optionnel à l'installation.",
+        &theme.police_sans,
+        8.8,
+        500.0,
+        inner.x,
+        y_pied + 2.0,
+        theme.texte_discret,
+        densite,
+    );
+}
+
+/// Peint la sous-modale dédiée de gestion des thèmes installés (liste stylisée, import, retrait).
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_modale_gestion_themes(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    ecran: Zone,
+    reglages: &ReglagesBinamp,
+    ui: &mut EtatUiParametres,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieModaleThemes {
+    let mut geo = GeometrieModaleThemes::default();
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+
+    // Voile de fond pour détacher la sous-modale
+    let clair = theme.mode == ModeTheme::Clair;
+    rect(
+        img,
+        rep,
+        ecran,
+        Couleur([0, 0, 0, if clair { 96 } else { 156 }]),
+    );
+
+    let mw = (ecran.l - 48.0).clamp(360.0, 560.0);
+    let mh = (ecran.h - 48.0).clamp(300.0, 470.0);
+    let boite = Zone::new(
+        ecran.x + (ecran.l - mw) * 0.5,
+        ecran.y + (ecran.h - mh) * 0.5,
+        mw,
+        mh,
+    );
+    geo.boite = boite;
+
+    ombre_portee_theme(img, rep, theme, boite);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        boite,
+        theme.surface,
+        theme.accent,
+        1.4,
+        theme.rayon_panneau,
+    );
+
+    let z_ent = Zone::new(boite.x, boite.y, boite.l, 32.0);
+    geo.bouton_fermer = entete_modale(
+        toile,
+        img,
+        rep,
+        theme,
+        z_ent,
+        "05T",
+        "[ GESTION DES THÈMES INSTALLÉS ]",
+        survol,
+        densite,
+    );
+
+    let inner = Zone::new(
+        boite.x + 14.0,
+        z_ent.bas() + 10.0,
+        boite.l - 28.0,
+        boite.bas() - z_ent.bas() - 22.0,
+    );
+    let mut cy = inner.y;
+
+    // Barre supérieure : Importer + Actualiser + compteur
+    let w_imp = 196.0_f32.min(inner.l * 0.52);
+    let w_act = 104.0;
+    geo.bouton_importer = Zone::new(inner.x, cy, w_imp, 26.0);
+    geo.bouton_actualiser = Zone::new(inner.x + w_imp + 8.0, cy, w_act, 26.0);
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_importer,
+        IconeParam::Importer,
+        "IMPORTER UN THÈME",
+        false,
+        sur(geo.bouton_importer),
+        true,
+        8.2,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_actualiser,
+        "ACTUALISER",
+        false,
+        sur(geo.bouton_actualiser),
+        true,
+        8.2,
+        densite,
+    );
+    let nb_tot = ui.catalogue_themes.len();
+    let nb_user = ui
+        .catalogue_themes
+        .iter()
+        .filter(|e| e.source == SourceTheme::Utilisateur)
+        .count();
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("{nb_tot} installés · {nb_user} importé(s)"),
+        &theme.police_mono,
+        8.2,
+        600.0,
+        geo.bouton_actualiser.droite() + 12.0,
+        cy + 7.0,
+        theme.texte_secondaire,
+        densite,
+    );
+    cy += 34.0;
+
+    // Zone liste scrollable
+    let h_pied = 36.0;
+    let z_liste = Zone::new(
+        inner.x,
+        cy,
+        inner.l,
+        (inner.bas() - cy - h_pied - 6.0).max(100.0),
+    );
+    geo.zone_liste = z_liste;
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z_liste,
+        theme.surface_ecran,
+        theme.bord,
+        1.0,
+        theme.rayon_bouton,
+    );
+
+    let pad = 6.0;
+    let z_int = z_liste.retrait(pad);
+    let h_ligne = 58.0;
+    let ecart = 6.0;
+    let total_h = if ui.catalogue_themes.is_empty() {
+        0.0
+    } else {
+        ui.catalogue_themes.len() as f32 * (h_ligne + ecart) - ecart
+    };
+    geo.hauteur_totale = total_h;
+    let max_defil = (total_h - z_int.h).max(0.0);
+    ui.defilement_modale_themes = ui.defilement_modale_themes.clamp(0.0, max_defil);
+
+    img.decouper(Some([z_int.x, z_int.y, z_int.l, z_int.h]));
+    for (idx, entree) in ui.catalogue_themes.iter().enumerate() {
+        let yl = z_int.y + idx as f32 * (h_ligne + ecart) - ui.defilement_modale_themes;
+        if yl + h_ligne < z_int.y - 2.0 || yl > z_int.bas() + 2.0 {
+            continue;
+        }
+        let zl = Zone::new(z_int.x, yl, z_int.l, h_ligne);
+        let actif = entree.est_actif(reglages);
+        let surv_l = survol.is_some_and(|[px, py]| z_int.contient(px, py) && zl.contient(px, py));
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            zl,
+            if actif {
+                theme.accent_sombre_fond
+            } else if surv_l {
+                theme.surface_haute
+            } else {
+                theme.surface
+            },
+            if actif { theme.accent } else { theme.bord },
+            if actif { 1.3 } else { 1.0 },
+            theme.rayon_bouton,
+        );
+
+        let z_ap = Zone::new(zl.x + 8.0, zl.y + 10.0, 40.0, 38.0);
+        peindre_apercu_palette_theme(img, rep, theme, z_ap, entree);
+
+        let peut_ret = entree.peut_retirer();
+        let w_app = 74.0;
+        let w_ret = if peut_ret { 64.0 } else { 0.0 };
+        let w_actions = w_app + if peut_ret { w_ret + 6.0 } else { 0.0 };
+
+        let x_txt = z_ap.droite() + 10.0;
+        let max_txt = (zl.droite() - x_txt - w_actions - 16.0).max(80.0);
+        let titre = format!(
+            "{}  [{}]",
+            tronquer(&entree.fichier.nom, 22),
+            entree.badge()
+        );
+        texte(
+            toile,
+            img,
+            rep,
+            &tronquer(&titre, (max_txt / 5.8).max(16.0) as usize),
+            &theme.police_sans,
+            10.5,
+            700.0,
+            x_txt,
+            zl.y + 8.0,
+            if actif { theme.accent } else { theme.texte },
+            densite,
+        );
+        let auteur = if entree.fichier.auteur.is_empty() {
+            "Auteur inconnu"
+        } else {
+            entree.fichier.auteur.as_str()
+        };
+        let sous_titre = format!(
+            "{} · {}",
+            auteur,
+            if entree.fichier.description.is_empty() {
+                "Thème .binamptheme"
+            } else {
+                entree.fichier.description.as_str()
+            }
+        );
+        texte(
+            toile,
+            img,
+            rep,
+            &tronquer(&sous_titre, (max_txt / 5.2).max(20.0) as usize),
+            &theme.police_sans,
+            9.0,
+            400.0,
+            x_txt,
+            zl.y + 27.0,
+            theme.texte_secondaire,
+            densite,
+        );
+
+        let x_app = zl.droite() - w_actions - 8.0;
+        let z_app = Zone::new(x_app, zl.y + 17.0, w_app, 24.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            z_app,
+            if actif { "ACTIF" } else { "APPLIQUER" },
+            actif,
+            survol.is_some_and(|[px, py]| z_int.contient(px, py) && z_app.contient(px, py)),
+            true,
+            8.0,
+            densite,
+        );
+        geo.lignes_appliquer.push((z_app, idx));
+
+        if peut_ret {
+            let z_ret = Zone::new(z_app.droite() + 6.0, zl.y + 17.0, w_ret, 24.0);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                z_ret,
+                "RETIRER",
+                false,
+                survol.is_some_and(|[px, py]| z_int.contient(px, py) && z_ret.contient(px, py)),
+                true,
+                7.8,
+                densite,
+            );
+            geo.lignes_retirer.push((z_ret, idx));
+        }
+    }
+    img.decouper(None);
+
+    // Pied de modale : Binamp Ardoise + bouton Fermer
+    let y_pied = inner.bas() - 28.0;
+    texte(
+        toile,
+        img,
+        rep,
+        "Binamp Ardoise (éditeur & export de thèmes) — futur module optionnel.",
+        &theme.police_sans,
+        8.8,
+        500.0,
+        inner.x,
+        y_pied + 7.0,
+        theme.texte_discret,
+        densite,
+    );
+    geo.bouton_fermer_bas = Zone::new(inner.droite() - 88.0, y_pied, 88.0, 26.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_fermer_bas,
+        "FERMER",
+        false,
+        sur(geo.bouton_fermer_bas),
+        true,
+        8.4,
+        densite,
+    );
+
+    geo
+}
+
+/* ——— ONGLET 2 : APPARENCE (RÉGLAGES DU THÈME ACTIF, DÉCORATION, VISU) ——— */
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_onglet_apparence(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    inner: Zone,
+    reglages: &ReglagesBinamp,
+    _ui: &EtatUiParametres,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    geo: &mut GeometrieParametres,
+) {
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+    let mut cy = inner.y;
+    let gap = 8.0;
+    let w_g = ((inner.l - gap) * 0.50).floor();
+    let w_d = (inner.l - gap - w_g).max(80.0);
+    let x_d = inner.x + w_g + gap;
+
+    // 1. Rappel discret du thème actif + accès direct à l'onglet dédié Thèmes (zéro doublon)
+    let nom_actif = reglages
+        .theme_perso
+        .as_ref()
+        .map(|p| p.nom.as_str())
+        .unwrap_or_else(|| reglages.style_theme.nom());
+    let z_rappel = Zone::new(inner.x, cy, inner.l, 26.0);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z_rappel,
+        theme.surface_ecran,
+        theme.bord,
+        1.0,
+        theme.rayon_bouton,
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("THÈME ACTIF : {}", tronquer(&nom_actif.to_ascii_uppercase(), 24)),
+        &theme.police_mono,
+        8.6,
+        700.0,
+        z_rappel.x + 8.0,
+        z_rappel.y + 7.0,
+        theme.texte,
+        densite,
+    );
+    geo.bouton_aller_themes = Zone::new(z_rappel.droite() - 126.0, z_rappel.y + 3.0, 122.0, 20.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_aller_themes,
+        "CHANGER DE THÈME →",
+        false,
+        sur(geo.bouton_aller_themes),
+        true,
+        7.6,
+        densite,
+    );
+    cy += 34.0;
 
     // 2. Réglages d'apparence propres au thème actif
     let est_papier = reglages.style_theme == StyleTheme::Papier;

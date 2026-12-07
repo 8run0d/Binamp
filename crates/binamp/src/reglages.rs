@@ -1344,8 +1344,161 @@ pub fn dossier_themes() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("binamp").join("themes"))
 }
 
+/// Origine d'un thème dans le catalogue unifié de Binamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceTheme {
+    Integre(StyleTheme),
+    PackInstalle,
+    Utilisateur,
+}
+
+/// Entrée unique du catalogue des thèmes (intégrés, packs installés et imports utilisateur, sans doublon).
+#[derive(Clone, Debug)]
+pub struct EntreeThemeInstalle {
+    pub source: SourceTheme,
+    pub format_zip: bool,
+    pub chemin: Option<PathBuf>,
+    pub fichier: FichierTheme,
+}
+
+impl EntreeThemeInstalle {
+    /// Indique si cette entrée correspond au thème actuellement actif dans `reglages`.
+    pub fn est_actif(&self, reglages: &ReglagesBinamp) -> bool {
+        match self.source {
+            SourceTheme::Integre(st) => {
+                reglages.theme_perso.is_none() && reglages.style_theme == st
+            }
+            SourceTheme::PackInstalle | SourceTheme::Utilisateur => reglages
+                .theme_perso
+                .as_ref()
+                .is_some_and(|p| p.nom.eq_ignore_ascii_case(&self.fichier.nom)),
+        }
+    }
+
+    pub fn badge(&self) -> &'static str {
+        match (self.source, self.format_zip) {
+            (SourceTheme::Integre(_), _) => "INTÉGRÉ",
+            (SourceTheme::PackInstalle, true) => "PACK · ZIP v3",
+            (SourceTheme::PackInstalle, false) => "PACK",
+            (SourceTheme::Utilisateur, true) => "IMPORTÉ · ZIP v3",
+            (SourceTheme::Utilisateur, false) => "IMPORTÉ",
+        }
+    }
+
+    pub fn peut_retirer(&self) -> bool {
+        self.source == SourceTheme::Utilisateur && self.chemin.is_some()
+    }
+}
+
+/// Retourne le catalogue unifié de tous les thèmes disponibles (intégrés + packs installés +
+/// thèmes importés par l'utilisateur), triés proprement et garantis sans doublon.
+pub fn lister_catalogue_themes() -> Vec<EntreeThemeInstalle> {
+    let mut par_nom: Vec<(String, EntreeThemeInstalle)> = Vec::new();
+    let dir_utilisateur = dossier_themes();
+
+    // 1. Les 3 thèmes intégrés en tête dans leur ordre naturel
+    for st in StyleTheme::TOUS {
+        let f = FichierTheme::depuis_style(st);
+        let clef = f.nom.to_lowercase();
+        par_nom.push((
+            clef,
+            EntreeThemeInstalle {
+                source: SourceTheme::Integre(st),
+                format_zip: false,
+                chemin: None,
+                fichier: f,
+            },
+        ));
+    }
+
+    // 2. Scanner les dossiers (utilisateur d'abord, puis packs installés / dépôt dev)
+    let mut extras_utilisateur = Vec::new();
+    let mut extras_packs = Vec::new();
+    let mut vus_extras = std::collections::HashSet::new();
+
+    for dir in dossiers_packs_categorie("themes") {
+        let est_user = dir_utilisateur.as_ref().is_some_and(|u| u == &dir);
+        let Ok(entrees) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entrees.flatten() {
+            let p = e.path();
+            if !p
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_THEME))
+            {
+                continue;
+            }
+            let Ok(octets) = fs::read(&p) else {
+                continue;
+            };
+            let format_zip = est_archive_zip(&octets);
+            let Ok((f, _)) = FichierTheme::depuis_octets(&octets) else {
+                continue;
+            };
+            let clef = f.nom.to_lowercase();
+
+            // Si un thème correspond déjà à un socle intégré : ne jamais dupliquer !
+            if let Some((_, existant)) = par_nom.iter_mut().find(|(k, _)| k == &clef) {
+                if est_user && existant.source != SourceTheme::Utilisateur {
+                    // Une surcharge explicite dans le dossier utilisateur remplace l'entrée intégrée
+                    *existant = EntreeThemeInstalle {
+                        source: SourceTheme::Utilisateur,
+                        format_zip,
+                        chemin: Some(p),
+                        fichier: f,
+                    };
+                }
+                continue;
+            }
+
+            if !vus_extras.insert(clef) {
+                continue;
+            }
+            let entree = EntreeThemeInstalle {
+                source: if est_user {
+                    SourceTheme::Utilisateur
+                } else {
+                    SourceTheme::PackInstalle
+                },
+                format_zip,
+                chemin: Some(p),
+                fichier: f,
+            };
+            if est_user {
+                extras_utilisateur.push(entree);
+            } else {
+                extras_packs.push(entree);
+            }
+        }
+    }
+
+    extras_packs.sort_by(|a, b| a.fichier.nom.to_lowercase().cmp(&b.fichier.nom.to_lowercase()));
+    extras_utilisateur
+        .sort_by(|a, b| a.fichier.nom.to_lowercase().cmp(&b.fichier.nom.to_lowercase()));
+
+    let mut out: Vec<EntreeThemeInstalle> = par_nom.into_iter().map(|(_, e)| e).collect();
+    out.extend(extras_packs);
+    out.extend(extras_utilisateur);
+    out
+}
+
+/// Retire un thème importé par l'utilisateur (strictement borné au dossier `dossier_themes()`).
+pub fn retirer_theme_utilisateur(chemin: &Path) -> Result<(), String> {
+    let dir = dossier_themes().ok_or_else(|| "Dossier thèmes utilisateur introuvable.".to_string())?;
+    let canon_dir = fs::canonicalize(&dir).unwrap_or(dir);
+    let canon_cible = fs::canonicalize(chemin)
+        .map_err(|e| format!("Fichier thème introuvable : {e}"))?;
+    if !canon_cible.starts_with(&canon_dir) {
+        return Err("Seuls les thèmes importés par l'utilisateur peuvent être retirés.".into());
+    }
+    fs::remove_file(&canon_cible).map_err(|e| format!("Suppression impossible : {e}"))
+}
+
 /// Liste tous les fichiers `.binamptheme` valides (JSON v1/v2 ou paquet ZIP v3) dans le dossier
 /// utilisateur et dans les packs installés.
+#[allow(dead_code)]
 pub fn lister_themes_utilisateur() -> Vec<(PathBuf, FichierTheme)> {
     let mut out: Vec<(PathBuf, FichierTheme)> = Vec::new();
     let mut vus = std::collections::HashSet::new();
@@ -1555,6 +1708,7 @@ pub fn dossier_fx() -> Option<PathBuf> {
 }
 
 /// Liste tous les fichiers `.binampfx` valides (JSON ou paquet ZIP v3) dans le dossier utilisateur et les packs installés.
+#[allow(dead_code)]
 pub fn lister_fx_utilisateur() -> Vec<(PathBuf, FichierFx)> {
     let mut out: Vec<(PathBuf, FichierFx)> = Vec::new();
     let mut vus = std::collections::HashSet::new();
@@ -1700,5 +1854,22 @@ mod tests {
         assert_eq!(r.mode_theme, ModeTheme::Sombre);
         assert_eq!(r.grain_papier, 0.95);
         assert_eq!(r.style_cassette, StyleCassette::FumeeTransparente);
+    }
+
+    #[test]
+    fn catalogue_themes_est_sans_doublon() {
+        let cat = lister_catalogue_themes();
+        assert!(cat.len() >= 3, "au moins les 3 socles intégrés");
+        let mut noms = std::collections::HashSet::new();
+        for e in &cat {
+            let clef = e.fichier.nom.to_lowercase();
+            assert!(
+                noms.insert(clef.clone()),
+                "doublon détecté dans le catalogue des thèmes : {clef}"
+            );
+        }
+        assert!(noms.contains("binamp classique"));
+        assert!(noms.contains("papier"));
+        assert!(noms.contains("hi-fi"));
     }
 }

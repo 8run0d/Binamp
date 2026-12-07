@@ -78,3 +78,11 @@ L'installeur `Binamp-Setup.exe` embarque hors-ligne les quatre catégories offic
 - les quatre catégories sont cochées par défaut ;
 - la case **Installation minimale** décoche les quatre catégories pour n'installer que le lecteur autonome (avec *Binamp Classique* et toutes les fonctions audio, visualisation et FX de base intégrés) ;
 - en ligne de commande : `--minimal`, `--sans-themes`, `--sans-decos`, `--sans-visus`, `--sans-fx`.
+
+## 4. Onglet Thèmes et futur module Binamp Ardoise
+Dans **Paramètres**, un onglet dédié **Thèmes** recense sans doublon les socles intégrés, les packs installés et les thèmes importés par l'utilisateur. Il propose :
+- l'application directe depuis la liste stylisée (avec aperçu palette et origine du pack) ;
+- l'importation d'un fichier `.binamptheme` (JSON ou paquet ZIP v3) ;
+- la sous-modale **Gestion des thèmes installés** (liste stylisée, importation, actualisation, application et retrait des thèmes importés par l'utilisateur).
+
+La création, l'édition visuelle et l'exportation de paquets `.binamptheme` seront assurées par **Binamp Ardoise**, un module complémentaire optionnel proposé à l'installation afin de garder le lecteur principal léger.

@@ -1,8 +1,8 @@
 {
-  "version": 1,
+  "version": 2,
   "nom": "Papier",
   "auteur": "Binamp",
-  "description": "Univers papier Timplanning : velin & toile gaufres par-dessus tout, tres grande rondeur organique, palette 70s et cassette audio realiste a 2 bobines.",
+  "description": "Univers papier coton gaufré, très grande rondeur organique, palette 70s et cassette audio à 2 bobines.",
   "style": "Papier",
   "mode_defaut": "Clair",
   "rayon_panneau": 22.0,
@@ -10,6 +10,24 @@
   "lueur": 0.0,
   "grain_papier": 0.82,
   "style_cassette": "CremeVintage",
+  "modules": {
+    "transport": {
+      "mode": "Standard",
+      "commandes_gauche": ["Precedent", "PlayPause", "Stop", "Suivant"],
+      "commandes_droite": ["Aleatoire", "Repeter", "Infos", "Ouvrir"],
+      "volume_a_gauche": false,
+      "pan_sous_droite": false,
+      "ouvrir_a_droite": false,
+      "ecran_pixel_led": false,
+      "afficher_deco": true
+    },
+    "playlist": "Standard",
+    "egaliseur": "Standard",
+    "compresseur": "Standard",
+    "stereo": "Standard",
+    "tonalite": "Standard",
+    "visualisation": "Standard"
+  },
   "sombre": {
     "fond": "#2E3138",
     "surface": "#202227",
@@ -43,7 +61,7 @@
     { "nom": "Vert Jaquette", "sombre": "#9CDE3D", "clair": "#69A832" },
     { "nom": "Bleu Ardoise", "sombre": "#A3BBF5", "clair": "#45577C" },
     { "nom": "Jaune Soleil", "sombre": "#F9DC29", "clair": "#D4A20A" },
-    { "nom": "Rose Dragee", "sombre": "#FFA2C4", "clair": "#C65C82" },
+    { "nom": "Rose Dragée", "sombre": "#FFA2C4", "clair": "#C65C82" },
     { "nom": "Sarcelle 70s", "sombre": "#4FD1C1", "clair": "#1F8A80" }
   ]
 }
