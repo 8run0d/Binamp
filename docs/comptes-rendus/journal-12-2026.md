@@ -38,9 +38,8 @@ Les entrées les plus récentes sont en tête. La présentation vitrine et l'ét
   des tests GPU via `VERROU_GPU_TEST`), installation Linux en mode release vérifiée, installeur Windows éprouvé
   (`--test-ui`, installation complète 14 packs, exécution `--demo --theme kinetik --capture`, installation `--minimal`),
   branche publique alignée et poussée sur `github/main` (`30222b3`).
+- **Publication** : Release GitHub `v0.2.2` publiée avec `Binamp-Setup.exe` et les notes de version.
 - **À suivre** :
-  - Déplacer le tag distant `v0.2.2` (qui pointe encore sur l'ancien commit de `v0.2.1`) vers `30222b3` et publier la
-    Release GitHub avec `Binamp-Setup.exe`, `SHA256SUMS.txt` et les notes de version.
   - Signature Authenticode Windows (SmartScreen) : une candidature SignPath Foundation exige une compilation complète
     sur GitHub Actions à partir de sources publiques, ce qui suppose la disponibilité publique du moteur graphique
     sous-jacent (`BVue` : `toile`, `hote`), ou le recours à un certificat de signature externe.
