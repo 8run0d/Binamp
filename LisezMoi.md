@@ -35,18 +35,18 @@ Binamp embarque quatre esthétiques radicalement distinctes — et conserve les 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="./docs/medias/theme-kinetik-pop.png" alt="Thème Kinétik Pop Galerie Jour — œil-Play central, constellation diagonale, volume vertical et racks FX polychromes" />
-      <br /><strong>Kinétik · Pop Galerie (Jour)</strong><br /><sub>Primaires franches, œil-Play réactif au curseur, constellation asymétrique et volume vertical en pastilles</sub>
+      <img src="./docs/medias/theme-kinetik-pop.png" alt="Thème Kinétik Pop Galerie Jour — noyau concentrique central, onde 360°, arcs Volume et Pan, VU-mètres isométriques et logos sans conteneur" />
+      <br /><strong>Kinétik · Pop Galerie (Jour)</strong><br /><sub>Décoration au centre, forme d'onde 360° et sliders circulaires Volume/Pan concentriques, VU-mètres Okazz et logos sans boîte</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./docs/medias/theme-kinetik-shibuya.png" alt="Thème Kinétik Néon Shibuya Nuit — couleurs électriques, collage génératif rotatif et potards cubistes" />
-      <br /><strong>Kinétik · Néon Shibuya (Nuit)</strong><br /><sub>Trois sous-palettes dans Apparence (Pop Galerie, Néon Shibuya, Cubiste Gouache) et animations rythmées par l'audio</sub>
+      <img src="./docs/medias/theme-kinetik-shibuya.png" alt="Thème Kinétik Néon Shibuya Nuit — conduits à billes, leviers, cubes isométriques animés et gros logos stylisés" />
+      <br /><strong>Kinétik · Néon Shibuya (Nuit)</strong><br /><sub>Trois sous-palettes dans Apparence (Pop Galerie, Néon Shibuya, Cubiste Gouache) et micro-mécanismes vivants partout</sub>
     </td>
   </tr>
 </table>
 
-- **Placement éclaté façon Picasso, mais utilitaire** : un **grand œil-Play central** (dont l'iris suit le curseur et pulse sur les basses, cerclé d'arcs segmentés rotatifs) entouré en diagonale par des boutons à silhouette propre (`Précédent` et `Suivant` en triangles, `Stop` en carré franc, `Aléatoire` et `Infos` en losanges, `Répéter` en pastille, `Ouvrir` en arche), une **colonne de volume verticale sculpturale** en marge droite et une onde en **pilules polychromes dansantes**.
-- **Réparti sur tous les volets** : chaque panneau et rack FX porte sa couleur signature à contours d'encre nets et ombre portée franche, faders EQ en tubes pilules polychromes, potards cubistes rotatifs, collage génératif manipulable comme un disque et mini-barre légère assortie.
+- **Système concentrique central** : la décoration trône au centre, entourée de la **forme d'onde concentrique 360°** (cliquable/glissable en cercle) puis des **sliders circulaires concentriques Volume (arc gauche) et Pan (arc droit)**, flanqués de **VU-mètres isométriques Okazz** en piles de briques 3D.
+- **Gros logos stylisés sans conteneur & interface grouillante** : `Play/Pause` (œil cubiste qui suit le curseur), `Précédent`/`Suivant` (doubles chevrons bicolores), `Stop` (cube isométrique 3D), `Ouvrir`, `Aléatoire`, `Répéter`, `Infos` ainsi que les boutons des autres vues s'intègrent directement au décor sans boîte lourde, animés par des conduits coudés à billes circulantes, petits leviers oscillants, roues-croix, rails-navettes et cubes isométriques mouvants.
 
 ### Thème *Hi-Fi* : photoréalisme matériel (façade guillochée, écran OLED pixel LED, CRT, BRIK, 1176 & série 500)
 

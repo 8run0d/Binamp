@@ -2,12 +2,9 @@
 //! textures ergonomiques micro-perforées, boutons pleins au survol vif et typographie
 //! embarquée (Hanken Grotesk + chasse fixe).
 
-use crate::kinetik::{
-    couleur_volet_kinetik, encre_contour_kinetik, encre_sur_aplat, ombre_dure_couleur,
-    peindre_carte_kinetik,
-};
+use crate::kinetik::{couleur_volet_kinetik, encre_contour_kinetik, peindre_carte_kinetik};
 use crate::metal::peindre_corps_bouton_hifi;
-use crate::theme::{melanger, BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
+use crate::theme::{BudgetGraphique, ModeTheme, StyleTheme, ThemeBinamp};
 use glam::{Vec2, Vec3};
 use toile::{Boite, Couleur, Disque, Image, Lecture, Melange, StyleTexte, Texture, Toile, Vignette};
 
@@ -748,31 +745,53 @@ pub fn onglet_minimal(
     }
 
     if theme.style == StyleTheme::Kinetik {
+        // Onglet stylisé SANS conteneur : micro-logo géométrique + texte fort + conduit souligné à bille
         let pal = theme.couleurs_kinetik();
         let c_encre = encre_contour_kinetik(theme);
-        let c_ombre = ombre_dure_couleur(theme);
         let col_ong = match libelle {
-            "VISU" => pal[2],
-            "FX" => pal[1],
-            "PLAYLIST" => pal[3],
+            "VISU" | "TONALITÉ" => pal[2],
+            "FX" | "COMPRESSEUR" => pal[1],
+            "PLAYLIST" | "STÉRÉO" => pal[3],
             _ => pal[0],
         };
-        let fond = if actif {
+        let cy = z.y + z.h * 0.5;
+        let ix = z.x + 8.0;
+        let c_ic = if actif || survole { col_ong } else { theme.texte_discret };
+        match libelle {
+            "VISU" => {
+                img.disque(Disque::plein([ix, cy], 4.2, c_encre, rep), Melange::Normal);
+                img.disque(Disque::plein([ix, cy], 2.8, c_ic, rep), Melange::Normal);
+            }
+            "FX" | "COMPRESSEUR" | "EQ" => {
+                img.polygone(
+                    rep,
+                    &[
+                        [ix, cy - 4.4, 0.0],
+                        [ix + 4.4, cy, 0.0],
+                        [ix, cy + 4.4, 0.0],
+                        [ix - 4.4, cy, 0.0],
+                    ],
+                    c_ic,
+                );
+            }
+            "PLAYLIST" => {
+                for k in 0..3 {
+                    let yk = cy - 3.2 + k as f32 * 3.0;
+                    rect(img, rep, Zone::new(ix - 3.6, yk, 7.2 - k as f32 * 1.4, 1.8), c_ic);
+                }
+            }
+            _ => {
+                img.disque(Disque::plein([ix, cy], 3.2, c_ic, rep), Melange::Normal);
+            }
+        }
+        let z_txt = Zone::new(z.x + 15.0, z.y, (z.l - 17.0).max(12.0), z.h);
+        let encre = if survole {
             col_ong
-        } else if survole {
-            melanger(col_ong, theme.surface_haute, 0.35)
-        } else {
-            theme.surface_haute
-        };
-        let encre = if actif || survole {
-            encre_sur_aplat(fond)
-        } else {
+        } else if actif {
             theme.texte
+        } else {
+            theme.texte_secondaire
         };
-        let r = z.h * 0.48;
-        let off = if survole { 1.0 } else { 2.0 };
-        rect_arrondi(img, rep, Zone::new(z.x + off, z.y + off, z.l, z.h), c_ombre, r);
-        cadre_arrondi(img, rep, z, fond, c_encre, 1.8, r);
         texte_centre(
             toile,
             img,
@@ -780,11 +799,20 @@ pub fn onglet_minimal(
             libelle,
             &theme.police_mono,
             9.2,
-            800.0,
-            z,
+            if actif || survole { 800.0 } else { 700.0 },
+            z_txt,
             encre,
             densite,
         );
+        // Conduit souligné sans boîte autour
+        let y_sol = z.bas() - 1.5;
+        if actif || survole {
+            ligne(img, rep, z.x + 4.0, y_sol, z.droite() - 4.0, y_sol, col_ong, 2.6);
+            img.disque(Disque::plein([z.droite() - 4.0, y_sol], 2.6, c_encre, rep), Melange::Normal);
+            img.disque(Disque::plein([z.droite() - 4.0, y_sol], 1.7, col_ong, rep), Melange::Normal);
+        } else {
+            ligne(img, rep, z.x + 8.0, y_sol, z.droite() - 8.0, y_sol, c_encre.alpha(0.18), 1.0);
+        }
         return;
     }
 
@@ -865,28 +893,68 @@ pub fn bouton_texte(
     densite: f32,
 ) {
     if theme.style == StyleTheme::Kinetik {
+        // Bouton SANS CONTENEUR lourd : glyphe pur pour icônes, ou puce géométrique + texte fort + trait souligné
         let pal = theme.couleurs_kinetik();
         let c_encre = encre_contour_kinetik(theme);
-        let c_ombre = ombre_dure_couleur(theme);
-        let fond = if actif {
-            pal[0]
-        } else if survole {
-            pal[1]
-        } else {
-            theme.bouton_fond
-        };
-        let encre = if actif || survole {
-            encre_sur_aplat(fond)
-        } else {
-            theme.texte
-        };
-        let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
-        let off = if survole { 1.0 } else { 2.0 };
-        if z.l >= 24.0 {
-            rect_arrondi(img, rep, Zone::new(z.x + off, z.y + off, z.l, z.h), c_ombre, r);
-        }
-        cadre_arrondi(img, rep, z, fond, c_encre, 1.6, r);
+        let idx = libelle.bytes().fold(0usize, |a, b| a.wrapping_add(b as usize)) % 4;
+        let col = if actif { pal[0] } else { pal[idx] };
         let fam = if mono { &theme.police_mono } else { &theme.police_sans };
+
+        if z.l <= 26.0 {
+            let c_sym = if survole {
+                pal[1]
+            } else if actif {
+                pal[0]
+            } else {
+                theme.texte_secondaire
+            };
+            if survole || actif {
+                let [cx, cy] = z.centre();
+                let r = (z.l.min(z.h) * 0.42).max(6.0);
+                img.disque(Disque::plein([cx, cy], r, c_sym.alpha(0.18), rep), Melange::Normal);
+            }
+            texte_centre(
+                toile,
+                img,
+                rep,
+                libelle,
+                fam,
+                taille_texte + if survole { 0.8 } else { 0.0 },
+                800.0,
+                z,
+                c_sym,
+                densite,
+            );
+            return;
+        }
+
+        // Bouton texte sans boîte : puce géométrique à gauche (si largeur suffisante) + libellé + conduit souligné
+        let cy = z.y + z.h * 0.5;
+        let avec_puce = z.l >= 48.0;
+        let z_txt = if avec_puce {
+            let px = z.x + 7.5;
+            let c_p = if actif || survole { col } else { col.alpha(0.72) };
+            if idx % 2 == 0 {
+                img.disque(Disque::plein([px, cy], 3.0, c_encre, rep), Melange::Normal);
+                img.disque(Disque::plein([px, cy], 2.0, c_p, rep), Melange::Normal);
+            } else {
+                img.polygone(
+                    rep,
+                    &[[px, cy - 3.4, 0.0], [px + 3.4, cy, 0.0], [px, cy + 3.4, 0.0], [px - 3.4, cy, 0.0]],
+                    c_p,
+                );
+            }
+            Zone::new(z.x + 12.0, z.y, (z.l - 14.0).max(12.0), z.h)
+        } else {
+            z
+        };
+        let c_txt = if survole {
+            col
+        } else if actif {
+            theme.texte
+        } else {
+            theme.texte_secondaire
+        };
         texte_centre(
             toile,
             img,
@@ -894,11 +962,20 @@ pub fn bouton_texte(
             libelle,
             fam,
             taille_texte,
-            800.0,
-            z,
-            encre,
+            if actif || survole { 800.0 } else { 700.0 },
+            z_txt,
+            c_txt,
             densite,
         );
+        let y_sol = z.bas() - 1.5;
+        if actif {
+            ligne(img, rep, z.x + 4.0, y_sol, z.droite() - 4.0, y_sol, col, 2.6);
+            img.disque(Disque::plein([z.droite() - 4.0, y_sol], 2.2, col, rep), Melange::Normal);
+        } else if survole {
+            ligne(img, rep, z.x + 4.0, y_sol, z.droite() - 4.0, y_sol, col, 2.0);
+        } else {
+            ligne(img, rep, z.x + 6.0, y_sol, z.droite() - 6.0, y_sol, c_encre.alpha(0.22), 1.0);
+        }
         return;
     }
 
@@ -1009,7 +1086,16 @@ fn bouton_icone_detacher(
     est_detache: bool,
     survole: bool,
 ) {
-    let encre = if theme.style == StyleTheme::Hifi {
+    let encre = if theme.style == StyleTheme::Kinetik {
+        let pal = theme.couleurs_kinetik();
+        if survole {
+            let [cx, cy] = z.centre();
+            img.disque(Disque::plein([cx, cy], (z.l.min(z.h) * 0.44).max(6.0), pal[2].alpha(0.20), rep), Melange::Normal);
+            pal[2]
+        } else {
+            theme.texte_secondaire
+        }
+    } else if theme.style == StyleTheme::Hifi {
         peindre_corps_bouton_hifi(img, rep, theme, z, false, survole, false);
         if survole { theme.accent } else { theme.texte_secondaire }
     } else {
@@ -1081,7 +1167,7 @@ pub fn entete_panneau(
     let s_mas = survol.is_some_and(|[px, py]| z_masquer.contient(px, py));
 
     if theme.style == StyleTheme::Kinetik {
-        // Bandeau coloré franc propre à chaque volet (Visualisation cobalt, FX corail, Playlist solaire/menthe)
+        // En-tête de volet SANS conteneur plein : conduit coloré + forme géométrique signature + titre net
         let c_band = match code {
             "02" => couleur_volet_kinetik(theme, 2),
             "03" => couleur_volet_kinetik(theme, 1),
@@ -1089,22 +1175,28 @@ pub fn entete_panneau(
             _ => couleur_volet_kinetik(theme, 0),
         };
         let c_encre = encre_contour_kinetik(theme);
-        let z_b = Zone::new(z.x + 4.0, z.y + 3.0, (z.l - 8.0).max(20.0), (z.h - 4.0).max(16.0));
-        cadre_arrondi(img, rep, z_b, c_band, c_encre, 1.8, 9.0);
-        let c_txt = encre_sur_aplat(c_band);
+        // Conduit-ligne inférieur bicolore avec pastille-bille
+        let y_sep = z.bas() - 1.0;
+        ligne(img, rep, z.x + 10.0, y_sep, z.droite() - 10.0, y_sep, c_encre.alpha(0.22), 1.4);
+        let l_seg = (z.l * 0.34).clamp(48.0, 180.0);
+        ligne(img, rep, z.x + 10.0, y_sep, z.x + 10.0 + l_seg, y_sep, c_band, 2.8);
+        img.disque(Disque::plein([z.x + 10.0 + l_seg, y_sep], 3.2, c_encre, rep), Melange::Normal);
+        img.disque(Disque::plein([z.x + 10.0 + l_seg, y_sep], 2.0, c_band, rep), Melange::Normal);
+
         // Forme géométrique signature du volet à gauche du titre
-        let px = z_b.x + 12.0;
-        let py = z_b.y + z_b.h * 0.5;
+        let px = z.x + 16.0;
+        let py = z.y + z.h * 0.48;
         if code == "03" {
-            rect_arrondi(img, rep, Zone::new(px - 4.0, py - 4.0, 8.0, 8.0), c_txt, 1.5);
+            cadre_arrondi(img, rep, Zone::new(px - 4.8, py - 4.8, 9.6, 9.6), c_band, c_encre, 1.4, 2.0);
         } else if code == "04" {
             img.polygone(
                 rep,
-                &[[px, py - 4.8, 0.0], [px + 4.8, py, 0.0], [px, py + 4.8, 0.0], [px - 4.8, py, 0.0]],
-                c_txt,
+                &[[px, py - 5.4, 0.0], [px + 5.4, py, 0.0], [px, py + 5.4, 0.0], [px - 5.4, py, 0.0]],
+                c_band,
             );
         } else {
-            img.disque(Disque::plein([px, py], 4.2, c_txt, rep), Melange::Normal);
+            img.disque(Disque::plein([px, py], 5.0, c_encre, rep), Melange::Normal);
+            img.disque(Disque::plein([px, py], 3.5, c_band, rep), Melange::Normal);
         }
         let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
         texte(
@@ -1115,20 +1207,20 @@ pub fn entete_panneau(
             &theme.police_mono,
             10.2,
             800.0,
-            z_b.x + 23.0,
-            z_b.y + (z_b.h - 12.0) * 0.5,
-            c_txt,
+            z.x + 28.0,
+            z.y + (z.h - 13.0) * 0.5,
+            theme.texte,
             densite,
         );
-        let bh_k = (z_b.h - 5.0).clamp(15.0, 20.0);
-        let by_k = z_b.y + (z_b.h - bh_k) * 0.5;
-        let z_mas_k = Zone::new(z_b.droite() - bh_k - 4.0, by_k, bh_k, bh_k);
+        let bh_k = (z.h - 6.0).clamp(16.0, 22.0);
+        let by_k = z.y + (z.h - bh_k) * 0.5;
+        let z_mas_k = Zone::new(z.droite() - bh_k - 6.0, by_k, bh_k, bh_k);
         let z_det_k = Zone::new(z_mas_k.x - bh_k - 4.0, by_k, bh_k, bh_k);
         let s_det_k = survol.is_some_and(|[px, py]| z_det_k.contient(px, py));
         let s_mas_k = survol.is_some_and(|[px, py]| z_mas_k.contient(px, py));
         bouton_icone_detacher(img, rep, theme, z_det_k, est_detache, s_det_k);
         bouton_texte(
-            toile, img, rep, theme, z_mas_k, "×", false, s_mas_k, true, 11.0, densite,
+            toile, img, rep, theme, z_mas_k, "×", false, s_mas_k, true, 12.0, densite,
         );
         return (z_det_k, z_mas_k);
     }

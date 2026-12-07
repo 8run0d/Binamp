@@ -60,6 +60,7 @@ pub use hifi_pbr::{
     largeur_texte_dot_matrix, mettre_a_jour_sprites_hifi, peindre_sprite, peindre_sprite_teinte,
     peindre_texte_dot_matrix, JeuSpritesHifi, SourceJaquette,
 };
+pub use kinetik::AnneauCirculaire;
 pub use lecteur_vertical::{peindre_lecteur_vertical, GeometrieLecteurVertical};
 pub use metal::{
     finaliser_cadre_tele_uhd, mettre_a_jour_textures_metal, peindre_brossage_plaque_hifi,

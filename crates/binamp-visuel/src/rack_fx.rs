@@ -8,8 +8,8 @@
 //!   4. **Tonalité** : note fondamentale instantanée (YIN) + tonalité globale & chromagramme (ébène OLED)
 
 use crate::dessin::{
-    bouton_texte, cadre, cadre_arrondi, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte,
-    texte_centre, Zone,
+    bouton_texte, cadre, cadre_theme, ligne, lueur_rect, rect, rect_theme, texte, texte_centre,
+    Zone,
 };
 use crate::effets::{
     clic_rack_effets, peindre_corps_compresseur, peindre_corps_spatial, CurseurEffetActif,
@@ -19,7 +19,7 @@ use crate::eq::{
     clic_egaliseur, peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
 use crate::hifi_pbr::JeuSpritesHifi;
-use crate::kinetik::{couleur_volet_kinetik, encre_contour_kinetik, encre_sur_aplat};
+use crate::kinetik::{couleur_volet_kinetik, encre_contour_kinetik};
 use crate::metal::{peindre_corps_bouton_hifi, peindre_vis_hifi};
 use crate::theme::{ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp};
 use crate::tonalite::{peindre_corps_tonalite, GeometrieTonalite};
@@ -1221,16 +1221,15 @@ fn peindre_rack_complet(
         couleur_volet_kinetik(theme, idx)
     });
     if let Some(c_band) = kinetik_band {
-        let z_kb = Zone::new(z_ent.x + 3.0, z_ent.y, (z_ent.l - 6.0).max(16.0), h_ent);
-        cadre_arrondi(
-            img,
-            rep,
-            z_kb,
-            if actif { c_band } else { theme.surface_haute },
-            encre_contour_kinetik(theme),
-            1.6,
-            7.0,
-        );
+        // Conduit coloré sans conteneur plein + bille terminale
+        let y_sep = z_ent.bas() - 1.0;
+        let c_encre = encre_contour_kinetik(theme);
+        ligne(img, rep, z_ent.x + 6.0, y_sep, z_ent.droite() - 6.0, y_sep, c_encre.alpha(0.20), 1.2);
+        let l_seg = (z_ent.l * 0.42).clamp(40.0, 150.0);
+        let c_eff = if actif { c_band } else { theme.texte_discret };
+        ligne(img, rep, z_ent.x + 6.0, y_sep, z_ent.x + 6.0 + l_seg, y_sep, c_eff, 2.5);
+        img.disque(Disque::plein([z_ent.x + 6.0 + l_seg, y_sep], 2.8, c_encre, rep), Melange::Normal);
+        img.disque(Disque::plein([z_ent.x + 6.0 + l_seg, y_sep], 1.8, c_eff, rep), Melange::Normal);
     } else if theme.style == StyleTheme::Papier {
         ligne(
             img,
@@ -1326,7 +1325,15 @@ fn peindre_rack_complet(
         (format!("[ {nom_rack} ]"), theme.police_mono.as_str(), 9.0)
     };
     let c_titre_rack = if let Some(c_band) = kinetik_band {
-        if actif { encre_sur_aplat(c_band) } else { theme.texte_secondaire }
+        if actif {
+            if theme.mode == ModeTheme::Clair {
+                crate::theme::melanger(c_band, Couleur([20, 20, 26, 255]), 0.36)
+            } else {
+                c_band
+            }
+        } else {
+            theme.texte_secondaire
+        }
     } else if actif {
         theme.texte
     } else {

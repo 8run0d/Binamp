@@ -15,15 +15,18 @@ use crate::hifi_pbr::{
     largeur_texte_dot_matrix, peindre_sprite_teinte, peindre_texte_dot_matrix, JeuSpritesHifi,
 };
 use crate::kinetik::{
-    encre_contour_kinetik, encre_sur_aplat, peindre_bouton_forme_kinetik, peindre_carte_kinetik,
-    peindre_collage_deco_kinetik, peindre_fond_kinetik, peindre_oeil_play_picasso,
-    peindre_onde_kinetik, peindre_volume_vertical_kinetik, FormeBoutonKinetik,
+    encre_contour_kinetik, encre_sur_aplat, facteur_animation_budget, peindre_carte_kinetik,
+    peindre_collage_deco_kinetik, peindre_conduit_a_billes, peindre_cube_iso, peindre_fond_kinetik,
+    peindre_levier_anime, peindre_logo_commande_kinetik, peindre_navette_okazz,
+    peindre_onde_concentrique_kinetik, peindre_onde_kinetik, peindre_roue_okazz,
+    peindre_slider_circulaire_kinetik, peindre_vumetre_okazz, AnneauCirculaire,
+    LogoCommandeKinetik,
 };
 use crate::lecteur_vertical::peindre_lecteur_vertical;
 use crate::metal::{peindre_corps_bouton_hifi, peindre_ecran_verre_hifi};
 use crate::theme::{
-    melanger, CommandeTransport, DispositionTransport, DispositionTransportPerso, ModeTheme,
-    ModuleSkin, StyleTheme, ThemeBinamp,
+    melanger, BudgetGraphique, CommandeTransport, DispositionTransport, DispositionTransportPerso,
+    ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
 };
 use crate::visu::{
     peindre_barre_navigation, peindre_mini_spectre, peindre_vumetres_verticaux, ModeFormeOnde,
@@ -140,6 +143,12 @@ pub struct GeometrieTransport {
     pub volume_vertical: bool,
     /// Vrai lorsque le contrôle de balance est un potentiomètre rotatif (glisser vertical).
     pub balance_rotatif: bool,
+    /// Contrôle circulaire concentrique de volume (thème Kinétik).
+    pub anneau_volume: Option<AnneauCirculaire>,
+    /// Contrôle circulaire concentrique de balance/pan (thème Kinétik).
+    pub anneau_balance: Option<AnneauCirculaire>,
+    /// Forme d'onde concentrique 360° interactive (thème Kinétik).
+    pub anneau_onde: Option<AnneauCirculaire>,
     pub forme_onde: Zone,
     pub bouton_tags: Zone,
     pub bouton_ouvrir: Zone,
@@ -929,22 +938,22 @@ pub fn peindre_barre_legere(
         };
         cx = z_micro_d.droite() + 8.0;
         let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
-        geo.precedent = Zone::new(cx, by + 2.0, 24.0, bh - 4.0);
-        cx += 32.0;
-        let r_play = (bh * 0.46).clamp(11.0, 14.5);
+        geo.precedent = Zone::new(cx, by + 2.0, 26.0, bh - 4.0);
+        cx += 30.0;
+        let r_play = (bh * 0.50).clamp(12.0, 16.0);
         let p_cx = cx + r_play + 4.0;
         let p_cy = z.y + z.h * 0.5;
-        geo.lecture = Zone::new(p_cx - r_play, p_cy - r_play, r_play * 2.0, r_play * 2.0);
-        cx = geo.lecture.droite() + 10.0;
+        geo.lecture = Zone::new(p_cx - r_play - 2.0, p_cy - r_play, (r_play + 2.0) * 2.0, r_play * 2.0);
+        cx = geo.lecture.droite() + 8.0;
         geo.stop = Zone::new(cx, by + 2.0, 24.0, bh - 4.0);
         cx += 28.0;
-        geo.suivant = Zone::new(cx, by + 2.0, 24.0, bh - 4.0);
+        geo.suivant = Zone::new(cx, by + 2.0, 26.0, bh - 4.0);
         cx += 30.0;
 
-        peindre_bouton_forme_kinetik(toile, img, rep, theme, geo.precedent, FormeBoutonKinetik::TriangleGauche, pal[2], "", false, sur(geo.precedent), d.temps_anim, densite);
-        peindre_oeil_play_picasso(img, rep, theme, [p_cx, p_cy], r_play, d.etat == EtatLecture::EnLecture, sur(geo.lecture), survol, d.temps_anim, trame);
-        peindre_bouton_forme_kinetik(toile, img, rep, theme, geo.stop, FormeBoutonKinetik::CarreFranc, pal[1], "", false, sur(geo.stop), d.temps_anim, densite);
-        peindre_bouton_forme_kinetik(toile, img, rep, theme, geo.suivant, FormeBoutonKinetik::TriangleDroite, pal[3], "", false, sur(geo.suivant), d.temps_anim, densite);
+        peindre_logo_commande_kinetik(toile, img, rep, theme, geo.precedent, LogoCommandeKinetik::Precedent, false, sur(geo.precedent), survol, d.temps_anim, trame, None, densite);
+        peindre_logo_commande_kinetik(toile, img, rep, theme, geo.lecture, LogoCommandeKinetik::PlayPause, d.etat == EtatLecture::EnLecture, sur(geo.lecture), survol, d.temps_anim, trame, None, densite);
+        peindre_logo_commande_kinetik(toile, img, rep, theme, geo.stop, LogoCommandeKinetik::Stop, false, sur(geo.stop), survol, d.temps_anim, trame, None, densite);
+        peindre_logo_commande_kinetik(toile, img, rep, theme, geo.suivant, LogoCommandeKinetik::Suivant, false, sur(geo.suivant), survol, d.temps_anim, trame, None, densite);
 
         let w_droite = 148.0;
         let z_info = Zone::new(cx, z.y + 5.0, (z.droite() - w_droite - cx - 8.0).max(60.0), z.h - 10.0);
@@ -979,15 +988,18 @@ pub fn peindre_barre_legere(
         );
 
         let x_d = z.droite() - w_droite;
-        geo.barre_volume = Zone::new(x_d, by + 4.0, 70.0, bh - 8.0);
-        cadre_arrondi(img, rep, geo.barre_volume, theme.surface_haute, encre_contour_kinetik(theme), 1.5, 8.0);
+        geo.barre_volume = Zone::new(x_d, by + 5.0, 68.0, bh - 10.0);
         let v_eff = if d.muet { 0.0 } else { d.volume.clamp(0.0, 1.0) };
-        if v_eff > 0.02 {
-            let zv_i = geo.barre_volume.retrait(2.0);
-            rect_arrondi(img, rep, Zone::new(zv_i.x, zv_i.y, zv_i.l * v_eff, zv_i.h), pal[2], 6.0);
+        let cy_v = geo.barre_volume.y + geo.barre_volume.h * 0.5;
+        ligne(img, rep, geo.barre_volume.x + 2.0, cy_v, geo.barre_volume.droite() - 2.0, cy_v, encre_contour_kinetik(theme).alpha(0.35), 4.0);
+        if v_eff > 0.01 {
+            ligne(img, rep, geo.barre_volume.x + 2.0, cy_v, geo.barre_volume.x + 2.0 + (geo.barre_volume.l - 4.0) * v_eff, cy_v, pal[2], 4.5);
         }
+        let vx = geo.barre_volume.x + 2.0 + (geo.barre_volume.l - 4.0) * v_eff;
+        img.disque(toile::Disque::plein([vx, cy_v], 5.6, encre_contour_kinetik(theme), rep), toile::Melange::Normal);
+        img.disque(toile::Disque::plein([vx, cy_v], 4.0, pal[0], rep), toile::Melange::Normal);
         geo.bouton_complet = Zone::new(x_d + 76.0, by + 2.0, 64.0, bh - 4.0);
-        peindre_bouton_forme_kinetik(toile, img, rep, theme, geo.bouton_complet, FormeBoutonKinetik::Arche, pal[0], "COMPLET", false, sur(geo.bouton_complet), d.temps_anim, densite);
+        bouton_texte(toile, img, rep, theme, geo.bouton_complet, "COMPLET", true, sur(geo.bouton_complet), true, 8.6, densite);
         return geo;
     }
 
@@ -3163,11 +3175,15 @@ fn peindre_afficheur_oled_marantz(
     }
 }
 
-/// Peint le panneau Transport du thème **Kinétik** (Okazz × Picasso utilitaire) :
-/// - Collage génératif interactif à gauche (ou Cassette / Lecteur vertical / Image fixe ; réalloué si Aucune / Full Thème)
-/// - Colonne de **Volume vertical sculptural** en marge droite (pastilles en quinconce + bouton Muet)
-/// - Au centre haut : cartouche asymétrique Titre/Artiste/Minutage + barre d'onde en pilules polychromes dansantes
-/// - Au centre bas : **Constellation Picasso** en diagonale autour d'un **grand Œil-Play central** réactif au curseur et au beat.
+/// Peint le panneau Transport du thème **Kinétik** (Okazz × cubisme utilitaire) :
+/// - **Noyau concentrique AU CENTRE** : décoration centrée (collage Okazz rotatif / cassette / lecteur vertical /
+///   image fixe) entourée de la **forme d'onde concentrique 360°** puis des **sliders circulaires concentriques
+///   Volume (arc gauche) et Pan (arc droit)**.
+/// - **Flancs extrêmes gauche & droite** : **VU-mètres isométriques Okazz** (briques 3D rebondissantes).
+/// - **Gros logos stylisés SANS conteneur** intégrés au décor (`Play/Pause`, `Précédent`, `Suivant`, `Stop`,
+///   `Ouvrir`, `Aléatoire`, `Répéter`, `Infos`, `Muet`).
+/// - **Interface grouillante de petits détails vivants** : conduits coudés à billes circulantes, petits leviers
+///   oscillants, cubes isométriques 3D animés, roues-croix tournantes et rails-navettes.
 #[allow(clippy::too_many_arguments)]
 fn peindre_transport_kinetik(
     toile: &mut Toile,
@@ -3190,9 +3206,10 @@ fn peindre_transport_kinetik(
     let pal = theme.couleurs_kinetik();
     let c_encre = encre_contour_kinetik(theme);
     let en_lecture = d.etat == EtatLecture::EnLecture;
+    let k_anim = facteur_animation_budget(theme.budget);
     let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
 
-    // Fond du panneau Transport : carte Kinétik (avec jaquette en FullTheme si active) + géométrie Okazz discrète
+    // 1. Fond de façade Kinétik + géométrie d'atelier Okazz
     peindre_carte_kinetik(
         img,
         rep,
@@ -3209,195 +3226,492 @@ fn peindre_transport_kinetik(
     peindre_fond_kinetik(img, rep, theme, z, d.temps_anim, trame, en_lecture);
 
     let tout = z.retrait(10.0);
-    if tout.l < 220.0 || tout.h < 110.0 {
+    if tout.l < 240.0 || tout.h < 120.0 {
         return geo;
     }
 
-    // 1. Marge droite réservée au VOLUME VERTICAL SCULPTURAL (totem de pastilles)
-    let w_vol = if tout.l >= 460.0 { 48.0 } else { 40.0 };
-    let z_vol_bloc = Zone::new(tout.droite() - w_vol, tout.y, w_vol, tout.h);
-    let (z_vol_col, z_muet) = peindre_volume_vertical_kinetik(
+    // 2. Géométrie du SYSTÈME CONCENTRIQUE CENTRAL
+    let w_vu = if tout.l >= 560.0 { 26.0 } else { 0.0 };
+    let z_utile = Zone::new(tout.x + w_vu + if w_vu > 0.0 { 6.0 } else { 0.0 }, tout.y, (tout.l - 2.0 * (w_vu + if w_vu > 0.0 { 6.0 } else { 0.0 })).max(200.0), tout.h);
+
+    let cx_c = z_utile.x + z_utile.l * 0.5;
+    let cy_c = z_utile.y + z_utile.h * 0.51;
+    let r_tot = (z_utile.h * 0.455).min(z_utile.l * 0.22).clamp(62.0, 96.0);
+    let r_deco = r_tot * 0.44;
+    let r_onde_int = r_tot * 0.48;
+    let r_onde_ext = r_tot * 0.74;
+    let r_ctl_int = r_tot * 0.80;
+    let r_ctl_ext = r_tot * 0.98;
+
+    // 3. MICRO-MÉCANISMES GROUILLANTS OKAZZ EN ARRIÈRE-PLAN (conduits à billes, leviers, roues, cubes iso, navettes)
+    let x_aile_g_fin = (cx_c - r_tot - 14.0).max(z_utile.x + 70.0);
+    let x_aile_d_deb = (cx_c + r_tot + 14.0).min(z_utile.droite() - 70.0);
+    let w_aile_g = (x_aile_g_fin - z_utile.x).max(40.0);
+    let w_aile_d = (z_utile.droite() - x_aile_d_deb).max(40.0);
+    let vit_bille = if en_lecture { 0.36 } else { 0.14 } * k_anim;
+
+    // Conduits coudés à billes reliant les deux ailes au système concentrique central
+    peindre_conduit_a_billes(
+        img,
+        rep,
+        theme,
+        &[
+            [z_utile.x + 8.0, z_utile.y + 42.0],
+            [z_utile.x + w_aile_g * 0.52, z_utile.y + 42.0],
+            [z_utile.x + w_aile_g * 0.68, cy_c - r_tot * 0.58],
+            [cx_c - r_tot * 0.84, cy_c - r_tot * 0.58],
+        ],
+        if theme.budget == BudgetGraphique::Sobre { 1 } else { 2 },
+        vit_bille,
+        d.temps_anim,
+        0.0,
+        pal[0],
+    );
+    peindre_conduit_a_billes(
+        img,
+        rep,
+        theme,
+        &[
+            [cx_c + r_tot * 0.84, cy_c - r_tot * 0.54],
+            [x_aile_d_deb + w_aile_d * 0.34, cy_c - r_tot * 0.54],
+            [x_aile_d_deb + w_aile_d * 0.50, z_utile.y + 42.0],
+            [z_utile.droite() - 8.0, z_utile.y + 42.0],
+        ],
+        if theme.budget == BudgetGraphique::Sobre { 1 } else { 2 },
+        vit_bille * 1.15,
+        d.temps_anim,
+        0.42,
+        pal[3],
+    );
+    peindre_conduit_a_billes(
+        img,
+        rep,
+        theme,
+        &[
+            [z_utile.x + 12.0, z_utile.bas() - 14.0],
+            [x_aile_g_fin - 22.0, z_utile.bas() - 14.0],
+            [cx_c - r_tot * 0.62, cy_c + r_tot * 0.78],
+        ],
+        1,
+        vit_bille * 0.9,
+        d.temps_anim,
+        0.25,
+        pal[2],
+    );
+    peindre_conduit_a_billes(
+        img,
+        rep,
+        theme,
+        &[
+            [cx_c + r_tot * 0.62, cy_c + r_tot * 0.78],
+            [x_aile_d_deb + 22.0, z_utile.bas() - 14.0],
+            [z_utile.droite() - 12.0, z_utile.bas() - 14.0],
+        ],
+        1,
+        vit_bille * 1.05,
+        d.temps_anim,
+        0.67,
+        pal[1],
+    );
+
+    // Petits leviers oscillants, roues-croix, cubes isométriques mouvants et rails-navettes
+    if w_aile_g >= 115.0 {
+        peindre_levier_anime(
+            img,
+            rep,
+            theme,
+            [z_utile.x + 22.0, z_utile.bas() - 26.0],
+            18.0,
+            -std::f32::consts::FRAC_PI_2 + 0.35,
+            0.48,
+            d.temps_anim,
+            0.2,
+            pal[1],
+        );
+        peindre_roue_okazz(
+            img,
+            rep,
+            theme,
+            [x_aile_g_fin - 14.0, z_utile.y + 18.0],
+            10.5,
+            d.temps_anim * if en_lecture { 1.4 } else { 0.4 } * k_anim,
+            pal[2],
+        );
+        let dy_iso = (d.temps_anim * 2.3 * k_anim).sin() * 3.5;
+        peindre_cube_iso(
+            img,
+            rep,
+            theme,
+            [z_utile.x + 18.0, cy_c - 6.0 + dy_iso],
+            9.5,
+            9.5,
+            pal[0],
+            melanger(pal[0], Couleur([14, 14, 20, 255]), 0.25),
+            pal[3],
+        );
+    }
+    if w_aile_d >= 115.0 {
+        peindre_levier_anime(
+            img,
+            rep,
+            theme,
+            [z_utile.droite() - 22.0, z_utile.bas() - 26.0],
+            18.0,
+            -std::f32::consts::FRAC_PI_2 - 0.35,
+            0.48,
+            d.temps_anim,
+            1.7,
+            pal[3],
+        );
+        peindre_roue_okazz(
+            img,
+            rep,
+            theme,
+            [x_aile_d_deb + 14.0, z_utile.y + 18.0],
+            10.5,
+            -d.temps_anim * if en_lecture { 1.25 } else { 0.35 } * k_anim,
+            pal[0],
+        );
+        // Pile de deux petits cubes isométriques respirants en bordure droite
+        let dy1 = (d.temps_anim * 2.5 * k_anim + 0.8).sin() * 3.0;
+        let dy2 = (d.temps_anim * 2.5 * k_anim + 2.1).sin() * 3.0;
+        peindre_cube_iso(
+            img,
+            rep,
+            theme,
+            [z_utile.droite() - 18.0, cy_c + 10.0 + dy1],
+            9.0,
+            8.0,
+            pal[2],
+            melanger(pal[2], Couleur([14, 14, 20, 255]), 0.28),
+            pal[0],
+        );
+        peindre_cube_iso(
+            img,
+            rep,
+            theme,
+            [z_utile.droite() - 18.0, cy_c - 7.0 + dy2],
+            7.5,
+            7.0,
+            pal[1],
+            melanger(pal[1], Couleur([14, 14, 20, 255]), 0.28),
+            pal[3],
+        );
+        // Petit rail-navette sous le minutage
+        peindre_navette_okazz(
+            img,
+            rep,
+            theme,
+            [x_aile_d_deb + 30.0, z_utile.y + 52.0],
+            [z_utile.droite() - 16.0, z_utile.y + 52.0],
+            d.temps_anim,
+            0.5,
+            pal[2],
+        );
+    }
+
+    // 4. VU-MÈTRES ISOMÉTRIQUES OKAZZ sur les flancs gauche & droite
+    if w_vu > 0.0 {
+        let z_vu_g = Zone::new(tout.x, tout.y + 4.0, w_vu, tout.h - 8.0);
+        let z_vu_d = Zone::new(tout.droite() - w_vu, tout.y + 4.0, w_vu, tout.h - 8.0);
+        peindre_vumetre_okazz(img, rep, theme, z_vu_g, trame.rms_g, &trame.bandes, d.temps_anim, en_lecture, false);
+        peindre_vumetre_okazz(img, rep, theme, z_vu_d, trame.rms_d, &trame.bandes, d.temps_anim, en_lecture, true);
+    }
+
+    // 5. ANNEAU 1 — FORME D'ONDE CONCENTRIQUE 360° autour du centre
+    let prog = if d.duree_sec > 0.01 {
+        (d.position_sec / d.duree_sec).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    let a_onde = peindre_onde_concentrique_kinetik(
+        img,
+        rep,
+        theme,
+        [cx_c, cy_c],
+        r_onde_int,
+        r_onde_ext,
+        &forme.pics,
+        trame,
+        prog,
+        en_lecture,
+        survol,
+        d.temps_anim,
+    );
+    geo.anneau_onde = Some(a_onde);
+    geo.forme_onde = Zone::new(cx_c - r_onde_ext, cy_c - r_onde_ext, r_onde_ext * 2.0, r_onde_ext * 2.0);
+
+    // 6. ANNEAU 2 — SLIDERS CIRCULAIRES CONCENTRIQUES VOLUME (gauche) & PAN (droit)
+    let a_vol = AnneauCirculaire {
+        centre: [cx_c, cy_c],
+        rayon_int: r_ctl_int,
+        rayon_ext: r_ctl_ext,
+        angle_debut: 128.0_f32.to_radians(),
+        angle_span: 104.0_f32.to_radians(),
+    };
+    let vol_eff = if d.muet { 0.0 } else { d.volume.clamp(0.0, 1.0) };
+    let vol_lbl = if d.muet {
+        "MUET".to_string()
+    } else {
+        format!("{}%", (vol_eff * 100.0).round() as u32)
+    };
+    peindre_slider_circulaire_kinetik(
         toile,
         img,
         rep,
         theme,
-        z_vol_bloc,
-        d.volume,
-        d.muet,
+        a_vol,
+        vol_eff,
+        false,
+        "VOL",
+        &vol_lbl,
+        pal[0],
+        !d.muet,
         survol,
-        d.temps_anim,
-        trame,
-        en_lecture,
         densite,
     );
-    geo.barre_volume = z_vol_col;
-    geo.volume_vertical = true;
-    geo.muet = z_muet;
+    geo.anneau_volume = Some(a_vol);
+    geo.barre_volume = Zone::new(cx_c - r_ctl_ext, cy_c - r_ctl_ext, r_ctl_ext, r_ctl_ext * 2.0);
 
-    let zone_hors_vol = Zone::new(tout.x, tout.y, (z_vol_bloc.x - tout.x - 10.0).max(120.0), tout.h);
-
-    // 2. Décoration à gauche (Collage génératif Okazz par défaut, ou autre déco choisie)
-    let inner = if zone_hors_vol.l >= 340.0 && d.decoration.occupe_emplacement_corps() {
-        match d.decoration {
-            TypeDecoration::Aucune | TypeDecoration::FullTheme => zone_hors_vol,
-            TypeDecoration::ImageFixe => {
-                let cote = (zone_hors_vol.h - 4.0).clamp(96.0, 158.0);
-                let z_img = Zone::new(
-                    zone_hors_vol.x,
-                    zone_hors_vol.y + (zone_hors_vol.h - cote) * 0.5,
-                    cote,
-                    cote,
-                );
-                peindre_carte_kinetik(img, rep, theme, z_img, theme.surface_haute, 14.0, 3.5);
-                peindre_image_fixe_corps(
-                    toile,
-                    img,
-                    rep,
-                    theme,
-                    z_img.retrait(3.0),
-                    d.options_disque.texture_jaquette,
-                    d.pochette_oled,
-                    sur(z_img),
-                    densite,
-                );
-                geo.zone_cassette = z_img;
-                Zone::new(
-                    z_img.droite() + 12.0,
-                    zone_hors_vol.y,
-                    (zone_hors_vol.droite() - z_img.droite() - 12.0).max(120.0),
-                    zone_hors_vol.h,
-                )
-            }
-            TypeDecoration::Cassette => {
-                let l_cas = (zone_hors_vol.h * 1.38).clamp(158.0, 210.0).min(zone_hors_vol.l * 0.40);
-                let h_cas = (l_cas / 1.54).min(zone_hors_vol.h);
-                let z_cas = Zone::new(
-                    zone_hors_vol.x,
-                    zone_hors_vol.y + (zone_hors_vol.h - h_cas) * 0.5,
-                    l_cas,
-                    h_cas,
-                );
-                let prog = if d.duree_sec > 0.01 {
-                    (d.position_sec / d.duree_sec).clamp(0.0, 1.0) as f32
-                } else {
-                    0.35
-                };
-                let badge = if !d.infos.codec.is_empty() {
-                    d.infos.codec.as_str()
-                } else {
-                    "C-90"
-                };
-                let g_cas = peindre_cassette(
-                    toile,
-                    img,
-                    rep,
-                    theme,
-                    z_cas,
-                    disque,
-                    d.style_cassette,
-                    prog,
-                    d.titre,
-                    d.artiste,
-                    badge,
-                    d.options_disque.texture_jaquette,
-                    d.palette_deco,
-                    survol,
-                    densite,
-                );
-                geo.disque = g_cas.bobine_gauche;
-                geo.disque_secondaire = Some(g_cas.bobine_droite);
-                geo.zone_cassette = g_cas.boite;
-                Zone::new(
-                    z_cas.droite() + 12.0,
-                    zone_hors_vol.y,
-                    (zone_hors_vol.droite() - z_cas.droite() - 12.0).max(120.0),
-                    zone_hors_vol.h,
-                )
-            }
-            TypeDecoration::LecteurVertical => {
-                let cote = (zone_hors_vol.h - 2.0).clamp(108.0, 166.0);
-                let z_lv = Zone::new(
-                    zone_hors_vol.x,
-                    zone_hors_vol.y + (zone_hors_vol.h - cote) * 0.5,
-                    cote,
-                    cote,
-                );
-                let g_lv = peindre_lecteur_vertical(
-                    toile,
-                    img,
-                    rep,
-                    ecran_mat,
-                    theme,
-                    z_lv,
-                    disque,
-                    d.style_lecteur_vertical,
-                    &d.options_disque,
-                    d.palette_deco,
-                    en_lecture,
-                    survol,
-                    densite,
-                );
-                geo.disque = g_lv.disque;
-                geo.zone_cassette = g_lv.boite;
-                Zone::new(
-                    z_lv.droite() + 12.0,
-                    zone_hors_vol.y,
-                    (zone_hors_vol.droite() - z_lv.droite() - 12.0).max(120.0),
-                    zone_hors_vol.h,
-                )
-            }
-            TypeDecoration::Disque => {
-                // Collage génératif Okazz × Picasso interactif (manipulable comme un disque)
-                let cote = (zone_hors_vol.h - 2.0).clamp(108.0, 164.0).min(zone_hors_vol.l * 0.34);
-                let z_col = Zone::new(
-                    zone_hors_vol.x,
-                    zone_hors_vol.y + (zone_hors_vol.h - cote) * 0.5,
-                    cote,
-                    cote,
-                );
-                peindre_collage_deco_kinetik(
-                    img,
-                    rep,
-                    theme,
-                    z_col,
-                    disque.angle_rad,
-                    d.options_disque.texture_pochette,
-                    trame,
-                    en_lecture,
-                    sur(z_col),
-                    d.temps_anim,
-                );
-                geo.disque = GeometrieDisque {
-                    centre: [z_col.x + z_col.l * 0.5, z_col.y + z_col.h * 0.5],
-                    rayon: cote * 0.44,
-                };
-                geo.zone_cassette = z_col;
-                Zone::new(
-                    z_col.droite() + 12.0,
-                    zone_hors_vol.y,
-                    (zone_hors_vol.droite() - z_col.droite() - 12.0).max(120.0),
-                    zone_hors_vol.h,
-                )
-            }
-        }
-    } else {
-        zone_hors_vol
+    let a_pan = AnneauCirculaire {
+        centre: [cx_c, cy_c],
+        rayon_int: r_ctl_int,
+        rayon_ext: r_ctl_ext,
+        angle_debut: 52.0_f32.to_radians(),
+        angle_span: -104.0_f32.to_radians(),
     };
-
-    // 3. Bloc supérieur : Cartouche titre/minutage + barre d'onde en pilules polychromes
-    let h_cartouche = 42.0;
-    let z_cartouche = Zone::new(inner.x, inner.y, inner.l, h_cartouche);
-    peindre_carte_kinetik(img, rep, theme, z_cartouche, theme.surface_haute, 12.0, 2.5);
-    // Pastille de statut colorée sur le bord gauche du cartouche
-    rect_arrondi(
+    let pan_norm = ((d.balance + 1.0) * 0.5).clamp(0.0, 1.0);
+    let pan_lbl = if d.balance.abs() < 0.03 {
+        "C".to_string()
+    } else if d.balance < 0.0 {
+        format!("L{}", (-d.balance * 100.0).round() as u32)
+    } else {
+        format!("R{}", (d.balance * 100.0).round() as u32)
+    };
+    peindre_slider_circulaire_kinetik(
+        toile,
         img,
         rep,
-        Zone::new(z_cartouche.x + 6.0, z_cartouche.y + 7.0, 6.0, h_cartouche - 14.0),
-        if en_lecture { pal[0] } else { pal[2] },
-        3.0,
+        theme,
+        a_pan,
+        pan_norm,
+        true,
+        "PAN",
+        &pan_lbl,
+        pal[3],
+        true,
+        survol,
+        densite,
+    );
+    geo.anneau_balance = Some(a_pan);
+    geo.barre_balance = Zone::new(cx_c, cy_c - r_ctl_ext, r_ctl_ext, r_ctl_ext * 2.0);
+
+    // 7. DÉCORATION AU CENTRE EXACT DU SYSTÈME CONCENTRIQUE
+    let z_noyau = Zone::new(cx_c - r_deco, cy_c - r_deco, r_deco * 2.0, r_deco * 2.0);
+    geo.zone_cassette = z_noyau;
+    match d.decoration {
+        TypeDecoration::Disque => {
+            peindre_collage_deco_kinetik(
+                img,
+                rep,
+                theme,
+                z_noyau,
+                disque.angle_rad,
+                d.options_disque.texture_pochette,
+                trame,
+                en_lecture,
+                sur(z_noyau),
+                d.temps_anim,
+            );
+            geo.disque = GeometrieDisque {
+                centre: [cx_c, cy_c],
+                rayon: r_deco,
+            };
+        }
+        TypeDecoration::ImageFixe => {
+            peindre_image_fixe_corps(
+                toile,
+                img,
+                rep,
+                theme,
+                z_noyau.retrait(2.0),
+                d.options_disque.texture_jaquette,
+                d.pochette_oled,
+                sur(z_noyau),
+                densite,
+            );
+        }
+        TypeDecoration::Cassette => {
+            let w_cas = (r_deco * 2.05).max(74.0);
+            let h_cas = (w_cas / 1.56).min(r_deco * 1.55);
+            let z_cas = Zone::new(cx_c - w_cas * 0.5, cy_c - h_cas * 0.5, w_cas, h_cas);
+            let badge = if !d.infos.codec.is_empty() { d.infos.codec.as_str() } else { "C-90" };
+            let gc = peindre_cassette(
+                toile,
+                img,
+                rep,
+                theme,
+                z_cas,
+                disque,
+                d.style_cassette,
+                prog,
+                d.titre,
+                d.artiste,
+                badge,
+                d.options_disque.texture_jaquette,
+                d.palette_deco,
+                survol,
+                densite,
+            );
+            geo.zone_cassette = gc.boite;
+            geo.disque = gc.bobine_gauche;
+            geo.disque_secondaire = Some(gc.bobine_droite);
+        }
+        TypeDecoration::LecteurVertical => {
+            let gl = peindre_lecteur_vertical(
+                toile,
+                img,
+                rep,
+                ecran_mat,
+                theme,
+                z_noyau,
+                disque,
+                d.style_lecteur_vertical,
+                &d.options_disque,
+                d.palette_deco,
+                en_lecture,
+                survol,
+                densite,
+            );
+            geo.zone_cassette = gl.boite;
+            geo.disque = gl.disque;
+        }
+        TypeDecoration::Aucune | TypeDecoration::FullTheme => {
+            // Cœur cinétique minimaliste pulsant lorsque aucune platine dédiée n'est affichée
+            let pulse = 1.0 + if en_lecture { trame.rms_g.max(trame.rms_d) * 0.14 * k_anim } else { 0.0 };
+            let r_hub = r_deco * 0.52 * pulse;
+            img.disque(toile::Disque::plein([cx_c, cy_c], r_hub + 2.0, c_encre, rep), toile::Melange::Normal);
+            img.disque(toile::Disque::plein([cx_c, cy_c], r_hub, pal[2], rep), toile::Melange::Normal);
+            peindre_cube_iso(
+                img,
+                rep,
+                theme,
+                [cx_c, cy_c + (d.temps_anim * 2.2 * k_anim).sin() * 2.5],
+                r_hub * 0.56,
+                r_hub * 0.52,
+                pal[0],
+                pal[1],
+                pal[3],
+            );
+        }
+    }
+
+    // 8. AILE GAUCHE — Titre sans cadre + GROS LOGOS SANS CONTENEUR (Play/Pause, Précédent, Aléatoire, Répéter, Muet)
+    let w_titre = (x_aile_g_fin - z_utile.x - 10.0).max(60.0);
+    geo.zone_titre = Zone::new(z_utile.x + 4.0, z_utile.y + 2.0, w_titre, 36.0);
+    let titre_aff = if d.titre.is_empty() { "Aucune piste" } else { d.titre };
+    texte(
+        toile,
+        img,
+        rep,
+        &tronquer(titre_aff, ((w_titre / 8.0) as usize).max(10)),
+        &theme.police_sans,
+        14.5,
+        800.0,
+        geo.zone_titre.x,
+        geo.zone_titre.y + 1.0,
+        if sur(geo.zone_titre) { pal[1] } else { theme.texte },
+        densite,
+    );
+    let sous_titre = if !d.artiste.is_empty() {
+        d.artiste.to_string()
+    } else {
+        "KINÉTIK".to_string()
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        &tronquer(&sous_titre, ((w_titre / 6.2) as usize).max(10)),
+        &theme.police_mono,
+        9.4,
+        700.0,
+        geo.zone_titre.x,
+        geo.zone_titre.y + 20.0,
+        theme.texte_secondaire,
+        densite,
     );
 
-    // Minutage à droite du cartouche
+    // Zone des commandes gauches (sous le titre)
+    let y_cmd_g = z_utile.y + 56.0;
+    let h_cmd_g = (z_utile.bas() - y_cmd_g - 22.0).max(76.0);
+    let play_w = (w_aile_g * 0.44).clamp(52.0, 74.0);
+    let play_h = (h_cmd_g * 0.56).clamp(44.0, 62.0);
+    let play_cx = z_utile.x + w_aile_g * 0.56;
+    let play_cy = y_cmd_g + h_cmd_g * 0.44;
+    geo.lecture = Zone::new(play_cx - play_w * 0.5, play_cy - play_h * 0.5, play_w, play_h);
+
+    geo.precedent = Zone::new(
+        (play_cx - play_w * 0.5 - 38.0).max(z_utile.x + 28.0),
+        (play_cy - 34.0).max(y_cmd_g),
+        34.0,
+        30.0,
+    );
+    geo.aleatoire = Zone::new(
+        (play_cx - play_w * 0.5 - 40.0).max(z_utile.x + 30.0),
+        (play_cy + 14.0).min(z_utile.bas() - 46.0),
+        32.0,
+        28.0,
+    );
+    geo.repetition = Zone::new(
+        (play_cx + 4.0).min(x_aile_g_fin - 34.0),
+        (play_cy + play_h * 0.5 + 4.0).min(z_utile.bas() - 44.0),
+        30.0,
+        28.0,
+    );
+    // Logo Muet bien dégagé au-dessus du conduit inférieur, près de l'arc Volume
+    geo.muet = Zone::new(
+        (x_aile_g_fin - 34.0).max(z_utile.x + 60.0),
+        (z_utile.bas() - 48.0).max(y_cmd_g + 34.0),
+        24.0,
+        22.0,
+    );
+
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.precedent, LogoCommandeKinetik::Precedent,
+        false, sur(geo.precedent), survol, d.temps_anim, trame, None, densite,
+    );
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.aleatoire, LogoCommandeKinetik::Aleatoire,
+        d.aleatoire, sur(geo.aleatoire), survol, d.temps_anim, trame, None, densite,
+    );
+    let rep_badge = match d.repetition {
+        ModeRepetition::Piste => Some("1"),
+        _ => None,
+    };
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.repetition, LogoCommandeKinetik::Repeter,
+        d.repetition != ModeRepetition::Aucune, sur(geo.repetition), survol, d.temps_anim, trame, rep_badge, densite,
+    );
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.muet, LogoCommandeKinetik::Muet,
+        d.muet, sur(geo.muet), survol, d.temps_anim, trame, None, densite,
+    );
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.lecture, LogoCommandeKinetik::PlayPause,
+        en_lecture, sur(geo.lecture), survol, d.temps_anim, trame, None, densite,
+    );
+
+    if (d.vitesse_lecture - 1.0).abs() >= 0.015 {
+        let lbl_v = format!("{:.2}×", d.vitesse_lecture);
+        let z_bv = Zone::new(play_cx - 24.0, (geo.lecture.y - 16.0).max(z_utile.y + 38.0), 48.0, 15.0);
+        geo.badge_vitesse = z_bv;
+        let fond_v = if sur(z_bv) { pal[1] } else { pal[0] };
+        cadre_arrondi(img, rep, z_bv, fond_v, c_encre, 1.5, 7.0);
+        texte_centre(toile, img, rep, &lbl_v, &theme.police_mono, 8.0, 800.0, z_bv, encre_sur_aplat(fond_v), densite);
+    }
+
+    // 9. AILE DROITE — Minutage géant sans cadre + GROS LOGOS SANS CONTENEUR (Suivant, Stop, Ouvrir, Infos)
     let sec_aff = if d.minutage_restant && d.duree_sec > 0.01 {
         (d.duree_sec - d.position_sec).max(0.0)
     } else {
@@ -3411,352 +3725,74 @@ fn peindre_transport_kinetik(
         format!("{signe}{}", formater_duree(sec_aff))
     };
     let str_total = formater_duree(d.duree_sec.max(0.0));
-    let w_min = if d.minutage_millisecondes { 96.0 } else { 78.0 };
-    geo.zone_minutage = Zone::new(z_cartouche.droite() - w_min - 8.0, z_cartouche.y + 4.0, w_min, h_cartouche - 8.0);
-    let fond_min = if sur(geo.zone_minutage) { pal[1] } else { pal[2] };
-    cadre_arrondi(img, rep, geo.zone_minutage, fond_min, c_encre, 1.5, 8.0);
-    let c_min = encre_sur_aplat(fond_min);
-    texte_centre(
+    let w_min_d = (w_aile_d - 22.0).max(70.0);
+    geo.zone_minutage = Zone::new(z_utile.droite() - w_min_d - 4.0, z_utile.y + 1.0, w_min_d, 38.0);
+    let c_min_txt = if sur(geo.zone_minutage) {
+        pal[1]
+    } else if theme.mode == ModeTheme::Clair {
+        melanger(pal[0], Couleur([24, 22, 20, 255]), 0.44)
+    } else {
+        pal[0]
+    };
+    texte_droite(
         toile,
         img,
         rep,
         &str_temps,
         &theme.police_mono,
-        12.5,
+        17.0,
         800.0,
-        Zone::new(geo.zone_minutage.x, geo.zone_minutage.y + 2.0, geo.zone_minutage.l, 16.0),
-        c_min,
+        Zone::new(geo.zone_minutage.x, geo.zone_minutage.y, geo.zone_minutage.l, 22.0),
+        0.0,
+        c_min_txt,
         densite,
     );
-    texte_centre(
-        toile,
-        img,
-        rep,
-        &format!("/ {str_total}"),
-        &theme.police_mono,
-        7.8,
-        700.0,
-        Zone::new(geo.zone_minutage.x, geo.zone_minutage.y + 19.0, geo.zone_minutage.l, 12.0),
-        c_min.alpha(0.82),
-        densite,
-    );
-
-    // Titre & artiste + badge codec à gauche du minutage
-    let x_txt = z_cartouche.x + 18.0;
-    let w_txt = (geo.zone_minutage.x - x_txt - 8.0).max(40.0);
-    geo.zone_titre = Zone::new(x_txt, z_cartouche.y + 2.0, w_txt, h_cartouche - 4.0);
-    let titre_aff = if d.titre.is_empty() { "Aucune piste chargée" } else { d.titre };
-    let max_ch = ((w_txt / 8.0) as usize).max(10);
-    texte(
-        toile,
-        img,
-        rep,
-        &tronquer(titre_aff, max_ch),
-        &theme.police_sans,
-        14.0,
-        800.0,
-        x_txt,
-        z_cartouche.y + 5.0,
-        if sur(geo.zone_titre) { pal[1] } else { theme.texte },
-        densite,
-    );
-    let sous_titre = if !d.artiste.is_empty() && !d.infos.codec.is_empty() {
-        format!("{} · {}", d.artiste, d.infos.codec)
-    } else if !d.artiste.is_empty() {
-        d.artiste.to_string()
-    } else if !d.infos.codec.is_empty() {
-        d.infos.codec.clone()
+    let meta_d = if !d.infos.codec.is_empty() {
+        format!("{} · / {str_total}", d.infos.codec)
     } else {
-        "KINÉTIK · OKAZZ".to_string()
+        format!("/ {str_total}")
     };
-    texte(
+    texte_droite(
         toile,
         img,
         rep,
-        &tronquer(&sous_titre, ((w_txt / 6.2) as usize).max(10)),
+        &meta_d,
         &theme.police_mono,
-        9.4,
-        600.0,
-        x_txt,
-        z_cartouche.y + 24.0,
+        8.6,
+        700.0,
+        Zone::new(geo.zone_minutage.x, geo.zone_minutage.y + 22.0, geo.zone_minutage.l, 14.0),
+        0.0,
         theme.texte_secondaire,
         densite,
     );
 
-    // 4. Forme d'onde polychrome (juste sous le cartouche)
-    let h_onde = (inner.h * 0.21).clamp(24.0, 34.0);
-    geo.forme_onde = Zone::new(inner.x, z_cartouche.bas() + 7.0, inner.l, h_onde);
-    let prog = if d.duree_sec > 0.01 {
-        (d.position_sec / d.duree_sec).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    };
-    if d.mode_forme_onde == ModeFormeOnde::PisteComplete {
-        peindre_onde_kinetik(
-            img,
-            rep,
-            theme,
-            geo.forme_onde,
-            &forme.pics,
-            trame,
-            prog,
-            en_lecture,
-            sur(geo.forme_onde),
-            d.temps_anim,
-        );
-    } else {
-        peindre_carte_kinetik(img, rep, theme, geo.forme_onde, theme.surface_ecran, 10.0, 2.0);
-        let survol_part = survol.and_then(|[px, py]| {
-            if geo.forme_onde.contient(px, py) && geo.forme_onde.l > 1.0 {
-                Some(((px - geo.forme_onde.x) / geo.forme_onde.l).clamp(0.0, 1.0))
-            } else {
-                None
-            }
-        });
-        peindre_barre_navigation(
-            toile,
-            img,
-            rep,
-            theme,
-            geo.forme_onde.retrait(3.0),
-            d.mode_forme_onde,
-            forme,
-            trame,
-            prog,
-            survol_part,
-            densite,
-        );
-    }
+    // Gros logos sans conteneur de l'aile droite (en diagonale vivante)
+    let y_cmd_d = z_utile.y + 62.0;
+    let h_cmd_d = (z_utile.bas() - y_cmd_d - 22.0).max(74.0);
+    let d_cx1 = x_aile_d_deb + w_aile_d * 0.30;
+    let d_cx2 = (x_aile_d_deb + w_aile_d * 0.68).min(z_utile.droite() - 48.0);
 
-    // 5. CONSTELLATION PICASSO EN DIAGONALE AUTOUR DE L'ŒIL-PLAY CENTRAL
-    let y_const = geo.forme_onde.bas() + 6.0;
-    let h_const = (inner.bas() - y_const).max(58.0);
-    let z_const = Zone::new(inner.x, y_const, inner.l, h_const);
+    geo.suivant = Zone::new(d_cx1 - 18.0, y_cmd_d + h_cmd_d * 0.08, 36.0, 32.0);
+    geo.stop = Zone::new(d_cx1 - 16.0, y_cmd_d + h_cmd_d * 0.56, 34.0, 34.0);
+    geo.bouton_ouvrir = Zone::new(d_cx2 - 19.0, y_cmd_d + h_cmd_d * 0.14, 38.0, 36.0);
+    geo.bouton_tags = Zone::new(d_cx2 - 15.0, y_cmd_d + h_cmd_d * 0.60, 30.0, 30.0);
 
-    // Centre optique de l'œil-Play (légèrement décalé vers la gauche-centre pour l'équilibre asymétrique)
-    let p_cx = z_const.x + z_const.l * 0.44;
-    let p_cy = z_const.y + z_const.h * 0.52;
-    let r_play = (h_const * 0.40).min(z_const.l * 0.095).clamp(22.0, 31.0);
-
-    // Placements en diagonales asymétriques autour de l'œil-Play (bornés dans z_const pour ne jamais chevaucher)
-    let dx_proche = (r_play + 34.0).min(z_const.l * 0.22);
-    let dx_loin = (r_play + 88.0).min(z_const.l * 0.39);
-    let dy_diag = (h_const * 0.22).clamp(10.0, 18.0);
-
-    // Précédent : diagonale HAUT-GAUCHE (triangle cobalt)
-    let w_tri = 30.0;
-    let h_tri = 28.0;
-    let prev_cx = (p_cx - dx_proche).max(z_const.x + w_tri * 0.5 + 2.0);
-    let prev_cy = (p_cy - dy_diag).max(z_const.y + h_tri * 0.5 + 2.0);
-    geo.precedent = Zone::new(prev_cx - w_tri * 0.5, prev_cy - h_tri * 0.5, w_tri, h_tri);
-
-    // Aléatoire & Répéter : diagonale BAS-GAUCHE (losange + pastille)
-    let alea_cx = (p_cx - dx_loin).max(z_const.x + 18.0);
-    let alea_cy = (p_cy - dy_diag * 0.35).clamp(z_const.y + 15.0, z_const.bas() - 16.0);
-    geo.aleatoire = Zone::new(alea_cx - 18.0, alea_cy - 14.0, 36.0, 28.0);
-
-    let rep_cx = (p_cx - dx_proche - 16.0).max(z_const.x + 18.0);
-    let rep_cy = (p_cy + dy_diag + 4.0).min(z_const.bas() - 14.0);
-    geo.repetition = Zone::new(rep_cx - 14.0, rep_cy - 14.0, 28.0, 28.0);
-
-    // Suivant : diagonale HAUT-DROITE (triangle menthe)
-    let suiv_cx = (p_cx + dx_proche).min(z_const.droite() - 56.0);
-    let suiv_cy = (p_cy - dy_diag).max(z_const.y + h_tri * 0.5 + 2.0);
-    geo.suivant = Zone::new(suiv_cx - w_tri * 0.5, suiv_cy - h_tri * 0.5, w_tri, h_tri);
-
-    // Stop : diagonale BAS-DROITE (carré franc corail)
-    let stop_cx = (p_cx + dx_proche + 14.0).min(z_const.droite() - 52.0);
-    let stop_cy = (p_cy + dy_diag + 3.0).min(z_const.bas() - 15.0);
-    geo.stop = Zone::new(stop_cx - 14.0, stop_cy - 14.0, 28.0, 28.0);
-
-    // Extrême droite de la constellation : Arche OUVRIR en haut + Losange INFOS en bas
-    let w_ouv = 38.0;
-    let h_ouv = 28.0;
-    let ouv_x = z_const.droite() - w_ouv - 2.0;
-    geo.bouton_ouvrir = Zone::new(ouv_x, z_const.y + 3.0, w_ouv, h_ouv);
-    geo.bouton_tags = Zone::new(ouv_x + 1.0, (z_const.bas() - 28.0).max(geo.bouton_ouvrir.bas() + 4.0), 36.0, 26.0);
-
-    // Mini curseur Balance horizontal cubiste entre Stop/Suivant et Ouvrir/Infos si la largeur le permet
-    let x_bal_min = stop_cx.max(suiv_cx) + 28.0;
-    let x_bal_max = ouv_x - 12.0;
-    if x_bal_max - x_bal_min >= 54.0 {
-        let w_bal = (x_bal_max - x_bal_min).min(90.0);
-        let x_bal = x_bal_min + (x_bal_max - x_bal_min - w_bal) * 0.5;
-        let z_bal = Zone::new(x_bal, p_cy - 9.0, w_bal, 18.0);
-        geo.barre_balance = z_bal;
-        cadre_arrondi(img, rep, z_bal, theme.surface_haute, c_encre, 1.5, 9.0);
-        let cx_b = z_bal.x + z_bal.l * 0.5;
-        let cy_b = z_bal.y + z_bal.h * 0.5;
-        ligne(img, rep, cx_b, z_bal.y + 3.0, cx_b, z_bal.bas() - 3.0, c_encre.alpha(0.35), 1.2);
-        let bx = z_bal.x + 7.0 + ((d.balance + 1.0) * 0.5).clamp(0.0, 1.0) * (z_bal.l - 14.0);
-        img.disque(toile::Disque::plein([bx, cy_b], 6.0, c_encre, rep), toile::Melange::Normal);
-        img.disque(
-            toile::Disque::plein([bx, cy_b], 4.4, if sur(z_bal) { pal[1] } else { pal[3] }, rep),
-            toile::Melange::Normal,
-        );
-        texte_centre(
-            toile,
-            img,
-            rep,
-            "PAN",
-            &theme.police_mono,
-            7.2,
-            700.0,
-            Zone::new(z_bal.x, z_bal.y - 11.0, z_bal.l, 10.0),
-            theme.texte_discret,
-            densite,
-        );
-    }
-
-    // Fines lignes géométriques de constellation reliant l'œil-Play aux satellites (touche Picasso/Miró)
-    let c_fil = c_encre.alpha(if theme.mode == ModeTheme::Clair { 0.22 } else { 0.20 });
-    ligne(img, rep, p_cx, p_cy, prev_cx, prev_cy, c_fil, 1.2);
-    ligne(img, rep, p_cx, p_cy, suiv_cx, suiv_cy, c_fil, 1.2);
-    ligne(img, rep, p_cx, p_cy, stop_cx, stop_cy, c_fil, 1.2);
-    ligne(img, rep, prev_cx, prev_cy, alea_cx, alea_cy, c_fil, 1.1);
-    ligne(img, rep, prev_cx, prev_cy, rep_cx, rep_cy, c_fil, 1.1);
-
-    // Peindre chaque satellite géométrique
-    peindre_bouton_forme_kinetik(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.precedent,
-        FormeBoutonKinetik::TriangleGauche,
-        pal[2],
-        "",
-        false,
-        sur(geo.precedent),
-        d.temps_anim,
-        densite,
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.suivant, LogoCommandeKinetik::Suivant,
+        false, sur(geo.suivant), survol, d.temps_anim, trame, None, densite,
     );
-    peindre_bouton_forme_kinetik(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.suivant,
-        FormeBoutonKinetik::TriangleDroite,
-        pal[3],
-        "",
-        false,
-        sur(geo.suivant),
-        d.temps_anim,
-        densite,
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.stop, LogoCommandeKinetik::Stop,
+        false, sur(geo.stop), survol, d.temps_anim, trame, None, densite,
     );
-    peindre_bouton_forme_kinetik(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.stop,
-        FormeBoutonKinetik::CarreFranc,
-        pal[1],
-        "",
-        false,
-        sur(geo.stop),
-        d.temps_anim,
-        densite,
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.bouton_ouvrir, LogoCommandeKinetik::Ouvrir,
+        false, sur(geo.bouton_ouvrir), survol, d.temps_anim, trame, None, densite,
     );
-    peindre_bouton_forme_kinetik(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.aleatoire,
-        FormeBoutonKinetik::Losange,
-        if d.aleatoire { pal[0] } else { theme.surface_haute },
-        "ALÉ",
-        d.aleatoire,
-        sur(geo.aleatoire),
-        d.temps_anim,
-        densite,
+    peindre_logo_commande_kinetik(
+        toile, img, rep, theme, geo.bouton_tags, LogoCommandeKinetik::Infos,
+        false, sur(geo.bouton_tags), survol, d.temps_anim, trame, None, densite,
     );
-    let rep_lbl = match d.repetition {
-        ModeRepetition::Aucune => "REP",
-        ModeRepetition::Piste => "R·1",
-        _ => "ALL",
-    };
-    let rep_actif = d.repetition != ModeRepetition::Aucune;
-    peindre_bouton_forme_kinetik(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.repetition,
-        FormeBoutonKinetik::Pastille,
-        if rep_actif { pal[3] } else { theme.surface_haute },
-        rep_lbl,
-        rep_actif,
-        sur(geo.repetition),
-        d.temps_anim,
-        densite,
-    );
-    peindre_bouton_forme_kinetik(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.bouton_ouvrir,
-        FormeBoutonKinetik::Arche,
-        pal[1],
-        "OUVRIR",
-        false,
-        sur(geo.bouton_ouvrir),
-        d.temps_anim,
-        densite,
-    );
-    peindre_bouton_forme_kinetik(
-        toile,
-        img,
-        rep,
-        theme,
-        geo.bouton_tags,
-        FormeBoutonKinetik::Losange,
-        if sur(geo.bouton_tags) { pal[2] } else { theme.surface_haute },
-        "INF",
-        false,
-        sur(geo.bouton_tags),
-        d.temps_anim,
-        densite,
-    );
-
-    // Peindre le GRAND ŒIL-PLAY CENTRAL en dernier pour qu'il trône au-dessus de la constellation
-    geo.lecture = Zone::new(p_cx - r_play, p_cy - r_play, r_play * 2.0, r_play * 2.0);
-    peindre_oeil_play_picasso(
-        img,
-        rep,
-        theme,
-        [p_cx, p_cy],
-        r_play,
-        en_lecture,
-        sur(geo.lecture),
-        survol,
-        d.temps_anim,
-        trame,
-    );
-
-    // Badge vitesse si != 1.0× (clic pour déployer le curseur)
-    if (d.vitesse_lecture - 1.0).abs() >= 0.015 {
-        let lbl_v = format!("{:.2}×", d.vitesse_lecture);
-        let z_bv = Zone::new(p_cx - 24.0, (geo.lecture.y - 16.0).max(z_const.y), 48.0, 15.0);
-        geo.badge_vitesse = z_bv;
-        let fond_v = if sur(z_bv) { pal[1] } else { pal[0] };
-        cadre_arrondi(img, rep, z_bv, fond_v, c_encre, 1.5, 7.0);
-        texte_centre(
-            toile,
-            img,
-            rep,
-            &lbl_v,
-            &theme.police_mono,
-            8.0,
-            800.0,
-            z_bv,
-            encre_sur_aplat(fond_v),
-            densite,
-        );
-    }
 
     geo
 }

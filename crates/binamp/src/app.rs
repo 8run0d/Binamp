@@ -3434,6 +3434,75 @@ impl BinampApp {
                     d,
                     sprites_hifi,
                 );
+                if self.theme.style == StyleTheme::Kinetik {
+                    let y_fin_lignes = self
+                        .geo_playlist
+                        .lignes
+                        .last()
+                        .map(|a| a.zone_ligne.bas() + 12.0)
+                        .unwrap_or(self.geo_playlist.zone_liste.y + 12.0);
+                    let y_bas_l = self.geo_playlist.zone_liste.bas() - 8.0;
+                    if y_bas_l - y_fin_lignes >= 64.0 && self.geo_playlist.zone_liste.l >= 180.0 {
+                        let zl = self.geo_playlist.zone_liste;
+                        let pal = self.theme.couleurs_kinetik();
+                        let t = self.inst_demarrage.elapsed().as_secs_f32();
+                        let k_anim = binamp_visuel::kinetik::facteur_animation_budget(self.theme.budget);
+                        let yb = y_bas_l - 22.0;
+                        binamp_visuel::kinetik::peindre_conduit_a_billes(
+                            image,
+                            rep,
+                            &self.theme,
+                            &[
+                                [zl.x + 14.0, yb],
+                                [zl.x + zl.l * 0.36, yb],
+                                [zl.x + zl.l * 0.46, yb - 16.0],
+                                [zl.droite() - 18.0, yb - 16.0],
+                            ],
+                            2,
+                            0.22 * k_anim,
+                            t,
+                            0.15,
+                            pal[0],
+                        );
+                        binamp_visuel::kinetik::peindre_levier_anime(
+                            image,
+                            rep,
+                            &self.theme,
+                            [zl.x + 28.0, yb - 24.0],
+                            16.0,
+                            -std::f32::consts::FRAC_PI_2 + 0.25,
+                            0.42,
+                            t,
+                            0.9,
+                            pal[1],
+                        );
+                        binamp_visuel::kinetik::peindre_roue_okazz(
+                            image,
+                            rep,
+                            &self.theme,
+                            [zl.droite() - 28.0, yb - 36.0],
+                            10.0,
+                            t * 0.9 * k_anim,
+                            pal[3],
+                        );
+                        for k in 0..3 {
+                            let cx_i = zl.x + zl.l * 0.48 + k as f32 * 24.0;
+                            let dy = (t * 2.2 * k_anim + k as f32 * 1.1).sin() * 4.0;
+                            let cb = pal[(k + 1) % 4];
+                            binamp_visuel::kinetik::peindre_cube_iso(
+                                image,
+                                rep,
+                                &self.theme,
+                                [cx_i, yb - 34.0 + dy],
+                                8.5,
+                                8.0 + (k as f32) * 2.0,
+                                cb,
+                                binamp_visuel::melanger(cb, Couleur([12, 14, 20, 255]), 0.26),
+                                pal[k % 4],
+                            );
+                        }
+                    }
+                }
                 btns
             }
         };
@@ -4089,35 +4158,32 @@ impl BinampApp {
         let menu_app_ouvert = matches!(self.menu_ctx, MenuContextuel::MenuApp { .. });
         let surv_menu_app = sur(z_menu_app);
         if self.theme.style == StyleTheme::Kinetik {
+            // Logo BINAMP sans conteneur lourd : onde + logotype + conduit souligné animé
             let pal = self.theme.couleurs_kinetik();
-            let fond_logo = if menu_app_ouvert || surv_menu_app { pal[1] } else { pal[0] };
-            binamp_visuel::kinetik::peindre_carte_kinetik(
-                img,
-                rep,
-                &self.theme,
-                z_menu_app,
-                fond_logo,
-                13.0,
-                if surv_menu_app { 1.0 } else { 2.0 },
-            );
-            let c_encre_logo = binamp_visuel::kinetik::encre_sur_aplat(fond_logo);
+            let c_encre = binamp_visuel::kinetik::encre_contour_kinetik(&self.theme);
+            let col = if menu_app_ouvert || surv_menu_app { pal[1] } else { pal[0] };
             let mut t_logo = self.theme.clone();
-            t_logo.accent = c_encre_logo;
-            t_logo.texte = c_encre_logo;
-            peindre_logo_binamp(img, rep, &t_logo, Zone::new(11.0, 6.0, 28.0, 22.0));
+            t_logo.accent = col;
+            peindre_logo_binamp(img, rep, &t_logo, Zone::new(10.0, 6.0, 30.0, 22.0));
             texte(
                 toile,
                 img,
                 rep,
                 "BINAMP",
                 &self.theme.police_mono,
-                12.5,
+                13.0,
                 800.0,
-                43.0,
-                9.0,
-                c_encre_logo,
+                44.0,
+                8.5,
+                if menu_app_ouvert || surv_menu_app { col } else { self.theme.texte },
                 densite,
             );
+            let y_sol = z_menu_app.bas() - 1.5;
+            ligne(img, rep, z_menu_app.x + 4.0, y_sol, z_menu_app.droite() - 4.0, y_sol, col, 2.4);
+            let u = (self.inst_demarrage.elapsed().as_secs_f32() * 0.45).sin() * 0.5 + 0.5;
+            let bx = z_menu_app.x + 8.0 + u * (z_menu_app.l - 16.0);
+            img.disque(toile::Disque::plein([bx, y_sol], 3.0, c_encre, rep), toile::Melange::Normal);
+            img.disque(toile::Disque::plein([bx, y_sol], 1.9, pal[1], rep), toile::Melange::Normal);
         } else {
             if menu_app_ouvert || surv_menu_app {
                 rect_theme(
@@ -6110,7 +6176,14 @@ impl Application for BinampApp {
         };
 
         let limite_bas = h - h_pied - marge;
-        let h_transport = if est_colonne_unique && (p_gauche.len() + p_droite.len()) >= 3 {
+        let h_transport = if self.theme.style == StyleTheme::Kinetik {
+            let cible = if est_colonne_unique && (p_gauche.len() + p_droite.len()) >= 3 {
+                198.0_f32
+            } else {
+                218.0_f32
+            };
+            cible.min((h_dispo * 0.38).max(186.0)).min(h_dispo)
+        } else if est_colonne_unique && (p_gauche.len() + p_droite.len()) >= 3 {
             168.0_f32.min(h_dispo)
         } else {
             186.0_f32.min(h_dispo)
@@ -6739,6 +6812,9 @@ impl Application for BinampApp {
             if self.visu_ambiance_active() || self.medias_paquets_animes_continus() {
                 return Some(1.0 / ips_max.min(60.0));
             }
+            if self.theme.style == StyleTheme::Kinetik {
+                return Some(1.0 / ips_max.min(30.0));
+            }
             return None;
         }
         let comp_visible_actif = self.reglages.effets.compresseur.actif
@@ -6752,6 +6828,7 @@ impl Application for BinampApp {
             || self.rack_analyse_visible_courant()
             || comp_visible_actif
             || disque_actif
+            || self.theme.style == StyleTheme::Kinetik
             || (!self.reglages.mode_leger && self.reglages.mode_forme_onde != ModeFormeOnde::PisteComplete);
         let ips = if besoin_haute_cadence {
             ips_max
@@ -6793,6 +6870,16 @@ impl Application for BinampApp {
                             self.moteur.regler_vitesse_manuelle(Some(v));
                         }
                         GlisserActif::FormeOnde => {
+                            if !self.reglages.mode_leger {
+                                if let Some(ao) = self.geo_transport.anneau_onde {
+                                    if duree > 0.1 {
+                                        if let Some(part) = ao.valeur_depuis_point(*x, *y, false) {
+                                            self.moteur.aller_a(part as f64 * duree);
+                                        }
+                                    }
+                                    return;
+                                }
+                            }
                             let zone = if self.reglages.mode_leger {
                                 self.geo_leger.barre_prog
                             } else {
@@ -6804,6 +6891,15 @@ impl Application for BinampApp {
                             }
                         }
                         GlisserActif::Volume => {
+                            if !self.reglages.mode_leger {
+                                if let Some(av) = self.geo_transport.anneau_volume {
+                                    if let Some(v) = av.valeur_depuis_point(*x, *y, false) {
+                                        self.reglages.volume = v;
+                                        self.moteur.regler_volume(v);
+                                    }
+                                    return;
+                                }
+                            }
                             let (zone, vertical) = if self.reglages.mode_leger {
                                 (self.geo_leger.barre_volume, false)
                             } else {
@@ -6825,6 +6921,17 @@ impl Application for BinampApp {
                             self.moteur.regler_volume(v);
                         }
                         GlisserActif::Balance => {
+                            if let Some(ab) = self.geo_transport.anneau_balance {
+                                if let Some(n) = ab.valeur_depuis_point(*x, *y, false) {
+                                    let mut b = (n * 2.0 - 1.0).clamp(-1.0, 1.0);
+                                    if b.abs() < 0.06 {
+                                        b = 0.0;
+                                    }
+                                    self.reglages.balance = b;
+                                    self.moteur.regler_balance(b);
+                                }
+                                return;
+                            }
                             let zone = self.geo_transport.barre_balance;
                             if zone.l > 1.0 {
                                 let mut b = (((*x - zone.x) / zone.l) * 2.0 - 1.0).clamp(-1.0, 1.0);
@@ -7619,7 +7726,43 @@ impl Application for BinampApp {
                     self.ouvrir_selecteur(false, true);
                     return;
                 }
-                if self.geo_transport.forme_onde.contient(x, y) {
+                if let Some(av) = self.geo_transport.anneau_volume {
+                    if let Some(v) = av.valeur_depuis_point(x, y, true) {
+                        self.reglages.volume = v;
+                        self.moteur.regler_volume(v);
+                        self.glisser = Some(GlisserActif::Volume);
+                        return;
+                    }
+                }
+                if let Some(ab) = self.geo_transport.anneau_balance {
+                    if let Some(n) = ab.valeur_depuis_point(x, y, true) {
+                        let maintenant = Instant::now();
+                        let double_clic = self
+                            .dernier_clic_balance
+                            .is_some_and(|t| maintenant.duration_since(t).as_millis() < 360);
+                        self.dernier_clic_balance = Some(maintenant);
+                        let mut b = if double_clic { 0.0 } else { (n * 2.0 - 1.0).clamp(-1.0, 1.0) };
+                        if b.abs() < 0.06 {
+                            b = 0.0;
+                        }
+                        self.reglages.balance = b;
+                        self.moteur.regler_balance(b);
+                        self.glisser = Some(GlisserActif::Balance);
+                        return;
+                    }
+                }
+                if let Some(ao) = self.geo_transport.anneau_onde {
+                    if let Some(p) = ao.valeur_depuis_point(x, y, true) {
+                        let etat = self.moteur.etat();
+                        let (_, _, _, duree) = self.infos_piste_courante(&etat);
+                        if duree > 0.1 {
+                            self.moteur.aller_a(p as f64 * duree);
+                            self.glisser = Some(GlisserActif::FormeOnde);
+                        }
+                        return;
+                    }
+                }
+                if self.geo_transport.anneau_onde.is_none() && self.geo_transport.forme_onde.contient(x, y) {
                     let etat = self.moteur.etat();
                     let (_, _, _, duree) = self.infos_piste_courante(&etat);
                     if duree > 0.1 {
@@ -7629,7 +7772,7 @@ impl Application for BinampApp {
                     }
                     return;
                 }
-                if self.geo_transport.barre_volume.contient(x, y) {
+                if self.geo_transport.anneau_volume.is_none() && self.geo_transport.barre_volume.contient(x, y) {
                     if self.geo_transport.volume_rotatif {
                         self.glisser = Some(GlisserActif::VolumeKnob {
                             ancre_y: y,
@@ -7648,7 +7791,7 @@ impl Application for BinampApp {
                     }
                     return;
                 }
-                if self.geo_transport.barre_balance.contient(x, y) {
+                if self.geo_transport.anneau_balance.is_none() && self.geo_transport.barre_balance.contient(x, y) {
                     let maintenant = Instant::now();
                     let double_clic = self
                         .dernier_clic_balance
@@ -9566,8 +9709,9 @@ mod tests {
     use hote::compter_images;
     use std::time::Duration;
 
+    static VERROU_GPU_TEST: Mutex<()> = Mutex::new(());
+
     fn construire_app_test() -> Option<BinampApp> {
-        static VERROU_GPU_TEST: Mutex<()> = Mutex::new(());
         let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let fabrique = |toile: &mut Toile, _| {
             let mut opts = OptionsApp::default();
@@ -9707,6 +9851,7 @@ mod tests {
 
     #[test]
     fn theme_hifi_bouton_play_est_plus_gros_que_les_autres() {
+        let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let fabrique = |toile: &mut Toile, _| {
             let mut opts = OptionsApp::default();
             opts.sans_services = true;
@@ -9740,6 +9885,7 @@ mod tests {
 
     #[test]
     fn theme_kinetik_constellation_oeil_play_et_volume_vertical() {
+        let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let fabrique = |toile: &mut Toile, _| {
             let mut opts = OptionsApp::default();
             opts.sans_services = true;
@@ -9748,18 +9894,22 @@ mod tests {
             opts.palette_kinetik_initiale = Some(PaletteKinetik::NeonShibuya);
             BinampApp::nouvelle(toile, opts)
         };
-        let Ok((app, _)) = compter_images(fabrique, 1180, 720, 1.0, 0.05, 60.0, &[]) else {
+        let Ok((app, _)) = compter_images(fabrique, 1280, 780, 1.0, 0.05, 60.0, &[]) else {
             return;
         };
         let g = &app.geo_transport;
-        assert!(g.volume_vertical, "le volume du thème Kinétik doit être vertical en marge");
-        assert!(g.barre_volume.h > g.barre_volume.l, "la colonne volume doit être plus haute que large");
-        assert!(
-            g.lecture.l > g.stop.l * 1.4 && g.lecture.h > g.stop.h * 1.4,
-            "l'œil-Play Kinétik doit dominer la constellation"
-        );
-        // Placement en diagonale : Précédent et Suivant plus hauts que Stop
-        assert!(g.precedent.y < g.stop.y && g.suivant.y < g.stop.y);
-        assert!(g.precedent.droite() < g.lecture.x && g.lecture.droite() < g.suivant.x);
+        let av = g.anneau_volume.expect("anneau circulaire Volume attendu en Kinétik");
+        let ab = g.anneau_balance.expect("anneau circulaire Pan attendu en Kinétik");
+        let ao = g.anneau_onde.expect("forme d'onde concentrique attendue en Kinétik");
+        // Décoration et les 3 anneaux doivent être concentriques autour du centre
+        assert!((g.disque.centre[0] - ao.centre[0]).abs() < 1.0);
+        assert!((g.disque.centre[1] - ao.centre[1]).abs() < 1.0);
+        assert!((av.centre[0] - ao.centre[0]).abs() < 1.0);
+        assert!((ab.centre[0] - ao.centre[0]).abs() < 1.0);
+        assert!(ao.rayon_ext < av.rayon_int, "l'onde concentrique est à l'intérieur des anneaux Volume/Pan");
+        // Gros logos sur les deux ailes de part et d'autre du noyau concentrique
+        assert!(g.lecture.droite() < ao.centre[0], "Play est dans l'aile gauche");
+        assert!(g.suivant.x > ao.centre[0], "Suivant est dans l'aile droite");
+        assert!(g.bouton_ouvrir.x > ao.centre[0], "Ouvrir est dans l'aile droite");
     }
 }
