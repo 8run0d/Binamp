@@ -339,6 +339,7 @@ fn peindre_menu_decoration(
         TypeDecoration::Disque => StyleDisque::TOUS.len() + 1, // + glow
         TypeDecoration::Cassette => StyleCassette::TOUS.len(),
         TypeDecoration::LecteurVertical => StyleLecteurVertical::TOUS.len(),
+        TypeDecoration::Aucune => 1,
     };
     let nb_persos = decos_utilisateur.len().min(4);
     let h_persos = if nb_persos > 0 {
@@ -346,7 +347,7 @@ fn peindre_menu_decoration(
     } else {
         0.0
     };
-    let mw = 268.0_f32;
+    let mw = 296.0_f32;
     let mh = 34.0 + 36.0 + 16.0 + nb_styles as f32 * 26.0 + h_persos + 34.0 + 10.0;
     let titre = if theme.style == StyleTheme::Papier {
         "Décoration · Platine"
@@ -365,13 +366,14 @@ fn peindre_menu_decoration(
     let x0 = boite.x + 8.0;
     let w_btn = (boite.l - 16.0).max(40.0);
 
-    // 1. Switch direct entre Disque CD, Cassette et Lecteur vertical (indépendant du thème)
-    let w_tab = (w_btn - 8.0) / 3.0;
+    // 1. Switch direct entre Disque CD, Cassette, Lecteur vertical et Aucune (indépendant du thème)
+    let w_tab = (w_btn - 12.0) / 4.0;
     for (i, td) in TypeDecoration::TOUS.into_iter().enumerate() {
         let lbl = match td {
             TypeDecoration::Disque => "DISQUE",
             TypeDecoration::Cassette => "CASSETTE",
             TypeDecoration::LecteurVertical => "VERTICAL",
+            TypeDecoration::Aucune => "AUCUNE",
         };
         let zt = Zone::new(x0 + i as f32 * (w_tab + 4.0), cy, w_tab, 24.0);
         bouton_texte(
@@ -384,7 +386,7 @@ fn peindre_menu_decoration(
             td == decoration_active && nom_deco_perso_actif.is_none(),
             sur(zt),
             true,
-            8.3,
+            7.8,
             densite,
         );
         geo.deco_types.push((zt, td));
@@ -396,6 +398,7 @@ fn peindre_menu_decoration(
         TypeDecoration::Disque => "FINITION DU DISQUE",
         TypeDecoration::Cassette => "FINITION DE LA CASSETTE",
         TypeDecoration::LecteurVertical => "FINITION DU LECTEUR VERTICAL",
+        TypeDecoration::Aucune => "DÉCORATION MASQUÉE",
     };
     texte(
         toile,
@@ -497,6 +500,22 @@ fn peindre_menu_decoration(
                 geo.lecteur_styles.push((zr, st));
                 cy += 26.0;
             }
+        }
+        TypeDecoration::Aucune => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Espace réalloué au corps / écran OLED.",
+                &theme.police_sans,
+                9.0,
+                400.0,
+                x0,
+                cy + 4.0,
+                theme.texte_secondaire,
+                densite,
+            );
+            cy += 26.0;
         }
     }
 

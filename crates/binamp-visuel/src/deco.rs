@@ -24,16 +24,24 @@ pub enum TypeDecoration {
     Cassette,
     /// Lecteur CD vertical métallique minimaliste (sans boutons).
     LecteurVertical,
+    /// Aucune décoration : le corps (ou l'écran OLED Hi-Fi) comble l'espace libéré.
+    Aucune,
 }
 
 impl TypeDecoration {
-    pub const TOUS: [Self; 3] = [Self::Disque, Self::Cassette, Self::LecteurVertical];
+    pub const TOUS: [Self; 4] = [
+        Self::Disque,
+        Self::Cassette,
+        Self::LecteurVertical,
+        Self::Aucune,
+    ];
 
     pub fn etiquette(self) -> &'static str {
         match self {
             Self::Disque => "DISQUE CD",
             Self::Cassette => "CASSETTE",
             Self::LecteurVertical => "LECTEUR VERTICAL",
+            Self::Aucune => "AUCUNE",
         }
     }
 
@@ -42,6 +50,7 @@ impl TypeDecoration {
             Self::Disque => "Disque CD",
             Self::Cassette => "Cassette audio",
             Self::LecteurVertical => "Lecteur CD vertical",
+            Self::Aucune => "Aucune décoration",
         }
     }
 
@@ -189,6 +198,7 @@ impl FichierDeco {
             TypeDecoration::LecteurVertical => {
                 "Décoration lecteur CD vertical métallique minimaliste."
             }
+            TypeDecoration::Aucune => "Sans décoration de platine (corps étendu).",
         };
         Self {
             version: VERSION_SCHEMA_DECO,
@@ -268,8 +278,9 @@ mod tests {
         );
         assert_eq!(
             TypeDecoration::LecteurVertical.suivant(),
-            TypeDecoration::Disque
+            TypeDecoration::Aucune
         );
+        assert_eq!(TypeDecoration::Aucune.suivant(), TypeDecoration::Disque);
         assert_eq!(
             TypeDecoration::defaut_pour_theme(StyleTheme::Classique),
             TypeDecoration::Disque

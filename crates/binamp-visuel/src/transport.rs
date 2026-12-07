@@ -107,10 +107,14 @@ pub struct GeometrieTransport {
     pub disque: GeometrieDisque,
     /// Bobine droite de la cassette audio en thème Papier.
     pub disque_secondaire: Option<GeometrieDisque>,
+    /// Boîte englobante du corps (transport) pour le clic droit décoration sur zones libres.
+    pub zone_corps: Zone,
     /// Boîte englobante de la cassette (thème Papier, pour le clic droit).
     pub zone_cassette: Zone,
     /// Boîte englobante de l'écran OLED (thème Hi-Fi, pour ouvrir le choix VU-mètre au clic droit).
     pub zone_ecran_oled: Zone,
+    /// Boîte de la miniature pochette couleur dans l'écran OLED (clic droit décoration).
+    pub zone_miniature_oled: Zone,
     pub zone_titre: Zone,
     pub zone_minutage: Zone,
     pub badge_vitesse: Zone,
@@ -191,7 +195,10 @@ pub fn peindre_transport(
         }
     }
 
-    let mut geo = GeometrieTransport::default();
+    let mut geo = GeometrieTransport {
+        zone_corps: z,
+        ..Default::default()
+    };
     let tout = z.retrait(10.0);
     if tout.l < 200.0 || tout.h < 110.0 {
         return geo;
@@ -201,8 +208,10 @@ pub fn peindre_transport(
     // - Disque CD / vinyle rotatif
     // - Cassette audio à 2 bobines proportionnelles
     // - Lecteur CD vertical métallique (sans boutons)
-    let inner = if tout.l >= 340.0 {
+    // - Aucune : le corps comble immédiatement 100 % de la largeur sans laisser de vide
+    let inner = if tout.l >= 340.0 && d.decoration != TypeDecoration::Aucune {
         match d.decoration {
+            TypeDecoration::Aucune => tout,
             TypeDecoration::Cassette => {
                 let w_cass = if tout.l >= 560.0 {
                     (tout.h * 1.38).clamp(176.0, 224.0)
@@ -1635,7 +1644,10 @@ fn peindre_transport_marantz(
     survol: Option<[f32; 2]>,
     densite: f32,
 ) -> GeometrieTransport {
-    let mut geo = GeometrieTransport::default();
+    let mut geo = GeometrieTransport {
+        zone_corps: z,
+        ..Default::default()
+    };
     let fac = z.retrait(4.0);
     if fac.l < 280.0 || fac.h < 96.0 {
         return geo;
@@ -2093,23 +2105,33 @@ fn peindre_transport_marantz(
         pas_titre * 8.0 + 3.0,
     );
 
-    // Corps bas de l'écran OLED : miniature pochette couleur 16×16 à gauche + minutage & VU-mètre à droite
+    // Corps bas de l'écran OLED : miniature pochette couleur 16×16 à gauche (sauf si Décoration = Aucune :
+    // dans ce cas le minutage et le VU-mètre comblent 100 % de la largeur de l'écran OLED !)
     let y_bas = z_oled_int.y + pas_titre * 7.0 + 5.0;
     let h_bas = (z_oled_int.bas() - y_bas).max(32.0);
-    let z_txt_oled = if z_oled_int.l >= 210.0 && h_bas >= 36.0 {
-        let cote = h_bas.clamp(38.0, 62.0);
-        let z_art = Zone::new(
-            z_oled_int.x,
-            y_bas + (h_bas - cote) * 0.5,
-            cote,
-            cote,
-        );
-        peindre_miniature_pochette_oled(img, rep, z_art, d.pochette_oled, c_led_accent, c_led_dim);
-        let x_d = z_art.droite() + 9.0;
-        Zone::new(x_d, y_bas, (z_oled_int.droite() - x_d).max(80.0), h_bas)
-    } else {
-        Zone::new(z_oled_int.x, y_bas, z_oled_int.l, h_bas)
-    };
+    let z_txt_oled =
+        if d.decoration != TypeDecoration::Aucune && z_oled_int.l >= 210.0 && h_bas >= 36.0 {
+            let cote = h_bas.clamp(38.0, 62.0);
+            let z_art = Zone::new(
+                z_oled_int.x,
+                y_bas + (h_bas - cote) * 0.5,
+                cote,
+                cote,
+            );
+            peindre_miniature_pochette_oled(
+                img,
+                rep,
+                z_art,
+                d.pochette_oled,
+                c_led_accent,
+                c_led_dim,
+            );
+            geo.zone_miniature_oled = z_art;
+            let x_d = z_art.droite() + 9.0;
+            Zone::new(x_d, y_bas, (z_oled_int.droite() - x_d).max(80.0), h_bas)
+        } else {
+            Zone::new(z_oled_int.x, y_bas, z_oled_int.l, h_bas)
+        };
 
     // Ligne 2 (haut de la zone droite) : Codec + mode à gauche (si place) et minutage COMPLET à droite
     let y_temps = z_txt_oled.y;
@@ -2429,51 +2451,74 @@ fn peindre_afficheur_oled_marantz(
             }
         }
         ModeFormeOnde::OndeHorizontale => {
-            // Oscilloscope matriciel LED OLED mono/somme
-            let nb_col = ((z_visu.l / 4.0).floor() as usize).clamp(28, 96);
+            // Oscilloscope matriciel fin LED OLED avec gain adaptatif doux et liaison verticale continue
+            let nb_col = ((z_visu.l / 2.2).floor() as usize).clamp(48, 160);
             let pas_x = z_visu.l / nb_col as f32;
-            let l_px = (pas_x - 1.2).max(1.6);
-            let nb_r = ((z_visu.h / 3.2).floor() as usize).clamp(6, 11);
-            let pas_y = z_visu.h / nb_r as f32;
-            let h_px = (pas_y - 1.0).max(1.4);
-            let mid_r = (nb_r as f32 - 1.0) * 0.5;
+            let l_px = (pas_x - 0.7).clamp(1.15, 1.8);
+            let h_px = 1.45_f32;
+            let mid_y = z_visu.y + z_visu.h * 0.5;
+            let amp = (z_visu.h * 0.45).max(3.0);
 
             // Ligne médiane très discrète
-            rect(
-                img,
-                rep,
-                Zone::new(z_visu.x, z_visu.y + z_visu.h * 0.5 - 0.5, z_visu.l, 1.0),
-                c_eteint,
-            );
-            let n_osc = trame.oscillo_g.len().max(1);
+            rect(img, rep, Zone::new(z_visu.x, mid_y - 0.5, z_visu.l, 1.0), c_eteint);
+
+            let mut pic_osc = 0.0_f32;
+            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
+                pic_osc = pic_osc.max((0.5 * (g + d)).abs());
+            }
+            let gain = if pic_osc > 0.006 {
+                (0.86 / pic_osc.max(0.14)).clamp(1.0, 4.5)
+            } else {
+                1.0
+            };
+
+            let n_osc = trame.oscillo_g.len().max(2);
+            let mut y_prec: Option<f32> = None;
             for c in 0..nb_col {
-                let idx = (c * n_osc) / nb_col.max(1);
-                let v = (trame.oscillo_g[idx] + trame.oscillo_d[idx]) * 0.5;
-                let cible = (mid_r - v.clamp(-1.0, 1.0) * mid_r).round() as isize;
+                let f = c as f32 * (n_osc - 1) as f32 / (nb_col - 1).max(1) as f32;
+                let i0 = (f.floor() as usize).min(n_osc - 1);
+                let i1 = (i0 + 1).min(n_osc - 1);
+                let fr = f - i0 as f32;
+                let g = trame.oscillo_g[i0] + (trame.oscillo_g[i1] - trame.oscillo_g[i0]) * fr;
+                let d = trame.oscillo_d[i0] + (trame.oscillo_d[i1] - trame.oscillo_d[i0]) * fr;
+                let v = (0.5 * (g + d) * gain).clamp(-1.0, 1.0);
+                let py = (mid_y - v * amp).clamp(z_visu.y + 0.5, z_visu.bas() - h_px - 0.5);
                 let x = z_visu.x + c as f32 * pas_x;
-                for r in 0..nb_r {
-                    let dist = (r as isize - cible).abs();
-                    if dist == 0 {
-                        rect(img, rep, Zone::new(x, z_visu.y + r as f32 * pas_y, l_px, h_px), c_blanc);
-                    } else if dist == 1 {
+                if let Some(yp) = y_prec {
+                    let y_min = yp.min(py);
+                    let y_max = yp.max(py);
+                    if y_max - y_min > h_px {
                         rect(
                             img,
                             rep,
-                            Zone::new(x, z_visu.y + r as f32 * pas_y, l_px, h_px),
-                            c_accent.alpha(0.65),
+                            Zone::new(x, y_min, l_px, (y_max - y_min).max(h_px)),
+                            c_accent.alpha(0.75),
                         );
                     }
                 }
+                rect(img, rep, Zone::new(x, py, l_px, h_px), c_blanc);
+                y_prec = Some(py);
             }
         }
         ModeFormeOnde::OndeStereo => {
-            // Double oscilloscope stéréo L / R en pixels LED OLED
+            // Double oscilloscope stéréo L / R fin en micro-pixels LED OLED + gain adaptatif doux
             let gap_lr = 2.0;
             let h_demi = ((z_visu.h - gap_lr) * 0.5).max(5.0);
-            let nb_col = ((z_visu.l / 4.0).floor() as usize).clamp(28, 96);
+            let nb_col = ((z_visu.l / 2.4).floor() as usize).clamp(44, 150);
             let pas_x = z_visu.l / nb_col as f32;
-            let l_px = (pas_x - 1.2).max(1.6);
-            let n_osc = trame.oscillo_g.len().max(1);
+            let l_px = (pas_x - 0.7).clamp(1.15, 1.75);
+            let h_px = 1.35_f32;
+            let n_osc = trame.oscillo_g.len().max(2);
+
+            let mut pic_st = 0.0_f32;
+            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
+                pic_st = pic_st.max(g.abs()).max(d.abs());
+            }
+            let gain = if pic_st > 0.006 {
+                (0.86 / pic_st.max(0.14)).clamp(1.0, 4.5)
+            } else {
+                1.0
+            };
 
             for (ci, (buf, col)) in [(&trame.oscillo_g, c_accent), (&trame.oscillo_d, c_blanc)]
                 .into_iter()
@@ -2481,12 +2526,31 @@ fn peindre_afficheur_oled_marantz(
             {
                 let y0 = z_visu.y + ci as f32 * (h_demi + gap_lr);
                 let ym = y0 + h_demi * 0.5;
+                let amp = (h_demi * 0.44).max(2.0);
                 rect(img, rep, Zone::new(z_visu.x, ym - 0.5, z_visu.l, 1.0), c_eteint);
+                let mut y_prec: Option<f32> = None;
                 for c in 0..nb_col {
-                    let idx = (c * n_osc) / nb_col.max(1);
-                    let v = buf[idx].clamp(-1.0, 1.0);
-                    let py = (ym - v * (h_demi * 0.44) - 1.2).clamp(y0, y0 + h_demi - 2.4);
-                    rect(img, rep, Zone::new(z_visu.x + c as f32 * pas_x, py, l_px, 2.4), col);
+                    let f = c as f32 * (n_osc - 1) as f32 / (nb_col - 1).max(1) as f32;
+                    let i0 = (f.floor() as usize).min(n_osc - 1);
+                    let i1 = (i0 + 1).min(n_osc - 1);
+                    let fr = f - i0 as f32;
+                    let v = ((buf[i0] + (buf[i1] - buf[i0]) * fr) * gain).clamp(-1.0, 1.0);
+                    let py = (ym - v * amp - h_px * 0.5).clamp(y0, y0 + h_demi - h_px);
+                    let x = z_visu.x + c as f32 * pas_x;
+                    if let Some(yp) = y_prec {
+                        let y_min = yp.min(py);
+                        let y_max = yp.max(py);
+                        if y_max - y_min > h_px {
+                            rect(
+                                img,
+                                rep,
+                                Zone::new(x, y_min, l_px, (y_max - y_min).max(h_px)),
+                                col.alpha(0.65),
+                            );
+                        }
+                    }
+                    rect(img, rep, Zone::new(x, py, l_px, h_px), col);
+                    y_prec = Some(py);
                 }
             }
         }

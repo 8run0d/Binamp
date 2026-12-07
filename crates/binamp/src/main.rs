@@ -186,6 +186,7 @@ fn main() {
                         "disque" | "cd" | "vinyle" => Some(TypeDecoration::Disque),
                         "cassette" | "tape" => Some(TypeDecoration::Cassette),
                         "vertical" | "lecteur" | "hifi" => Some(TypeDecoration::LecteurVertical),
+                        "aucune" | "sans" | "none" => Some(TypeDecoration::Aucune),
                         _ => None,
                     };
                 }

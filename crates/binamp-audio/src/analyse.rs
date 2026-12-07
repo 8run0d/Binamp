@@ -437,12 +437,16 @@ impl AnalyseurTempsReel {
             }
         }
 
-        // Oscilloscope déclenché sur passage à zéro montant (canal gauche)
+        // Oscilloscope déclenché sur passage à zéro montant (canal gauche), couvrant une fenêtre
+        // de 1024 échantillons (~23 ms à 44,1 kHz, pas de 4) pour afficher plusieurs périodes
+        // musicales vivantes même sur les basses fréquences.
         let mut oscillo_g = [0.0_f32; NB_POINTS_OSCILLO];
         let mut oscillo_d = [0.0_f32; NB_POINTS_OSCILLO];
-        let depart_recherche = TAILLE_FFT - NB_POINTS_OSCILLO * 2;
+        let fenetre_osc = (NB_POINTS_OSCILLO * 4).min(TAILLE_FFT);
+        let depart_recherche = TAILLE_FFT.saturating_sub(fenetre_osc + 512);
+        let fin_recherche = TAILLE_FFT.saturating_sub(fenetre_osc + 1);
         let mut declenchement = depart_recherche;
-        for k in depart_recherche..(TAILLE_FFT - NB_POINTS_OSCILLO - 1) {
+        for k in depart_recherche..fin_recherche {
             let i0 = (self.pos_ecriture + k) % TAILLE_FFT;
             let i1 = (self.pos_ecriture + k + 1) % TAILLE_FFT;
             if self.anneau_g[i0] <= 0.0 && self.anneau_g[i1] > 0.0 {
@@ -450,8 +454,9 @@ impl AnalyseurTempsReel {
                 break;
             }
         }
+        let pas = (fenetre_osc / NB_POINTS_OSCILLO).max(1);
         for i in 0..NB_POINTS_OSCILLO {
-            let idx = (self.pos_ecriture + declenchement + i) % TAILLE_FFT;
+            let idx = (self.pos_ecriture + declenchement + i * pas) % TAILLE_FFT;
             oscillo_g[i] = self.anneau_g[idx].clamp(-1.0, 1.0);
             oscillo_d[i] = self.anneau_d[idx].clamp(-1.0, 1.0);
         }

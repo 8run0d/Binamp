@@ -6358,14 +6358,15 @@ impl Application for BinampApp {
                             return;
                         }
                     }
-                    // Clic droit sur n'importe quelle décoration de platine (Disque, Cassette ou Lecteur vertical),
-                    // quel que soit le thème actif (Classique, Papier, Hi-Fi)
+                    // Clic droit sur n'importe quelle décoration de platine (Disque, Cassette, Lecteur vertical
+                    // ou miniature OLED Hi-Fi), quel que soit le thème actif
                     if self.geo_transport.zone_cassette.contient(x, y)
                         || self.geo_transport.disque.contient(x, y)
                         || self
                             .geo_transport
                             .disque_secondaire
                             .is_some_and(|d| d.contient(x, y))
+                        || self.geo_transport.zone_miniature_oled.contient(x, y)
                         || self.geo_leger.disque.contient(x, y)
                     {
                         self.menu_visu.fermer();
@@ -6389,6 +6390,13 @@ impl Application for BinampApp {
                         self.menu_visu.fermer();
                         self.menu_ctx.fermer();
                         self.basculer_audio_rack(rack_id);
+                        return;
+                    }
+                    // Clic droit sur toute zone libre du corps (y compris lorsque la décoration est
+                    // masquée en « Aucune ») : ouvre directement le menu Décoration pour la gérer/réactiver
+                    if self.geo_transport.zone_corps.contient(x, y) {
+                        self.menu_visu.fermer();
+                        self.menu_ctx = MenuContextuel::Disque { ancre: [x, y] };
                         return;
                     }
                 }

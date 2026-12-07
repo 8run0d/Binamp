@@ -107,7 +107,7 @@ pub struct GeometrieParametres {
     // Réglages spécifiques au thème Papier
     pub barre_grain_papier: Zone,
     // Décoration indépendante (.binampdeco) + finitions
-    pub boutons_deco: [(Zone, TypeDecoration); 3],
+    pub boutons_deco: [(Zone, TypeDecoration); 4],
     pub bouton_importer_deco: Zone,
     pub bouton_exporter_deco: Zone,
     pub boutons_style_cassette: [(Zone, StyleCassette); 3],
@@ -2571,15 +2571,16 @@ fn peindre_onglet_apparence(
         densite,
     );
     cy += 14.0;
-    let gap_dc = 5.0;
-    let w_io_d = 46.0;
-    let l_tabs_dc = (inner.l - 2.0 * w_io_d - 2.0 * gap_dc).max(150.0);
-    let w_dc = ((l_tabs_dc - 2.0 * gap_dc) / 3.0).floor();
+    let gap_dc = 4.0;
+    let w_io_d = 42.0;
+    let l_tabs_dc = (inner.l - 2.0 * w_io_d - 2.0 * gap_dc).max(180.0);
+    let w_dc = ((l_tabs_dc - 3.0 * gap_dc) / 4.0).floor();
     for (i, td) in TypeDecoration::TOUS.into_iter().enumerate() {
         let lbl = match td {
             TypeDecoration::Disque => "DISQUE",
             TypeDecoration::Cassette => "CASSETTE",
             TypeDecoration::LecteurVertical => "VERTICAL",
+            TypeDecoration::Aucune => "AUCUNE",
         };
         let zd = Zone::new(inner.x + i as f32 * (w_dc + gap_dc), cy, w_dc, 22.0);
         bouton_texte(
@@ -2592,7 +2593,7 @@ fn peindre_onglet_apparence(
             deco_act == td,
             sur(zd),
             true,
-            8.0,
+            7.6,
             densite,
         );
         geo.boutons_deco[i] = (zd, td);
@@ -2628,6 +2629,21 @@ fn peindre_onglet_apparence(
     cy += 26.0;
 
     match deco_act {
+        TypeDecoration::Aucune => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Aucune décoration — l'espace libéré profite au corps et à l'écran OLED.",
+                &theme.police_sans,
+                8.8,
+                500.0,
+                inner.x,
+                cy + 5.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
         TypeDecoration::Cassette => {
             let gap_c = 6.0;
             let w_c = ((inner.l - 2.0 * gap_c) / 3.0).floor();

@@ -198,22 +198,36 @@ pub fn peindre_barre_navigation(
         ModeFormeOnde::PisteComplete => unreachable!(),
         ModeFormeOnde::OndeHorizontale => {
             let mid = inner.y + inner.h * 0.5;
-            let amp = inner.h * 0.44;
-            ligne(img, rep, inner.x, mid, inner.droite(), mid, theme.grille, 1.0);
+            let amp = inner.h * 0.45;
+            ligne(img, rep, inner.x, mid, inner.droite(), mid, theme.grille, 0.85);
 
-            let nb = ((inner.l / 3.0) as usize).clamp(48, NB_POINTS_OSCILLO);
+            // Gain adaptatif doux : rend l'onde vive et lisible même sur un passage calme,
+            // sans jamais amplifier le bruit de fond sous le seuil de silence.
+            let mut pic_osc = 0.0_f32;
+            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
+                pic_osc = pic_osc.max((0.5 * (g + d)).abs());
+            }
+            let gain = if pic_osc > 0.006 {
+                (0.84 / pic_osc.max(0.14)).clamp(1.0, 4.5)
+            } else {
+                1.0
+            };
+
+            let nb = ((inner.l / 2.0) as usize).clamp(64, NB_POINTS_OSCILLO);
             let mut pts = Vec::with_capacity(nb);
             for i in 0..nb {
                 let t = i as f32 / (nb - 1) as f32;
                 let g = echantillon_oscillo(&trame.oscillo_g, t);
                 let d = echantillon_oscillo(&trame.oscillo_d, t);
-                let v = (0.5 * (g + d)).clamp(-1.0, 1.0);
+                let v = (0.5 * (g + d) * gain).clamp(-1.0, 1.0);
                 let x = inner.x + t * inner.l;
                 let y = (mid - v * amp).clamp(inner.y + 1.0, inner.bas() - 1.0);
                 pts.push((x, y));
             }
 
-            // Remplissage doux vers l'axe médian
+            // Remplissage très subtil vers l'axe médian
+            let c_lu_doux = c_lu_rempl.alpha(0.65);
+            let c_fut_doux = c_futur_rempl.alpha(0.65);
             for seg in pts.windows(2) {
                 let ((x0, y0), (x1, y1)) = (seg[0], seg[1]);
                 let lu = 0.5 * (x0 + x1) <= tx;
@@ -225,22 +239,22 @@ pub fn peindre_barre_navigation(
                     x1,
                     y1,
                     mid,
-                    if lu { c_lu_rempl } else { c_futur_rempl },
+                    if lu { c_lu_doux } else { c_fut_doux },
                 );
             }
 
-            // Halo discret puis tracé continu net
+            // Halo fin puis tracé continu ciselé
             for seg in pts.windows(2) {
                 let ((x0, y0), (x1, y1)) = (seg[0], seg[1]);
                 let lu = 0.5 * (x0 + x1) <= tx;
                 let c = if lu { theme.accent_vif } else { c_futur_trait };
-                ligne(img, rep, x0, y0, x1, y1, c.alpha(0.20), 2.8);
+                ligne(img, rep, x0, y0, x1, y1, c.alpha(0.16), 2.0);
             }
             for seg in pts.windows(2) {
                 let ((x0, y0), (x1, y1)) = (seg[0], seg[1]);
                 let lu = 0.5 * (x0 + x1) <= tx;
                 let c = if lu { theme.accent_vif } else { c_futur_trait };
-                ligne(img, rep, x0, y0, x1, y1, c, 1.55);
+                ligne(img, rep, x0, y0, x1, y1, c, 1.05);
             }
         }
         ModeFormeOnde::OndeStereo => {
@@ -248,9 +262,9 @@ pub fn peindre_barre_navigation(
             let demi = inner.h * 0.5;
             let mid_g = inner.y + demi * 0.5;
             let mid_d = y_sep + demi * 0.5;
-            let amp = demi * 0.43;
+            let amp = demi * 0.44;
 
-            ligne(img, rep, inner.x, y_sep, inner.droite(), y_sep, theme.grille, 1.0);
+            ligne(img, rep, inner.x, y_sep, inner.droite(), y_sep, theme.grille, 0.9);
             ligne(
                 img,
                 rep,
@@ -259,7 +273,7 @@ pub fn peindre_barre_navigation(
                 inner.droite(),
                 mid_g,
                 theme.grille.alpha(0.55),
-                0.8,
+                0.75,
             );
             ligne(
                 img,
@@ -269,17 +283,27 @@ pub fn peindre_barre_navigation(
                 inner.droite(),
                 mid_d,
                 theme.grille.alpha(0.55),
-                0.8,
+                0.75,
             );
 
-            let nb = ((inner.l / 3.2) as usize).clamp(48, NB_POINTS_OSCILLO);
+            let mut pic_st = 0.0_f32;
+            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
+                pic_st = pic_st.max(g.abs()).max(d.abs());
+            }
+            let gain = if pic_st > 0.006 {
+                (0.84 / pic_st.max(0.14)).clamp(1.0, 4.5)
+            } else {
+                1.0
+            };
+
+            let nb = ((inner.l / 2.2) as usize).clamp(64, NB_POINTS_OSCILLO);
             let mut pts_g = Vec::with_capacity(nb);
             let mut pts_d = Vec::with_capacity(nb);
             for i in 0..nb {
                 let t = i as f32 / (nb - 1) as f32;
                 let x = inner.x + t * inner.l;
-                let vg = echantillon_oscillo(&trame.oscillo_g, t).clamp(-1.0, 1.0);
-                let vd = echantillon_oscillo(&trame.oscillo_d, t).clamp(-1.0, 1.0);
+                let vg = (echantillon_oscillo(&trame.oscillo_g, t) * gain).clamp(-1.0, 1.0);
+                let vd = (echantillon_oscillo(&trame.oscillo_d, t) * gain).clamp(-1.0, 1.0);
                 let yg = (mid_g - vg * amp).clamp(inner.y + 1.0, y_sep - 1.0);
                 let yd = (mid_d - vd * amp).clamp(y_sep + 1.0, inner.bas() - 1.0);
                 pts_g.push((x, yg));
@@ -301,14 +325,14 @@ pub fn peindre_barre_navigation(
                         x1,
                         y1,
                         mid_c,
-                        if lu { c_lu_rempl } else { c_futur_rempl },
+                        if lu { c_lu_rempl.alpha(0.65) } else { c_futur_rempl.alpha(0.65) },
                     );
                 }
                 for seg in pts.windows(2) {
                     let ((x0, y0), (x1, y1)) = (seg[0], seg[1]);
                     let lu = 0.5 * (x0 + x1) <= tx;
                     let c = if lu { c_lu_trait } else { c_futur_trait };
-                    ligne(img, rep, x0, y0, x1, y1, c, 1.35);
+                    ligne(img, rep, x0, y0, x1, y1, c, 1.0);
                 }
             }
 
