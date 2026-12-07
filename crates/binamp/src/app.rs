@@ -48,7 +48,10 @@ use binamp_audio::{
     InfosFlux, InstantaneMoteur, ModeBandesEq, MoteurAudio, OptionsExport, PreferenceDecodeur,
     PrereglageEq, PresetCompresseur, ReglageEq, TrameAnalyse,
 };
-use binamp_biblio::{charger_pochette_disque, generer_pochette_demo, Playlist};
+use binamp_biblio::{
+    appliquer_masque_disque_cd, charger_pochette_disque, est_fichier_video, extraire_boucle_video,
+    generer_pochette_demo, BoucleVideo, Playlist,
+};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_materiel, cadre_theme,
     clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, echantillonner_pochette_oled_16x16,
@@ -298,6 +301,13 @@ pub struct BinampApp {
     palette_piste: Option<PalettePiste>,
     a_pochette_courante: bool,
     pochette_chemin: Option<PathBuf>,
+    // Petite boucle vidéo asynchrone pilotée par BudgetGraphique (Sobre = fixe, Équilibré = 18f/8fps, Riche = 36f/12fps)
+    tx_boucle_video: mpsc::Sender<(PathBuf, BudgetGraphique, Option<BoucleVideo>)>,
+    rx_boucle_video: mpsc::Receiver<(PathBuf, BudgetGraphique, Option<BoucleVideo>)>,
+    boucle_video: Option<BoucleVideo>,
+    boucle_video_clef: Option<(PathBuf, BudgetGraphique)>,
+    boucle_video_temps: f32,
+    boucle_video_dernier_idx: Option<usize>,
     // Cache GPU des 3 textures papier (pâte + relief vélin + relief toilé, thème Papier)
     textures_papier: Option<JeuTexturesPapier>,
     clef_texture_papier: Option<([u8; 4], ModeTheme, u8)>,
@@ -621,6 +631,7 @@ impl BinampApp {
         let (tx_ipc, rx_ipc) = mpsc::channel();
         let (tx_mpris, rx_mpris) = mpsc::channel();
         let (tx_fichiers, rx_fichiers) = mpsc::channel();
+        let (tx_boucle_video, rx_boucle_video) = mpsc::channel();
 
         let deco_cfg_init = reglages.decorations;
         appliquer_config_codecs(reglages.codecs);
@@ -684,6 +695,12 @@ impl BinampApp {
             palette_piste: None,
             a_pochette_courante: false,
             pochette_chemin: None,
+            tx_boucle_video,
+            rx_boucle_video,
+            boucle_video: None,
+            boucle_video_clef: None,
+            boucle_video_temps: 0.0,
+            boucle_video_dernier_idx: None,
             textures_papier: None,
             clef_texture_papier: None,
             textures_metal: None,
@@ -2340,6 +2357,10 @@ impl BinampApp {
         self.a_pochette_courante = false;
         self.pochette_oled_pixels = None;
         self.pochette_rgba_carre = None;
+        self.boucle_video = None;
+        self.boucle_video_clef = None;
+        self.boucle_video_temps = 0.0;
+        self.boucle_video_dernier_idx = None;
         self.version_pochette = self.version_pochette.wrapping_add(1);
 
         let Some(chemin) = chemin_actuel else {
@@ -2395,6 +2416,129 @@ impl BinampApp {
             self.palette_piste = Some(PalettePiste::depuis_cle_texte(&cle));
             self.appliquer_theme_effectif();
         }
+    }
+
+    /// Gère l'extraction asynchrone et l'animation en boucle ping-pong des miniatures vidéo
+    /// selon le budget graphique actif :
+    /// - `Sobre` : frame fixe uniquement (0 % CPU/GPU en lecture) ;
+    /// - `Equilibre` : boucle légère 18 frames à 8 IPS (~4,5 Mio RAM) ;
+    /// - `Riche` : boucle fluide 36 frames à 12 IPS (~9 Mio RAM).
+    fn synchroniser_boucle_video(
+        &mut self,
+        toile: &mut Toile,
+        dt: f32,
+        en_lecture: bool,
+        duree_sec: f64,
+    ) {
+        if self.demo {
+            return;
+        }
+        let budget = self.reglages.budget;
+        let chemin_actuel = self.playlist.piste_courante().map(|p| p.chemin.clone());
+
+        // 1. Vider les résultats asynchrones arrivés du thread d'extraction vidéo
+        while let Ok((ch_recu, bud_recu, bv_opt)) = self.rx_boucle_video.try_recv() {
+            if chemin_actuel.as_ref() == Some(&ch_recu) && bud_recu == budget {
+                self.boucle_video = bv_opt;
+                self.boucle_video_temps = 0.0;
+                self.boucle_video_dernier_idx = None;
+            }
+        }
+
+        // 2. Adapter la boucle au budget graphique courant
+        let params = match budget {
+            BudgetGraphique::Sobre => None,
+            BudgetGraphique::Equilibre => Some((18_usize, 8.0_f32)),
+            BudgetGraphique::Riche => Some((36_usize, 12.0_f32)),
+        };
+
+        let Some((nb_frames, ips)) = params else {
+            // Budget Sobre : libérer toute boucle en mémoire et restaurer la frame représentative fixe
+            if self.boucle_video.is_some() || self.boucle_video_clef.is_some() {
+                self.boucle_video = None;
+                self.boucle_video_clef = None;
+                self.boucle_video_temps = 0.0;
+                self.boucle_video_dernier_idx = None;
+                if let Some((ref rgba_c, l, h)) = self.pochette_rgba_carre {
+                    if let Some(tex_c) = self.texture_pochette_carree {
+                        toile.ecrire_texture(tex_c, [0, 0, l, h], rgba_c);
+                    }
+                    if let Some(tex_d) = self.texture_pochette {
+                        let disque_rgba = appliquer_masque_disque_cd(rgba_c, l, h);
+                        toile.ecrire_texture(tex_d, [0, 0, l, h], &disque_rgba);
+                    }
+                    self.pochette_oled_pixels = Some(echantillonner_pochette_oled_16x16(rgba_c, l, h));
+                }
+            }
+            return;
+        };
+
+        // 3. Lancer l'extraction asynchrone si la piste courante est une vidéo non encore préparée pour ce budget
+        if let Some(ref chemin) = chemin_actuel {
+            if est_fichier_video(chemin) {
+                let clef_cible = (chemin.clone(), budget);
+                if self.boucle_video_clef.as_ref() != Some(&clef_cible) {
+                    self.boucle_video_clef = Some(clef_cible);
+                    self.boucle_video = None;
+                    self.boucle_video_temps = 0.0;
+                    self.boucle_video_dernier_idx = None;
+                    let tx = self.tx_boucle_video.clone();
+                    let chemin_th = chemin.clone();
+                    let reveil = self.reveil.clone();
+                    let _ = thread::Builder::new()
+                        .name("binamp-boucle-video".into())
+                        .spawn(move || {
+                            let res = extraire_boucle_video(&chemin_th, duree_sec, nb_frames, ips);
+                            let _ = tx.send((chemin_th, budget, res));
+                            if let Some(r) = reveil {
+                                r.reveiller();
+                            }
+                        });
+                }
+            }
+        }
+
+        // 4. Avancer la boucle uniquement quand la lecture est active (0 upload GPU en pause ou masqué)
+        if !en_lecture {
+            return;
+        }
+        let Some(ref bv) = self.boucle_video else {
+            return;
+        };
+        if bv.frames_carre.is_empty() {
+            return;
+        }
+        self.boucle_video_temps += dt.clamp(0.0, 0.1);
+        let idx = bv.index_frame_pingpong(self.boucle_video_temps);
+        if self.boucle_video_dernier_idx == Some(idx) {
+            return;
+        }
+        self.boucle_video_dernier_idx = Some(idx);
+
+        let frame_carre = &bv.frames_carre[idx];
+        let (l, h) = (bv.largeur, bv.hauteur);
+        let tex_c = match self.texture_pochette_carree {
+            Some(t) => t,
+            None => {
+                let t = toile.creer_texture(l, h, FormatTexture::Couleur, false);
+                self.texture_pochette_carree = Some(t);
+                t
+            }
+        };
+        toile.ecrire_texture(tex_c, [0, 0, l, h], frame_carre);
+
+        let frame_disque = appliquer_masque_disque_cd(frame_carre, l, h);
+        let tex_d = match self.texture_pochette {
+            Some(t) => t,
+            None => {
+                let t = toile.creer_texture(l, h, FormatTexture::Couleur, false);
+                self.texture_pochette = Some(t);
+                t
+            }
+        };
+        toile.ecrire_texture(tex_d, [0, 0, l, h], &frame_disque);
+        self.pochette_oled_pixels = Some(echantillonner_pochette_oled_16x16(frame_carre, l, h));
+        self.a_pochette_courante = true;
     }
 
     fn synchroniser_textures_papier(&mut self, toile: &mut Toile) -> Option<JeuTexturesPapier> {
@@ -5135,6 +5279,12 @@ impl Application for BinampApp {
             return false;
         }
         self.synchroniser_pochette(toile);
+        self.synchroniser_boucle_video(
+            toile,
+            dt_eff,
+            etat.etat == EtatLecture::EnLecture && self.visible,
+            etat.infos.duree_sec,
+        );
         let z_ecran_fond = Zone::new(0.0, 0.0, w, h);
         rect(image, rep, z_ecran_fond, self.theme.fond);
         if self.theme.full_theme_actif() {
@@ -7533,6 +7683,8 @@ impl Application for BinampApp {
         let survol = self.survol_fille.get(id).copied();
 
         self.synchroniser_pochette(toile);
+        let duree_fille = self.moteur.etat().infos.duree_sec;
+        self.synchroniser_boucle_video(toile, 0.0, false, duree_fille);
         let z_fille_fond = Zone::new(0.0, 0.0, w, h);
         rect(image, rep, z_fille_fond, self.theme.fond);
         if self.theme.full_theme_actif() {

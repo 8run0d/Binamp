@@ -1,5 +1,6 @@
 //! Extraction, mise en cache disque et masquage circulaire CD des pochettes d'album.
 
+use crate::metadonnees::est_fichier_video;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat};
 use lofty::file::TaggedFileExt;
@@ -22,6 +23,160 @@ pub struct PochetteDisque {
     pub rgba: Vec<u8>,
     pub rgba_carre: Vec<u8>,
     pub chemin_cache: PathBuf,
+}
+
+/// Petite boucle vidéo carrée 256×256 RGBA (lecture aller-retour ping-pong sans couture)
+/// extraite en arrière-plan pour les fichiers vidéo selon le budget graphique actif.
+#[derive(Clone, Debug)]
+pub struct BoucleVideo {
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub ips: f32,
+    /// Frames carrées `largeur × hauteur × 4` (RGBA8) prêtes pour l'envoi GPU.
+    pub frames_carre: Vec<Vec<u8>>,
+}
+
+impl BoucleVideo {
+    /// Retourne l'indice de frame courant en lecture ping-pong (`0 → N-1 → 0`) pour éviter
+    /// toute coupure visuelle au bouclage.
+    #[inline]
+    pub fn index_frame_pingpong(&self, temps_sec: f32) -> usize {
+        let n = self.frames_carre.len();
+        if n <= 1 {
+            return 0;
+        }
+        let periode = 2 * (n - 1);
+        let pas = (temps_sec.max(0.0) * self.ips.max(1.0)).floor() as usize;
+        let m = pas % periode;
+        if m < n {
+            m
+        } else {
+            periode - m
+        }
+    }
+}
+
+/// Construit une copie avec masque circulaire CD anti-aliasé depuis un tampon carré RGBA8.
+pub fn appliquer_masque_disque_cd(rgba_carre: &[u8], largeur: u32, hauteur: u32) -> Vec<u8> {
+    let mut out = rgba_carre.to_vec();
+    appliquer_masque_cd(&mut out, largeur, hauteur);
+    out
+}
+
+/// Extrait en un seul appel `ffmpeg` une petite boucle vidéo carrée 256×256 RGBA
+/// (`nb_frames` images à `ips` images/s) depuis un passage représentatif de la vidéo.
+pub fn extraire_boucle_video(
+    chemin_video: &Path,
+    duree_sec: f64,
+    nb_frames: usize,
+    ips: f32,
+) -> Option<BoucleVideo> {
+    if !est_fichier_video(chemin_video) || nb_frames < 2 || ips <= 0.5 {
+        return None;
+    }
+    let ffmpeg = trouver_ffmpeg_local()?;
+    let n_cible = nb_frames.clamp(2, 48);
+    let ips_eff = ips.clamp(2.0, 24.0);
+    let octets_par_frame = (TAILLE_POCHETTE * TAILLE_POCHETTE * 4) as usize;
+    let filtre = format!(
+        "fps={ips_eff:.2},scale={d}:{d}:force_original_aspect_ratio=increase,crop={d}:{d}",
+        d = TAILLE_POCHETTE
+    );
+
+    // Choisir un instant représentatif hors écran noir d'intro, puis replier pour les vidéos courtes
+    let depart_principal = if duree_sec > 12.0 {
+        (duree_sec * 0.20).clamp(4.0, 25.0)
+    } else if duree_sec > 3.5 {
+        1.0
+    } else {
+        0.0
+    };
+    let mut departs = vec![depart_principal];
+    if depart_principal > 1.5 {
+        departs.push(1.0);
+    }
+    if depart_principal > 0.1 {
+        departs.push(0.0);
+    }
+
+    for ss in departs {
+        let ss_str = format!("{ss:.2}");
+        let nb_str = n_cible.to_string();
+        let mut cmd = std::process::Command::new(&ffmpeg);
+        cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
+        if ss > 0.05 {
+            cmd.args(["-ss", &ss_str]);
+        }
+        cmd.arg("-i")
+            .arg(chemin_video)
+            .args([
+                "-an",
+                "-sn",
+                "-dn",
+                "-vf",
+                &filtre,
+                "-frames:v",
+                &nb_str,
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "pipe:1",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let Ok(out) = cmd.output() else {
+            continue;
+        };
+        if !out.status.success() || out.stdout.len() < octets_par_frame * 2 {
+            continue;
+        }
+        let nb_reelles = (out.stdout.len() / octets_par_frame).min(n_cible);
+        if nb_reelles < 2 {
+            continue;
+        }
+        let mut frames_carre = Vec::with_capacity(nb_reelles);
+        for i in 0..nb_reelles {
+            let deb = i * octets_par_frame;
+            frames_carre.push(out.stdout[deb..deb + octets_par_frame].to_vec());
+        }
+        // Si toutes les frames sont quasiment noires (fondu long), tenter le repli suivant
+        let moy_lum = luminance_moyenne_rgba(&frames_carre[frames_carre.len() / 2]);
+        if moy_lum < 6.0 && ss > 0.1 {
+            continue;
+        }
+        return Some(BoucleVideo {
+            largeur: TAILLE_POCHETTE,
+            hauteur: TAILLE_POCHETTE,
+            ips: ips_eff,
+            frames_carre,
+        });
+    }
+    None
+}
+
+fn luminance_moyenne_rgba(rgba: &[u8]) -> f32 {
+    if rgba.len() < 4 {
+        return 0.0;
+    }
+    let mut somme = 0.0_f64;
+    let mut n = 0_u64;
+    // Sous-échantillonnage rapide 1 pixel sur 16
+    for chunk in rgba.chunks_exact(64) {
+        somme += 0.299 * chunk[0] as f64 + 0.587 * chunk[1] as f64 + 0.114 * chunk[2] as f64;
+        n += 1;
+    }
+    if n == 0 {
+        0.0
+    } else {
+        (somme / n as f64) as f32
+    }
 }
 
 /// Dossier local de cache des pochettes carré 256×256 au format PNG.
@@ -51,12 +206,21 @@ pub fn charger_pochette_disque(chemin_audio: &Path) -> Option<PochetteDisque> {
         None
     };
 
+    let est_video = est_fichier_video(chemin_audio);
     if rgba.is_none() {
-        let octets_source = fichier_tague
-            .as_ref()
-            .and_then(extraire_image_embarquee)
-            .or_else(|| chercher_image_dossier(chemin_audio))
-            .or_else(|| extraire_image_ffmpeg(chemin_audio))?;
+        let octets_source = if est_video {
+            // Pour une vidéo, toujours privilégier une vraie frame extraite de la vidéo
+            // (jamais une image générique qui traînerait dans le dossier parent).
+            extraire_image_ffmpeg(chemin_audio)
+                .or_else(|| fichier_tague.as_ref().and_then(extraire_image_embarquee))
+                .or_else(|| chercher_image_dossier(chemin_audio))?
+        } else {
+            fichier_tague
+                .as_ref()
+                .and_then(extraire_image_embarquee)
+                .or_else(|| chercher_image_dossier(chemin_audio))
+                .or_else(|| extraire_image_ffmpeg(chemin_audio))?
+        };
 
         let img = image::load_from_memory(&octets_source).ok()?;
         let carree = preparer_carre_256(&img)?;
@@ -204,6 +368,13 @@ fn calculer_cle_cache(chemin_audio: &Path, fichier: Option<&lofty::file::TaggedF
                 }
             }
         }
+    }
+
+    if est_fichier_video(chemin_audio) {
+        let canon = fs::canonicalize(chemin_audio).unwrap_or_else(|_| chemin_audio.to_path_buf());
+        fnv1a_alimenter(&mut hash, b"video_frame_v2\0");
+        fnv1a_alimenter(&mut hash, canon.to_string_lossy().as_bytes());
+        return format!("{hash:016x}");
     }
 
     if !album_trouve.is_empty() {
@@ -369,29 +540,40 @@ fn extraire_image_ffmpeg(chemin_audio: &Path) -> Option<Vec<u8>> {
     }
     let ffmpeg = trouver_ffmpeg_local()?;
 
-    // 1. D'abord chercher une pochette attachée (ex. miniature embarquée MP4/MKV/M4A) ou une image à ~1 s
-    for essais in [
-        &["-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "00:00:01", "-i"][..],
-        &["-nostdin", "-hide_banner", "-loglevel", "error", "-i"][..],
-    ] {
+    // Pour une vidéo : choisir une vraie frame représentative via le filtre `thumbnail` (évite les fondus noirs)
+    // avec repli progressif sur 1 s puis 0 s pour les clips courts.
+    let est_video = est_fichier_video(chemin_audio);
+    let filtre_video = format!(
+        "thumbnail=24,scale={d}:{d}:force_original_aspect_ratio=increase,crop={d}:{d}",
+        d = TAILLE_POCHETTE
+    );
+    let essais_ss: &[Option<&str>] = if est_video {
+        &[Some("00:00:04"), Some("00:00:01"), None]
+    } else {
+        &[Some("00:00:01"), None]
+    };
+    for ss_opt in essais_ss {
         let mut cmd = std::process::Command::new(&ffmpeg);
-        cmd.args(essais)
-            .arg(chemin_audio)
-            .args([
-                "-an",
-                "-sn",
-                "-dn",
-                "-frames:v",
-                "1",
-                "-f",
-                "image2pipe",
-                "-vcodec",
-                "png",
-                "pipe:1",
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
+        cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
+        if let Some(ss) = ss_opt {
+            cmd.args(["-ss", ss]);
+        }
+        cmd.arg("-i").arg(chemin_audio).args(["-an", "-sn", "-dn"]);
+        if est_video && ss_opt.is_some() {
+            cmd.args(["-vf", &filtre_video]);
+        }
+        cmd.args([
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "pipe:1",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -548,6 +730,58 @@ mod tests {
         let _ = fs::write(&homonyme, b"HOMO_BYTES");
         assert_eq!(chercher_image_dossier(&piste).as_deref(), Some(&b"HOMO_BYTES"[..]));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extraction_frame_et_boucle_video_ffmpeg() {
+        let Some(ffmpeg) = trouver_ffmpeg_local() else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("binamp-test-video-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let mp4 = dir.join("clip_anim.mp4");
+        // Génère un clip MP4 animé de 3 s (mire colorée testsrc2)
+        let st = std::process::Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=duration=3:size=320x240:rate=15",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&mp4)
+            .status();
+        if !st.is_ok_and(|s| s.success()) {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+
+        // Même si un cover.png factice existe dans le dossier, la vidéo doit extraire SA propre frame
+        let _ = fs::write(dir.join("cover.png"), b"not-a-valid-png");
+        let poch = charger_pochette_disque(&mp4).expect("miniature extraite de la vidéo");
+        assert_eq!(poch.largeur, TAILLE_POCHETTE);
+        assert_eq!(poch.hauteur, TAILLE_POCHETTE);
+        assert!(luminance_moyenne_rgba(&poch.rgba_carre) > 20.0);
+
+        let boucle = extraire_boucle_video(&mp4, 3.0, 12, 8.0).expect("boucle vidéo extraite");
+        assert!(boucle.frames_carre.len() >= 6);
+        assert_ne!(boucle.frames_carre[0], boucle.frames_carre[boucle.frames_carre.len() - 1]);
+        // Vérification ping-pong : aller puis retour fluide
+        let n = boucle.frames_carre.len();
+        assert_eq!(boucle.index_frame_pingpong(0.0), 0);
+        assert_eq!(boucle.index_frame_pingpong((n - 1) as f32 / boucle.ips + 0.001), n - 1);
+        assert_eq!(boucle.index_frame_pingpong(n as f32 / boucle.ips + 0.001), n - 2);
+
+        let _ = fs::remove_file(&poch.chemin_cache);
         let _ = fs::remove_dir_all(&dir);
     }
 }
