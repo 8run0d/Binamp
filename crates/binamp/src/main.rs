@@ -136,6 +136,16 @@ fn main() {
                 opts.onglet_params_initial = 0;
                 opts.ouvrir_modale_themes = true;
             }
+            "--params-liste-themes" => {
+                opts.ouvrir_parametres = true;
+                opts.onglet_params_initial = 0;
+                opts.ouvrir_liste_themes = true;
+            }
+            "--info-theme" => {
+                opts.ouvrir_parametres = true;
+                opts.onglet_params_initial = 0;
+                opts.ouvrir_info_theme = Some(3);
+            }
             "--vitesse-popover" => opts.ouvrir_popover_vitesse = true,
             "--sans-visu-fx" => opts.masquer_visu_fx = true,
             "--ordre-pl-gauche" => opts.playlist_sous_controles = true,

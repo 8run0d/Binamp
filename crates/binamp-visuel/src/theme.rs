@@ -998,8 +998,23 @@ pub struct FichierTheme {
     pub nom: String,
     #[serde(default)]
     pub auteur: String,
+    /// Date de création ou révision du thème (format libre, recommandé JJ/MM/AAAA), stockée dans le fichier.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub date: String,
+    /// Version propre du thème (distincte de `version`, le schéma du format).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version_theme: String,
+    /// Licence déclarée localement par l'auteur (ex. MIT, CC BY-SA 4.0).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub licence: String,
     #[serde(default)]
     pub description: String,
+    /// Note détaillée de l'auteur (inspirations, conseils d'usage, crédits), 100 % locale au fichier.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note_auteur: String,
+    /// Étiquettes / mots-clés locaux stockés dans le fichier pour l'affichage en liste.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub etiquettes: Vec<String>,
     #[serde(default)]
     pub style: StyleTheme,
     #[serde(default)]
@@ -1086,22 +1101,42 @@ impl FichierTheme {
                 clair: formater_rvb_hex(p.clair),
             })
             .collect();
-        let description = match style {
-            StyleTheme::Classique => {
-                "Minimalisme technique à angles droits, châssis biseautés et lueur d'accent."
-            }
-            StyleTheme::Papier => {
-                "Papier chaud éditorial aux coins arrondis organiques, encre mate et sans lueur."
-            }
-            StyleTheme::Hifi => {
-                "Hyper-réalisme matériel en aluminium brossé anodisé, visserie discrète, faders motorisés et écran OLED."
-            }
+        let (description, date, version_theme, licence, note_auteur, etiquettes) = match style {
+            StyleTheme::Classique => (
+                "Minimalisme technique à angles droits, châssis biseautés et lueur d'accent.",
+                "01/12/2026",
+                "1.0",
+                "Intégré Binamp",
+                "Socle de référence de Binamp : lisibilité immédiate, angles vifs, codes monospace et repères lumineux inspirés des instruments de mesure. Tout paquet incomplet retombe proprement sur ce socle.",
+                vec!["minimalisme", "sombre", "technique", "disque"],
+            ),
+            StyleTheme::Papier => (
+                "Papier chaud éditorial aux coins arrondis organiques, encre mate et sans lueur.",
+                "03/12/2026",
+                "1.0",
+                "Intégré Binamp",
+                "Pensé pour l'écoute longue en pleine lumière comme en mode nuit : grain de papier coton réglable, rondeur éditoriale années 70 et platine cassette à deux bobines (Crème, Chrome, Coque fumée).",
+                vec!["papier", "éditorial", "cassette", "organique"],
+            ),
+            StyleTheme::Hifi => (
+                "Hyper-réalisme matériel en aluminium brossé anodisé, visserie discrète, faders motorisés et écran OLED.",
+                "05/12/2026",
+                "1.0",
+                "Intégré Binamp",
+                "Hommage aux chaînes hi-fi et racks studio : façade métallique brossée, afficheur pixel LED, égaliseur graphique motorisé, compresseur type 1176 et tranches série 500.",
+                vec!["hi-fi", "studio", "métal", "oled"],
+            ),
         };
         Self {
             version: VERSION_SCHEMA_THEME,
             nom: style.nom().to_string(),
             auteur: "Binamp".to_string(),
+            date: date.to_string(),
+            version_theme: version_theme.to_string(),
+            licence: licence.to_string(),
             description: description.to_string(),
+            note_auteur: note_auteur.to_string(),
+            etiquettes: etiquettes.into_iter().map(String::from).collect(),
             style,
             mode_defaut: style.mode_defaut(),
             rayon_panneau: sombre_t.rayon_panneau,
