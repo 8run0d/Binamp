@@ -1236,7 +1236,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hote"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1255,6 +1255,8 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-plasma",
+ "wayland-protocols-wlr",
  "wgpu",
  "windows-sys 0.52.0",
  "winit",
@@ -1693,7 +1695,7 @@ dependencies = [
 
 [[package]]
 name = "matiere"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ron_spanned",
 ]
@@ -1755,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "mouvement"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "moxcms"
@@ -2689,7 +2691,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "ron_spanned"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
@@ -3251,7 +3253,7 @@ dependencies = [
 
 [[package]]
 name = "taches"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "tempfile"
@@ -3353,7 +3355,7 @@ dependencies = [
 
 [[package]]
 name = "toile"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "glam",

@@ -33,6 +33,18 @@ impl SpectrogrammeGpu {
         }
     }
 
+    /// Oublie le handle de texture GPU périmé après reconstruction du contexte graphique.
+    pub fn oublier_gpu(&mut self) {
+        self.texture = None;
+        self.colonne_courante = 0;
+        self.derniere_sequence = 0;
+    }
+
+    /// Indique si la texture GPU du spectrogramme est actuellement allouée.
+    pub fn a_texture_gpu(&self) -> bool {
+        self.texture.is_some()
+    }
+
     pub fn alimenter(&mut self, toile: &mut Toile, c: &CouleursVisu, trame: &TrameAnalyse) {
         let besoin_raz = self.texture.is_none()
             || self.dernier_clair != Some(c.clair)

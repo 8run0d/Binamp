@@ -1,6 +1,10 @@
 //! Application desktop BVue `Binamp` : fenêtre mère modulaire, fenêtres filles détachables,
 //! variante légère/compacte, raccourcis clavier, IPC et MPRIS2.
 
+use crate::acces::{
+    self, ContexteAcces, ID_BTN_ALEATOIRE, ID_BTN_PLAY_PAUSE, ID_BTN_PRECEDENT, ID_BTN_REPETITION,
+    ID_BTN_STOP, ID_BTN_SUIVANT, ID_POSITION, ID_RECHERCHE, ID_VOLUME,
+};
 use crate::assignations::{
     canonique_nommee, canonique_texte, ActionRaccourci, BoutonSourisAssign, CibleApprentissage,
     CibleContinueMidi, Declencheur, SourceContinueMidi,
@@ -377,6 +381,7 @@ pub struct BinampApp {
     geo_fille_entete: HashMap<String, (Zone, Zone, Zone, Zone)>,
     decorations: RegleDecorations,
     mods_courants: Modificateurs,
+    focus_acces: Option<hote::accesskit::NodeId>,
 
     // Canaux de fond (IPC, MPRIS, sélecteur fichiers, sauvegarde différée)
     sauvegarde: SauvegardeDifferee,
@@ -806,6 +811,7 @@ impl BinampApp {
             geo_fille_entete: HashMap::new(),
             decorations: RegleDecorations::new(deco_cfg_init),
             mods_courants: Modificateurs::default(),
+            focus_acces: None,
             sauvegarde,
             dernier_analyse_active: true,
             rx_ipc,
@@ -5719,6 +5725,158 @@ impl Application for BinampApp {
         self.presse_papiers = Some(pp);
     }
 
+    fn gpu_reconstruit(&mut self, toile: &mut Toile) {
+        // Ré-enregistre les polices embarquées sur la nouvelle toile GPU
+        enregistrer_polices(toile);
+
+        // Oublie tous les handles GPU issus de l'ancien appareil sans toucher à l'audio,
+        // à la playlist ni à la disposition des panneaux.
+        self.texture_pochette = None;
+        self.texture_pochette_carree = None;
+        self.boucle_video_dernier_idx = None;
+        self.textures_papier = None;
+        self.clef_texture_papier = None;
+        self.textures_metal = None;
+        self.clef_texture_metal = None;
+        self.banque_media_theme.oublier_gpu();
+        self.banque_media_deco.oublier_gpu();
+        self.banque_media_visu.oublier_gpu();
+        self.banque_media_fx.oublier_gpu();
+        self.visu_mere.oublier_gpu();
+        self.visu_fille.oublier_gpu();
+
+        // Recrée immédiatement les textures de pochette depuis le tampon CPU en mémoire
+        if self.a_pochette_courante {
+            if let Some((ref rgba_c, l, h)) = self.pochette_rgba_carre {
+                let tex_c = toile.creer_texture(l, h, FormatTexture::Couleur, false);
+                toile.ecrire_texture(tex_c, [0, 0, l, h], rgba_c);
+                self.texture_pochette_carree = Some(tex_c);
+
+                let disque_rgba = appliquer_masque_disque_cd(rgba_c, l, h);
+                let tex_d = toile.creer_texture(l, h, FormatTexture::Couleur, false);
+                toile.ecrire_texture(tex_d, [0, 0, l, h], &disque_rgba);
+                self.texture_pochette = Some(tex_d);
+            } else {
+                self.a_pochette_courante = false;
+                self.pochette_chemin = None;
+                self.synchroniser_pochette(toile);
+            }
+        } else if self.demo {
+            self.synchroniser_pochette(toile);
+        }
+
+        // Recrée les textures de thème actives et les banques de médias v3
+        let _ = self.synchroniser_textures_papier(toile);
+        let _ = self.synchroniser_textures_metal(toile);
+        self.synchroniser_medias_paquets(toile);
+    }
+
+    fn arbre_acces(&mut self, taille: Taille) -> hote::accesskit::TreeUpdate {
+        let etat = self.moteur.etat();
+        let (titre, artiste, _album, _infos, etat_lect, pos_sec, duree_sec, _backend) =
+            self.donnees_transport_courantes(&etat);
+        let ctx = ContexteAcces {
+            taille,
+            titre: &titre,
+            artiste: &artiste,
+            etat: etat_lect,
+            position_sec: pos_sec,
+            duree_sec,
+            volume: self.reglages.volume,
+            muet: etat.muet,
+            aleatoire: self.playlist.aleatoire,
+            repetition: self.playlist.repetition,
+            mode_leger: self.reglages.mode_leger,
+            filtre: &self.playlist_ui.filtre,
+            filtre_actif: self.playlist_ui.filtre_actif,
+            selection_playlist: self.playlist_ui.selection,
+            playlist: &self.playlist,
+            geo_transport: &self.geo_transport,
+            geo_leger: &self.geo_leger,
+            geo_playlist: &self.geo_playlist,
+            focus: self.focus_acces,
+        };
+        acces::construire_arbre(&ctx)
+    }
+
+    fn action_acces(&mut self, demande: hote::accesskit::ActionRequest) {
+        use hote::accesskit::{Action, ActionData};
+
+        match demande.action {
+            Action::Focus => {
+                self.focus_acces = Some(demande.target_node);
+                if demande.target_node == ID_RECHERCHE {
+                    if self.reglages.panneaux.playlist == EtatPanneau::Masque {
+                        self.reglages.panneaux.playlist = EtatPanneau::Ancre;
+                    }
+                    self.playlist_ui.filtre_actif = true;
+                } else {
+                    self.playlist_ui.filtre_actif = false;
+                    if let Some(idx) = acces::index_piste_depuis_id(demande.target_node) {
+                        if idx < self.playlist.len() {
+                            self.playlist_ui.selection = Some(idx);
+                        }
+                    }
+                }
+            }
+            Action::Click => {
+                self.focus_acces = Some(demande.target_node);
+                match demande.target_node {
+                    ID_BTN_PLAY_PAUSE => self.executer_action_raccourci(ActionRaccourci::PlayPause),
+                    ID_BTN_PRECEDENT => self.executer_action_raccourci(ActionRaccourci::Precedent),
+                    ID_BTN_STOP => self.executer_action_raccourci(ActionRaccourci::Stop),
+                    ID_BTN_SUIVANT => self.executer_action_raccourci(ActionRaccourci::Suivant),
+                    ID_BTN_ALEATOIRE => self.executer_action_raccourci(ActionRaccourci::Aleatoire),
+                    ID_BTN_REPETITION => self.executer_action_raccourci(ActionRaccourci::Repetition),
+                    ID_RECHERCHE => {
+                        if self.reglages.panneaux.playlist == EtatPanneau::Masque {
+                            self.reglages.panneaux.playlist = EtatPanneau::Ancre;
+                        }
+                        self.playlist_ui.filtre_actif = true;
+                    }
+                    id => {
+                        if let Some(idx) = acces::index_piste_depuis_id(id) {
+                            if idx < self.playlist.len() {
+                                self.playlist_ui.selection = Some(idx);
+                                self.jouer_index(idx);
+                            }
+                        }
+                    }
+                }
+            }
+            Action::Increment => match demande.target_node {
+                ID_VOLUME => self.executer_action_raccourci(ActionRaccourci::VolumePlus),
+                ID_POSITION => self.executer_action_raccourci(ActionRaccourci::Avancer5s),
+                _ => {}
+            },
+            Action::Decrement => match demande.target_node {
+                ID_VOLUME => self.executer_action_raccourci(ActionRaccourci::VolumeMoins),
+                ID_POSITION => self.executer_action_raccourci(ActionRaccourci::Reculer5s),
+                _ => {}
+            },
+            Action::SetValue => match demande.target_node {
+                ID_VOLUME => {
+                    if let Some(ActionData::NumericValue(v)) = demande.data {
+                        self.reglages.volume = ((v as f32) / 100.0).clamp(0.0, 1.0);
+                        self.moteur.regler_volume(self.reglages.volume);
+                    }
+                }
+                ID_POSITION => {
+                    if let Some(ActionData::NumericValue(v)) = demande.data {
+                        self.moteur.aller_a(v.max(0.0));
+                    }
+                }
+                ID_RECHERCHE => {
+                    if let Some(ActionData::Value(val)) = demande.data {
+                        self.playlist_ui.filtre = val.into_string();
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
     fn reveil(&mut self, r: Reveil) {
         self.reveil = Some(r.clone());
         if !self.services_demarre && !self.sans_services {
@@ -8001,7 +8159,10 @@ impl Application for BinampApp {
                         return;
                     }
                     if !mods.ctrl && !mods.alt {
-                        if let Some(t) = texte {
+                        let texte_eff = texte
+                            .as_deref()
+                            .or((*nommee == Some(Nommee::Espace)).then_some(" "));
+                        if let Some(t) = texte_eff {
                             if saisie_nom.chars().count() < 28 {
                                 saisie_nom.push_str(t);
                             }
@@ -8031,7 +8192,10 @@ impl Application for BinampApp {
                             return;
                         }
                         if !mods.ctrl && !mods.alt {
-                            if let Some(t) = texte {
+                            let texte_eff = texte
+                                .as_deref()
+                                .or((*nommee == Some(Nommee::Espace)).then_some(" "));
+                            if let Some(t) = texte_eff {
                                 self.modale_tags.valeur_champ_mut(champ).push_str(t);
                                 self.modale_tags.modifie = true;
                                 return;
@@ -8071,7 +8235,10 @@ impl Application for BinampApp {
                         _ => {}
                     }
                     if !mods.ctrl && !mods.alt {
-                        if let Some(t) = texte {
+                        let texte_eff = texte
+                            .as_deref()
+                            .or((*nommee == Some(Nommee::Espace)).then_some(" "));
+                        if let Some(t) = texte_eff {
                             self.playlist_ui.filtre.push_str(t);
                             return;
                         }
@@ -9278,7 +9445,10 @@ impl Application for BinampApp {
                     } else if *nommee == Some(Nommee::Retour) {
                         saisie_nom.pop();
                     } else if !mods.ctrl && !mods.alt {
-                        if let Some(t) = texte {
+                        let texte_eff = texte
+                            .as_deref()
+                            .or((*nommee == Some(Nommee::Espace)).then_some(" "));
+                        if let Some(t) = texte_eff {
                             if saisie_nom.chars().count() < 28 {
                                 saisie_nom.push_str(t);
                             }
@@ -9911,5 +10081,248 @@ mod tests {
         assert!(g.lecture.droite() < ao.centre[0], "Play est dans l'aile gauche");
         assert!(g.suivant.x > ao.centre[0], "Suivant est dans l'aile droite");
         assert!(g.bouton_ouvrir.x > ao.centre[0], "Ouvrir est dans l'aile droite");
+    }
+
+    #[test]
+    fn gpu_reconstruit_recree_textures_sans_interrompre_etat_ni_panneaux() {
+        let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
+
+        struct EnveloppeGpu {
+            app: BinampApp,
+            images: usize,
+            reconstruit: bool,
+            spectro_avant: bool,
+            spectro_juste_apres: bool,
+            pochette_recreee: bool,
+            metal_recree: bool,
+        }
+
+        impl Application for EnveloppeGpu {
+            fn image(
+                &mut self,
+                toile: &mut Toile,
+                img: &mut Image,
+                taille: Taille,
+                dt: f32,
+            ) -> bool {
+                self.images += 1;
+                if self.images == 2 && !self.reconstruit {
+                    self.spectro_avant = self.app.visu_mere.spectro.a_texture_gpu();
+                    self.app.gpu_reconstruit(toile);
+                    self.reconstruit = true;
+                    self.spectro_juste_apres = self.app.visu_mere.spectro.a_texture_gpu();
+                    self.pochette_recreee = self.app.texture_pochette.is_some()
+                        && self.app.texture_pochette_carree.is_some();
+                    self.metal_recree = self.app.textures_metal.is_some();
+                }
+                let suite = self.app.image(toile, img, taille, dt);
+                suite || self.images < 3
+            }
+        }
+
+        let fabrique = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            opts.mode_demo = true;
+            opts.style_theme_initial = Some(StyleTheme::Hifi);
+            opts.mode_visu_initial = Some(ModeVisualiseur::Spectrogramme);
+            opts.detacher_initial = vec![PanneauId::Fx, PanneauId::Playlist];
+            let mut app = BinampApp::nouvelle(toile, opts);
+            app.reglages.volume = 0.62;
+            EnveloppeGpu {
+                app,
+                images: 0,
+                reconstruit: false,
+                spectro_avant: false,
+                spectro_juste_apres: true,
+                pochette_recreee: false,
+                metal_recree: false,
+            }
+        };
+
+        let Ok((env, _)) = compter_images(fabrique, 960, 620, 1.0, 0.12, 60.0, &[]) else {
+            return;
+        };
+
+        assert!(env.reconstruit, "gpu_reconstruit doit avoir été exécuté");
+        assert!(env.spectro_avant, "la texture spectrogramme devait exister avant perte GPU");
+        assert!(
+            !env.spectro_juste_apres,
+            "gpu_reconstruit doit oublier la texture périmée du spectrogramme"
+        );
+        assert!(
+            env.app.visu_mere.spectro.a_texture_gpu(),
+            "le spectrogramme doit recréer sa texture GPU aux images suivantes"
+        );
+        assert!(env.pochette_recreee, "les textures de pochette doivent être recréées");
+        assert!(env.metal_recree, "les textures Hi-Fi doivent être recréées");
+        // État applicatif, volume, playlist et disposition des panneaux préservés
+        assert!((env.app.reglages.volume - 0.62).abs() < 1e-4);
+        assert!(!env.app.playlist.est_vide());
+        assert_eq!(env.app.reglages.panneaux.visu, EtatPanneau::Ancre);
+        assert_eq!(env.app.reglages.panneaux.fx, EtatPanneau::Detache);
+        assert_eq!(env.app.reglages.panneaux.playlist, EtatPanneau::Detache);
+    }
+
+    #[test]
+    fn arbre_acces_valide_json_et_actions_transport_volume_recherche() {
+        use hote::acces::{arbre_vers_json, verifier_arbre};
+        use hote::accesskit::{Action, ActionData, ActionRequest, Role, TreeId};
+
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        app.demo = false;
+        app.reglages.volume = 0.50;
+        let taille = Taille {
+            largeur: 960.0,
+            hauteur: 620.0,
+            densite: 1.0,
+        };
+
+        let arbre = app.arbre_acces(taille);
+        let anomalies = verifier_arbre(&arbre);
+        assert!(
+            anomalies.is_empty(),
+            "l'arbre AccessKit ne doit contenir aucune anomalie : {anomalies:?}"
+        );
+
+        let json = arbre_vers_json(&arbre);
+        assert!(!json.trim().is_empty(), "le JSON AccessKit ne doit pas être vide");
+        let valeur: serde_json::Value =
+            serde_json::from_str(&json).expect("arbre_vers_json doit produire un JSON valide");
+        assert!(valeur["nombre_noeuds"].as_u64().unwrap_or(0) >= 12);
+
+        // Vérifier présence des curseurs Volume et Position (Role::Slider + numeric_value)
+        let noeud_vol = arbre
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == ID_VOLUME)
+            .map(|(_, n)| n)
+            .expect("nœud Volume attendu");
+        assert_eq!(noeud_vol.role(), Role::Slider);
+        assert_eq!(noeud_vol.numeric_value(), Some(50.0));
+
+        let noeud_pos = arbre
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == ID_POSITION)
+            .map(|(_, n)| n)
+            .expect("nœud Position attendu");
+        assert_eq!(noeud_pos.role(), Role::Slider);
+        assert!(noeud_pos.numeric_value().is_some());
+
+        // Focus sur la recherche
+        app.action_acces(ActionRequest {
+            action: Action::Focus,
+            target_tree: TreeId::ROOT,
+            target_node: ID_RECHERCHE,
+            data: None,
+        });
+        assert!(app.playlist_ui.filtre_actif);
+        let arbre_focus = app.arbre_acces(taille);
+        assert_eq!(arbre_focus.focus, ID_RECHERCHE);
+        assert!(verifier_arbre(&arbre_focus).is_empty());
+
+        // SetValue sur la recherche
+        app.action_acces(ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node: ID_RECHERCHE,
+            data: Some(ActionData::Value("nocturne".into())),
+        });
+        assert_eq!(app.playlist_ui.filtre, "nocturne");
+
+        // Increment / Decrement sur le Volume
+        app.action_acces(ActionRequest {
+            action: Action::Increment,
+            target_tree: TreeId::ROOT,
+            target_node: ID_VOLUME,
+            data: None,
+        });
+        assert!((app.reglages.volume - 0.55).abs() < 1e-4);
+
+        app.action_acces(ActionRequest {
+            action: Action::Decrement,
+            target_tree: TreeId::ROOT,
+            target_node: ID_VOLUME,
+            data: None,
+        });
+        assert!((app.reglages.volume - 0.50).abs() < 1e-4);
+
+        // Click sur Lecture/Pause et Aléatoire
+        app.playlist.index_courant = None;
+        app.action_acces(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: ID_BTN_PLAY_PAUSE,
+            data: None,
+        });
+        assert_eq!(
+            app.playlist.index_courant,
+            Some(0),
+            "Click sur Lecture/Pause doit lancer la piste courante"
+        );
+
+        let alea_avant = app.playlist.aleatoire;
+        app.action_acces(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: ID_BTN_ALEATOIRE,
+            data: None,
+        });
+        assert_eq!(app.playlist.aleatoire, !alea_avant);
+    }
+
+    #[test]
+    fn nommee_espace_bascule_lecture_hors_saisie_et_reste_texte_dans_filtre() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        app.demo = false;
+
+        // 1. Dans le filtre de playlist : Nommee::Espace (même sans texte) écrit un espace sans lancer PlayPause
+        app.playlist.index_courant = None;
+        app.playlist_ui.filtre = "bach".into();
+        app.playlist_ui.filtre_actif = true;
+        app.evenement(&Evenement::Touche {
+            nommee: Some(Nommee::Espace),
+            texte: None,
+            mods: Modificateurs::default(),
+        });
+        assert_eq!(app.playlist_ui.filtre, "bach ");
+        assert_eq!(
+            app.playlist.index_courant, None,
+            "Espace dans le filtre ne doit pas déclencher Lecture/Pause"
+        );
+
+        // 2. Hors champ de saisie : Nommee::Espace (sans texte) déclenche PlayPause
+        app.playlist_ui.filtre_actif = false;
+        app.evenement(&Evenement::Touche {
+            nommee: Some(Nommee::Espace),
+            texte: None,
+            mods: Modificateurs::default(),
+        });
+        assert_eq!(
+            app.playlist.index_courant,
+            Some(0),
+            "Nommee::Espace hors saisie doit déclencher Lecture/Pause"
+        );
+
+        // 3. Nommee::Espace + texte: Some(" ") ne doit pas exécuter l'action deux fois
+        let alea_avant = app.playlist.aleatoire;
+        app.reglages.assignations.assigner_action(
+            ActionRaccourci::Aleatoire,
+            Declencheur::clavier(" "),
+        );
+        app.evenement(&Evenement::Touche {
+            nommee: Some(Nommee::Espace),
+            texte: Some(" ".into()),
+            mods: Modificateurs::default(),
+        });
+        assert_eq!(
+            app.playlist.aleatoire, !alea_avant,
+            "Nommee::Espace + texte espace doit déclencher l'action exactement une fois"
+        );
     }
 }

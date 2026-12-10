@@ -2,6 +2,7 @@
 
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
+mod acces;
 mod app;
 mod assignations;
 mod decorations;
@@ -71,6 +72,15 @@ fn val_hex(b: u8) -> Option<u8> {
     }
 }
 
+/// Retourne la ligne de version homogène de Binamp et du moteur BVue.
+fn ligne_version() -> String {
+    format!(
+        "binamp {} — {}",
+        env!("CARGO_PKG_VERSION"),
+        hote::version_moteur()
+    )
+}
+
 fn afficher_aide() {
     println!(
         "Binamp — lecteur audio desktop natif BVue\n\n\
@@ -90,6 +100,7 @@ fn afficher_aide() {
              --theme classique|papier        Thème visuel (Binamp Classique ou Papier)\n\
              --mode-visu decibel|constellation|pulsar|cosmos|flux|grille3d|polygones|sinusoides|sismographe|relief|spectro|fft|oscillo\n\
              --palette accent|mono|nb|duo|gradient|halo\n\
+           binamp --version | -V             Affiche la version de Binamp et du moteur BVue\n\
            binamp --aide                     Affiche cette aide\n\n\
          Raccourcis clavier :\n\
            Espace : Lecture/Pause · ←/→ : ±5 s · ↑/↓ : Volume · N/P : Suivant/Précédent\n\
@@ -113,6 +124,10 @@ fn main() {
         match args[i].as_str() {
             "--aide" | "-h" | "--help" => {
                 afficher_aide();
+                return;
+            }
+            "--version" | "-V" => {
+                println!("{}", ligne_version());
                 return;
             }
             "--leger" => opts.forcer_leger = true,
@@ -392,11 +407,28 @@ fn main() {
         taille_initiale: Some((1360.0, 820.0)),
         icone: hote::IconeFenetre::depuis_png(include_bytes!("../../../outils/binamp-64.png")),
         nom: Some("binamp".into()),
+        accessible: true,
         ..Default::default()
     };
 
     if let Err(err) = lancer(options_fenetre, move |toile, _| BinampApp::nouvelle(toile, opts)) {
         eprintln!("erreur lancement Binamp : {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_inclut_binamp_et_moteur_bvue() {
+        let v = ligne_version();
+        assert!(
+            v.starts_with(&format!("binamp {} — BVue ", env!("CARGO_PKG_VERSION"))),
+            "format de version inattendu : {v}"
+        );
+        assert!(v.contains(hote::VERSION));
+        assert!(v.contains(hote::COMMIT));
     }
 }

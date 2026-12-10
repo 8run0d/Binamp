@@ -395,7 +395,20 @@ pub fn canonique_nommee(n: Nommee) -> Option<&'static str> {
         Nommee::Fin => "Fin",
         Nommee::PageHaut => "PageHaut",
         Nommee::PageBas => "PageBas",
+        Nommee::F1 => "F1",
+        Nommee::F2 => "F2",
+        Nommee::F3 => "F3",
+        Nommee::F4 => "F4",
+        Nommee::F5 => "F5",
         Nommee::F6 => "F6",
+        Nommee::F7 => "F7",
+        Nommee::F8 => "F8",
+        Nommee::F9 => "F9",
+        Nommee::F10 => "F10",
+        Nommee::F11 => "F11",
+        Nommee::F12 => "F12",
+        Nommee::Inser => "Inser",
+        Nommee::Espace => " ",
         Nommee::Echap | Nommee::Tab => return None,
     })
 }
@@ -633,5 +646,41 @@ mod tests {
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].0, CibleContinueMidi::Volume);
         assert!((res[0].1 - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn nommee_espace_et_touches_fonction_f1_f12_reconnues() {
+        let mut t = TableAssignations::default();
+        assert_eq!(canonique_nommee(Nommee::Espace), Some(" "));
+        assert_eq!(
+            t.trouver_clavier(canonique_nommee(Nommee::Espace).unwrap(), Modificateurs::default()),
+            Some(ActionRaccourci::PlayPause)
+        );
+        let touches_f = [
+            (Nommee::F1, "F1"),
+            (Nommee::F2, "F2"),
+            (Nommee::F3, "F3"),
+            (Nommee::F4, "F4"),
+            (Nommee::F5, "F5"),
+            (Nommee::F6, "F6"),
+            (Nommee::F7, "F7"),
+            (Nommee::F8, "F8"),
+            (Nommee::F9, "F9"),
+            (Nommee::F10, "F10"),
+            (Nommee::F11, "F11"),
+            (Nommee::F12, "F12"),
+            (Nommee::Inser, "Inser"),
+        ];
+        for (touche, attendu) in touches_f {
+            assert_eq!(canonique_nommee(touche), Some(attendu));
+        }
+        // Assignation et résolution d'une touche de fonction sur une action multimédia
+        let decl_f8 = Declencheur::clavier("F8");
+        assert_eq!(decl_f8.etiquette(), "F8");
+        t.assigner_action(ActionRaccourci::Suivant, decl_f8);
+        assert_eq!(
+            t.trouver_clavier(canonique_nommee(Nommee::F8).unwrap(), Modificateurs::default()),
+            Some(ActionRaccourci::Suivant)
+        );
     }
 }

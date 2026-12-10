@@ -606,6 +606,12 @@ impl BanqueMediasGpu {
         self.clef.clear();
     }
 
+    /// Oublie les handles GPU périmés après reconstruction du contexte graphique, sans libérer sur la nouvelle toile.
+    pub fn oublier_gpu(&mut self) {
+        self.textures.clear();
+        self.clef.clear();
+    }
+
     /// Charge toutes les images référencées par `medias` depuis `ressources` dans la toile GPU.
     pub fn charger(
         &mut self,

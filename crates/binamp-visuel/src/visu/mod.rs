@@ -360,6 +360,11 @@ impl EtatVisualiseur {
         }
     }
 
+    /// Oublie les handles GPU périmés tout en conservant le mode et l'état d'animation.
+    pub fn oublier_gpu(&mut self) {
+        self.spectro.oublier_gpu();
+    }
+
     /// Déclenche une transition douce en fondu (`950 ms`) vers une nouvelle visualisation.
     pub fn declencher_transition(&mut self, vers: ModeVisualiseur) {
         self.temps_dans_mode = 0.0;
