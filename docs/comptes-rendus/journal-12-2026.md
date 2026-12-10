@@ -3,6 +3,19 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 10/12/2026 (matin) — Découplage pré-volume, catalogue des décorations, taille auto et thème *Nothing* en portrait
+
+- **Visualisations et formes d'onde indépendantes du volume d'écoute** (`a3a6ed8`) :
+  - séparation du flux d'analyse pré-volume / post-FX dans `binamp-audio` (`dsp.rs`, `analyse.rs`, `moteur.rs`), avec courbe dynamique monotone `courbe_dynamique_onde` dans `binamp-visuel` (`jauges.rs`, `transport.rs`, `visu/mod.rs`) ;
+  - le VU-mètre vertical de sortie en bord droit du corps (thèmes Classique / Papier) et le mini VU-mètre sortie de *Nothing* restent liés au volume de sortie et aux pics de saturation (`sortie_*`).
+- **Catalogue des décorations & taille automatique sans zone vide** (`b3ab885`, avec `BVue` `8a7e235` `DemandeFenetre::Taille`) :
+  - remplacement de l'accumulation de boutons dans `Paramètres → Apparence` par un carrousel d'aperçus des décorations et une fenêtre native dédiée *Catalogue des décorations* (`catalogue-decos`) ;
+  - première installation / première ouverture sur le corps seul (`860×266` en paysage, `410×650` en portrait), sans zone vide dessous, et adaptation automatique de la taille de fenêtre à chaque ajout, retrait, détachement de vue ou changement d'orientation.
+- **Nouveau thème *Nothing* en mode portrait** (`5620a1d`, `themes/nothing.binamptheme`, `crates/binamp-visuel/src/nothing.rs`) :
+  - 5ᵉ univers visuel inspiré de Nothing OS : grand lecteur circulaire rouge tournant avec couronne 48 LED de progression, police matricielle **NDot** 5×7, banque d'icônes pixel 7×7, forme d'onde et curseurs Volume / Pan en matrices de points LED, châssis industriel (micro-grille, vis, séparateurs pointillés) en Sombre OLED et Clair gris mat, et barre légère dédiée ;
+  - orientation portrait native (`410×650` corps seul, colonne portrait fixe à gauche + vues empilées à droite dès qu'une vue est ancrée), barre supérieure compacte sous `540 px` sans chevauchement et option CLI `--theme nothing`.
+- **Vérifications** : `cargo test --workspace` vert (76 sur 76 tests, 0 avertissement), captures hors écran vérifiées et installation locale release effectuée (`~/.local/share/binamp/bin/binamp`).
+
 ## 10/12/2026 — Alignement moteur BVue 0.4.0 (`--version`, robustesse GPU, AccessKit et touches `F1..F12`)
 
 - **Câblage moteur `BVue 0.4.0`** (`3b38182`, branche publique `52055ac` poussée sur `github/main`) :

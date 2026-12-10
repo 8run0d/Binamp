@@ -26,9 +26,27 @@ Double-cliquez sur un morceau, la lecture démarre instantanément. Pas de compt
 
 ---
 
-## Quatre univers visuels & réglages propres à chaque thème
+## Cinq univers visuels & réglages propres à chaque thème
 
-Binamp embarque quatre esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture, palette ou lueur, platine choisie).
+Binamp embarque cinq esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture, palette ou lueur, platine choisie).
+
+### Thème *Nothing* : design industriel en mode portrait (lecteur rouge tournant, police NDot & matrice LED)
+
+<table>
+  <tr>
+    <td align="center" width="42%">
+      <img src="./docs/medias/theme-nothing-portrait.png" alt="Thème Nothing en mode portrait — disque rouge tournant, couronne 48 points LED, police matricielle NDot, icônes pixel et curseurs en points" />
+      <br /><strong>Nothing · Mode Portrait (Corps seul)</strong><br /><sub>Format baladeur portrait compact (410×650), grand lecteur rouge tournant, police NDot et matrice LED</sub>
+    </td>
+    <td align="center" width="58%">
+      <img src="./docs/medias/theme-nothing-vues.png" alt="Thème Nothing avec vues ancrées à droite — lecteur portrait fixe à gauche et Visualisation, Rack FX, Playlist empilés à droite" />
+      <br /><strong>Nothing · Portrait + Vues ancrées</strong><br /><sub>Le corps portrait reste ancré à gauche et les vues actives s'empilent proprement à droite</sub>
+    </td>
+  </tr>
+</table>
+
+- **Orientation portrait native** : pensé comme un objet audio vertical, le corps seul adopte automatiquement un gabarit portrait sans espace vide ; dès qu'une vue (`VISU`, `FX`, `PLAYLIST`) est ajoutée, elle vient s'empiler dans la colonne de droite.
+- **Lecteur circulaire rouge tournant & esthétique matricielle** : disque rouge signature avec couronne de 48 points LED de progression, perforations rotatives, moyeu mécanique ou pochette sertie, police matricielle **NDot** (5×7 points circulaires), banque d'icônes pixel 7×7, forme d'onde et curseurs Volume / Pan entièrement en points LED (modes Sombre OLED et Clair gris mat industriel).
 
 ### Thème *Kinétik* : collage géométrique animé (Okazz × cubisme utilitaire)
 
@@ -121,7 +139,7 @@ Binamp prend en charge les **paquets autonomes ZIP v3** (ressources, sprites et 
 
 ## Modulaire : un lecteur, toutes les formes
 
-Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapte automatiquement à la taille de la fenêtre** (aucun espace mort, jamais de playlist perdue en mode portrait) et se réorganise à la main :
+Visualisation, Rack FX et Playlist ne sont jamais figés : à la **première ouverture**, seul le corps du lecteur s'affiche (sans zone vide dessous), puis **la taille de la fenêtre et la mise en page s'adaptent automatiquement** à chaque ajout, retrait ou détachement de vue (ainsi qu'au passage portrait ↔ paysage) et se réorganisent à la main :
 
 - **Glisser-déposer** : saisissez l'en-tête d'un panneau (ou son onglet `VISU` / `FX` / `PLAYLIST` en haut) pour le placer au-dessus/en dessous d'un autre, le basculer dans la colonne de droite ou le sortir au bord de la fenêtre pour le détacher.
 - **Masquage optionnel des barres (`Paramètres → Système`)** : affichées par défaut, les barres de titre de la fenêtre principale et des sous-fenêtres détachées peuvent être masquées avec révélation à la demande via `Alt`, `AltGr` et/ou **survol du bord supérieur** (choix multiples, au moins un déclencheur obligatoire). Chaque fenêtre détachée dispose aussi de son bouton **`ÉPINGLER`** pour choisir librement de la garder au premier plan ou non.
@@ -153,9 +171,9 @@ Visualisation, Rack FX et Playlist ne sont jamais figés : **l'interface s'adapt
 
 ---
 
-## Réglages en 3 volets, catalogue des thèmes, raccourcis souris & MIDI Learn
+## Réglages en 3 volets, catalogues Thèmes & Décorations, raccourcis souris & MIDI Learn
 
-Les paramètres sont organisés en **3 volets clairs** : **Apparence** (carrousel d'aperçu des thèmes, bouton **Liste des thèmes** ouvrant une fenêtre native dédiée avec auteur, date et fiche d'informations locale, puis commandes propres au thème sélectionné), **Contrôles** et **Système** (avec sous-menu déployable **Codecs**, décorations de fenêtres et mises à jour).
+Les paramètres sont organisés en **3 volets clairs** : **Apparence** (carrousel d'aperçu des **thèmes** + bouton **Liste des thèmes**, carrousel d'aperçu des **décorations** + bouton **Liste des décos** ouvrant chacun sa fenêtre native dédiée, puis commandes propres au thème sélectionné), **Contrôles** et **Système** (avec sous-menu déployable **Codecs**, décorations de fenêtres et mises à jour).
 
 <table>
   <tr>
@@ -200,7 +218,7 @@ Le bouton `+` permet d'ajouter uniquement les appareils souhaités — chacun ac
 - **MIDI Learn continu (CC & PitchBend)** : branchez un contrôleur MIDI à chaud (Linux RawMIDI & Windows WinMM natif, zéro pilote additionnel) pour piloter **Volume**, **Balance**, **Vitesse de lecture**, **Position**, **EQ**, **Compresseur** ou **Imagerie Stéréo**.
 
 ### Visualisations, Playlists, Tags & Conversion audio
-- **13 visualisations** temps réel (`Décibel 2D`, `Constellation`, `Orbite Pulsar`, `Cosmos Bulle`, `Flux Particules`, `Grille 3D`, `Polygones`, `Sinusoïdes`, `Sismographe`, `Relief`, `Spectrogramme`, `FFT 64`, `Oscilloscope`), **6 palettes**, préréglages partageables `.binampvisu`, mode **Showcase** et plein écran au double-clic.
+- **13 visualisations** temps réel (`Décibel 2D`, `Constellation`, `Orbite Pulsar`, `Cosmos Bulle`, `Flux Particules`, `Grille 3D`, `Polygones`, `Sinusoïdes`, `Sismographe`, `Relief`, `Spectrogramme`, `FFT 64`, `Oscilloscope`) **indépendantes du volume d'écoute utilisateur** (analyse pré-volume pour conserver toute la dynamique musicale même à faible niveau, seul le VU-mètre de sortie vertical en bord de corps restant lié au réglage d'écoute et aux pics de saturation), **6 palettes**, préréglages partageables `.binampvisu`, mode **Showcase** et plein écran au double-clic.
 - **Playlists & Tags** : format ouvert `.playlist`, import/export `.m3u` / `.m3u8` / `.pls`, file d'attente prioritaire, filtre instantané, édition des métadonnées et pochettes (`Infos & Tags`, clic sur le titre ou `I` / `T`).
 - **Fenêtre dédiée « Enregistrer sous / Convertir »** (`Ctrl+Maj+S`, menu `BINAMP` ou `ENREG. SOUS / CONV.`) : convertit la piste courante, toute la playlist ou un autre fichier (bouton ou glisser-déposer direct) vers **8 formats** (`FLAC`, `WAV 16 bits`, `WAV 24 bits`, `AIFF`, `MP3 320k`, `OGG`, `OPUS`, `M4A`), extrait directement l'audio des fichiers vidéo (`VIDÉO → AUDIO`), avec ou sans application du Rack FX. Conçu pour les gros fichiers avec suivi temps réel (étape, pourcentage, durée traitée, vitesse, estimation du temps restant, taille écrite) et **annulation immédiate** avec nettoyage automatique du fichier partiel.
 - **Fenêtre dédiée « À propos »** (menu `BINAMP` ou `?`) : version installée, état du moteur audio / `ffmpeg` et récapitulatif complet des raccourcis et gestes.
