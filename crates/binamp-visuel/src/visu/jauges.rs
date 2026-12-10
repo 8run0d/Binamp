@@ -141,6 +141,18 @@ fn echantillon_oscillo(tab: &[f32; NB_POINTS_OSCILLO], t: f32) -> f32 {
     tab[i0] + (tab[i1] - tab[i0]) * frac
 }
 
+/// Courbe perceptuelle fixe et strictement monotone appliquée au signal pré-volume :
+/// rend les passages doux lisibles sans normalisation par trame, en préservant la dynamique musicale.
+#[inline]
+pub(crate) fn courbe_dynamique_onde(x: f32) -> f32 {
+    let a = x.abs().clamp(0.0, 1.0);
+    if a < 1e-4 {
+        0.0
+    } else {
+        x.signum() * a.powf(0.78)
+    }
+}
+
 /// Peint la barre de navigation principale selon le mode actif (forme d'onde piste ou 4 modes dynamiques).
 #[allow(clippy::too_many_arguments)]
 pub fn peindre_barre_navigation(
@@ -201,25 +213,13 @@ pub fn peindre_barre_navigation(
             let amp = inner.h * 0.45;
             ligne(img, rep, inner.x, mid, inner.droite(), mid, theme.grille, 0.85);
 
-            // Gain adaptatif doux : rend l'onde vive et lisible même sur un passage calme,
-            // sans jamais amplifier le bruit de fond sous le seuil de silence.
-            let mut pic_osc = 0.0_f32;
-            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
-                pic_osc = pic_osc.max((0.5 * (g + d)).abs());
-            }
-            let gain = if pic_osc > 0.006 {
-                (0.84 / pic_osc.max(0.14)).clamp(1.0, 4.5)
-            } else {
-                1.0
-            };
-
             let nb = ((inner.l / 2.0) as usize).clamp(64, NB_POINTS_OSCILLO);
             let mut pts = Vec::with_capacity(nb);
             for i in 0..nb {
                 let t = i as f32 / (nb - 1) as f32;
                 let g = echantillon_oscillo(&trame.oscillo_g, t);
                 let d = echantillon_oscillo(&trame.oscillo_d, t);
-                let v = (0.5 * (g + d) * gain).clamp(-1.0, 1.0);
+                let v = courbe_dynamique_onde(0.5 * (g + d));
                 let x = inner.x + t * inner.l;
                 let y = (mid - v * amp).clamp(inner.y + 1.0, inner.bas() - 1.0);
                 pts.push((x, y));
@@ -286,24 +286,14 @@ pub fn peindre_barre_navigation(
                 0.75,
             );
 
-            let mut pic_st = 0.0_f32;
-            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
-                pic_st = pic_st.max(g.abs()).max(d.abs());
-            }
-            let gain = if pic_st > 0.006 {
-                (0.84 / pic_st.max(0.14)).clamp(1.0, 4.5)
-            } else {
-                1.0
-            };
-
             let nb = ((inner.l / 2.2) as usize).clamp(64, NB_POINTS_OSCILLO);
             let mut pts_g = Vec::with_capacity(nb);
             let mut pts_d = Vec::with_capacity(nb);
             for i in 0..nb {
                 let t = i as f32 / (nb - 1) as f32;
                 let x = inner.x + t * inner.l;
-                let vg = (echantillon_oscillo(&trame.oscillo_g, t) * gain).clamp(-1.0, 1.0);
-                let vd = (echantillon_oscillo(&trame.oscillo_d, t) * gain).clamp(-1.0, 1.0);
+                let vg = courbe_dynamique_onde(echantillon_oscillo(&trame.oscillo_g, t));
+                let vd = courbe_dynamique_onde(echantillon_oscillo(&trame.oscillo_d, t));
                 let yg = (mid_g - vg * amp).clamp(inner.y + 1.0, y_sep - 1.0);
                 let yd = (mid_d - vd * amp).clamp(y_sep + 1.0, inner.bas() - 1.0);
                 pts_g.push((x, yg));
@@ -620,12 +610,18 @@ pub fn peindre_vumetres(
 
     let h_piste = ((inner.h - 4.0) * 0.5).max(8.0);
     let canaux = [
-        ("L", trame.rms_g, trame.crete_g, trame.clip_g, inner.y),
+        (
+            "L",
+            trame.sortie_rms_g,
+            trame.sortie_crete_g,
+            trame.sortie_clip_g,
+            inner.y,
+        ),
         (
             "R",
-            trame.rms_d,
-            trame.crete_d,
-            trame.clip_d,
+            trame.sortie_rms_d,
+            trame.sortie_crete_d,
+            trame.sortie_clip_d,
             inner.y + h_piste + 4.0,
         ),
     ];
@@ -758,8 +754,8 @@ pub fn peindre_vumetres_verticaux(
         Couleur([252, 252, 255, 235])
     };
     let canaux = [
-        (trame.rms_g, trame.crete_g, trame.clip_g),
-        (trame.rms_d, trame.crete_d, trame.clip_d),
+        (trame.sortie_rms_g, trame.sortie_crete_g, trame.sortie_clip_g),
+        (trame.sortie_rms_d, trame.sortie_crete_d, trame.sortie_clip_d),
     ];
 
     for (c_idx, (rms, crete, clip)) in canaux.into_iter().enumerate() {

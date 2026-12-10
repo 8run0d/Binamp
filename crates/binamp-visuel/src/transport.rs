@@ -29,7 +29,8 @@ use crate::theme::{
     ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
 };
 use crate::visu::{
-    peindre_barre_navigation, peindre_mini_spectre, peindre_vumetres_verticaux, ModeFormeOnde,
+    courbe_dynamique_onde, peindre_barre_navigation, peindre_mini_spectre,
+    peindre_vumetres_verticaux, ModeFormeOnde,
 };
 use binamp_audio::{EtatLecture, FormeOndePiste, InfosFlux, TrameAnalyse};
 use binamp_biblio::{formater_duree, ModeRepetition};
@@ -3057,16 +3058,6 @@ fn peindre_afficheur_oled_marantz(
             // Ligne médiane très discrète
             rect(img, rep, Zone::new(z_visu.x, mid_y - 0.5, z_visu.l, 1.0), c_eteint);
 
-            let mut pic_osc = 0.0_f32;
-            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
-                pic_osc = pic_osc.max((0.5 * (g + d)).abs());
-            }
-            let gain = if pic_osc > 0.006 {
-                (0.86 / pic_osc.max(0.14)).clamp(1.0, 4.5)
-            } else {
-                1.0
-            };
-
             let n_osc = trame.oscillo_g.len().max(2);
             let mut y_prec: Option<f32> = None;
             for c in 0..nb_col {
@@ -3076,7 +3067,7 @@ fn peindre_afficheur_oled_marantz(
                 let fr = f - i0 as f32;
                 let g = trame.oscillo_g[i0] + (trame.oscillo_g[i1] - trame.oscillo_g[i0]) * fr;
                 let d = trame.oscillo_d[i0] + (trame.oscillo_d[i1] - trame.oscillo_d[i0]) * fr;
-                let v = (0.5 * (g + d) * gain).clamp(-1.0, 1.0);
+                let v = courbe_dynamique_onde(0.5 * (g + d));
                 let py = (mid_y - v * amp).clamp(z_visu.y + 0.5, z_visu.bas() - h_px - 0.5);
                 let x = z_visu.x + c as f32 * pas_x;
                 if let Some(yp) = y_prec {
@@ -3105,16 +3096,6 @@ fn peindre_afficheur_oled_marantz(
             let h_px = 1.35_f32;
             let n_osc = trame.oscillo_g.len().max(2);
 
-            let mut pic_st = 0.0_f32;
-            for (&g, &d) in trame.oscillo_g.iter().zip(trame.oscillo_d.iter()) {
-                pic_st = pic_st.max(g.abs()).max(d.abs());
-            }
-            let gain = if pic_st > 0.006 {
-                (0.86 / pic_st.max(0.14)).clamp(1.0, 4.5)
-            } else {
-                1.0
-            };
-
             for (ci, (buf, col)) in [(&trame.oscillo_g, c_accent), (&trame.oscillo_d, c_blanc)]
                 .into_iter()
                 .enumerate()
@@ -3129,7 +3110,7 @@ fn peindre_afficheur_oled_marantz(
                     let i0 = (f.floor() as usize).min(n_osc - 1);
                     let i1 = (i0 + 1).min(n_osc - 1);
                     let fr = f - i0 as f32;
-                    let v = ((buf[i0] + (buf[i1] - buf[i0]) * fr) * gain).clamp(-1.0, 1.0);
+                    let v = courbe_dynamique_onde(buf[i0] + (buf[i1] - buf[i0]) * fr);
                     let py = (ym - v * amp - h_px * 0.5).clamp(y0, y0 + h_demi - h_px);
                     let x = z_visu.x + c as f32 * pas_x;
                     if let Some(yp) = y_prec {

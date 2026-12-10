@@ -24,6 +24,7 @@ pub mod sismographe;
 pub mod spectro;
 
 pub use fichier::{CouleursVisuPerso, FichierVisu, EXTENSION_VISU, VERSION_SCHEMA_VISU};
+pub(crate) use jauges::courbe_dynamique_onde;
 pub use jauges::{
     peindre_barre_navigation, peindre_forme_onde_piste, peindre_mini_spectre, peindre_vumetres,
     peindre_vumetres_verticaux, ModeFormeOnde,

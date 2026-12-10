@@ -17,7 +17,7 @@
 
 use crate::analyse::{
     calculer_forme_onde_fichier_annulable, calculer_forme_onde_octets_annulable,
-    AnalyseurTempsReel, FormeOndePiste, TrameAnalyse,
+    AnalyseurTempsReel, FormeOndePiste, MesureSortie, TrameAnalyse,
 };
 use crate::decodeur::{effacer_octets, est_conteneur_video, DecodeurAudio, InfosFlux};
 use crate::dsp::{ChaineDsp, ReglageEffets, ReglageEq};
@@ -313,6 +313,100 @@ impl AnneauAnalyse {
     }
 }
 
+/* ——— Anneau SPSC des niveaux de sortie post-volume (pour le vumètre de saturation) ——— */
+
+const CAP_MESURES_SORTIE: usize = 64;
+const MASQUE_MESURES_SORTIE: usize = CAP_MESURES_SORTIE - 1;
+
+struct AnneauMesureSortie {
+    donnees: Box<[UnsafeCell<MesureSortie>]>,
+    ecriture: AtomicUsize,
+    lecture: AtomicUsize,
+}
+
+unsafe impl Sync for AnneauMesureSortie {}
+unsafe impl Send for AnneauMesureSortie {}
+
+impl AnneauMesureSortie {
+    fn nouveau() -> Self {
+        let mut v = Vec::with_capacity(CAP_MESURES_SORTIE);
+        for _ in 0..CAP_MESURES_SORTIE {
+            v.push(UnsafeCell::new(MesureSortie::default()));
+        }
+        Self {
+            donnees: v.into_boxed_slice(),
+            ecriture: AtomicUsize::new(0),
+            lecture: AtomicUsize::new(0),
+        }
+    }
+
+    fn pousser_bloc_stereo(&self, stereo: &[f32]) {
+        let w = self.ecriture.load(Ordering::Relaxed);
+        let r = self.lecture.load(Ordering::Acquire);
+        if w.wrapping_sub(r) >= CAP_MESURES_SORTIE {
+            return;
+        }
+        let mut somme_g = 0.0_f32;
+        let mut somme_d = 0.0_f32;
+        let mut max_g = 0.0_f32;
+        let mut max_d = 0.0_f32;
+        let mut trames = 0u32;
+        for paire in stereo.chunks_exact(2) {
+            let g = paire[0];
+            let d = paire[1];
+            somme_g += g * g;
+            somme_d += d * d;
+            max_g = max_g.max(g.abs());
+            max_d = max_d.max(d.abs());
+            trames = trames.saturating_add(1);
+        }
+        if trames == 0 {
+            return;
+        }
+        let slot = w & MASQUE_MESURES_SORTIE;
+        unsafe {
+            *self.donnees[slot].get() = MesureSortie {
+                somme_g,
+                somme_d,
+                max_g,
+                max_d,
+                trames,
+            };
+        }
+        self.ecriture.store(w.wrapping_add(1), Ordering::Release);
+    }
+
+    fn lire_et_agreger(&self) -> Option<MesureSortie> {
+        let w = self.ecriture.load(Ordering::Acquire);
+        let r = self.lecture.load(Ordering::Relaxed);
+        let dispo = w.wrapping_sub(r).min(CAP_MESURES_SORTIE);
+        if dispo == 0 {
+            return None;
+        }
+        let mut total = MesureSortie::default();
+        for i in 0..dispo {
+            let slot = (r.wrapping_add(i)) & MASQUE_MESURES_SORTIE;
+            let m = unsafe { *self.donnees[slot].get() };
+            total.somme_g += m.somme_g;
+            total.somme_d += m.somme_d;
+            total.max_g = total.max_g.max(m.max_g);
+            total.max_d = total.max_d.max(m.max_d);
+            total.trames = total.trames.saturating_add(m.trames);
+        }
+        self.lecture.store(r.wrapping_add(dispo), Ordering::Release);
+        if total.trames > 0 {
+            Some(total)
+        } else {
+            None
+        }
+    }
+
+    fn vider(&self) {
+        let w = self.ecriture.load(Ordering::Acquire);
+        self.lecture.store(w, Ordering::Release);
+    }
+}
+
 /* ——— Commandes séparées : Temps réel (O(1)) vs Décodeur (I/O) ——— */
 
 enum CommandeRt {
@@ -372,6 +466,7 @@ struct MoteurRt {
     decode_endormi: Arc<AtomicBool>,
     anneau: Arc<AnneauPcm>,
     anneau_analyse: Arc<AnneauAnalyse>,
+    anneau_sortie: Arc<AnneauMesureSortie>,
     reveil_analyse: Arc<(Mutex<bool>, Condvar)>,
     analyse_active: Arc<AtomicBool>,
     analyse_endormie: Arc<AtomicBool>,
@@ -745,14 +840,23 @@ impl MoteurRt {
             self.notifier_decode();
         }
 
-        // 5. Chaîne DSP haute précision (court-circuitée si EQ plat et effets inactifs)
-        self.dsp.traiter_stereo(sortie);
+        // 5. Chaîne FX haute précision (EQ, compresseur, spatialisation), pré-volume
+        self.dsp.traiter_fx(sortie);
         self.reduction_gain_db_bits
             .store(self.dsp.reduction_gain_db().to_bits(), Ordering::Relaxed);
 
-        // 6. Alimenter l'anneau SPSC du fil Analyse uniquement si actif (zéro coût quand masqué)
-        if self.analyse_active.load(Ordering::Relaxed) {
+        // 6. Alimenter l'anneau SPSC du fil Analyse en pré-volume (indépendant du volume d'écoute)
+        let analyse_active = self.analyse_active.load(Ordering::Relaxed);
+        if analyse_active {
             self.anneau_analyse.pousser_non_bloquant(sortie);
+        }
+
+        // 7. Appliquer le réglage d'écoute utilisateur (volume, balance, muet) et le limiteur doux
+        self.dsp.appliquer_sortie(sortie);
+
+        // 8. Mesurer les niveaux réels post-volume pour le vumètre de saturation de sortie
+        if analyse_active {
+            self.anneau_sortie.pousser_bloc_stereo(sortie);
             self.notifier_analyse();
         }
 
@@ -868,6 +972,7 @@ impl MoteurAudio {
 
         let anneau = Arc::new(AnneauPcm::nouveau());
         let anneau_analyse = Arc::new(AnneauAnalyse::nouveau());
+        let anneau_sortie = Arc::new(AnneauMesureSortie::nouveau());
         let position_sec_bits = Arc::new(AtomicU64::new(0.0_f64.to_bits()));
         let vitesse_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let reduction_gain_db_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
@@ -885,6 +990,7 @@ impl MoteurAudio {
             decode_endormi: Arc::clone(&decode_endormi),
             anneau: Arc::clone(&anneau),
             anneau_analyse: Arc::clone(&anneau_analyse),
+            anneau_sortie: Arc::clone(&anneau_sortie),
             reveil_analyse: Arc::clone(&reveil_analyse),
             analyse_active: Arc::clone(&analyse_active),
             analyse_endormie: Arc::clone(&analyse_endormie),
@@ -914,6 +1020,7 @@ impl MoteurAudio {
             let tx_rt_d = tx_rt.clone();
             let anneau_d = Arc::clone(&anneau);
             let anneau_an_d = Arc::clone(&anneau_analyse);
+            let anneau_so_d = Arc::clone(&anneau_sortie);
             let rev_dec = Arc::clone(&reveil_decode);
             let etat_d = Arc::clone(&etat);
             let sil_d = Arc::clone(&flag_silencieux);
@@ -934,6 +1041,7 @@ impl MoteurAudio {
                         dec_end_d,
                         anneau_d,
                         anneau_an_d,
+                        anneau_so_d,
                         etat_d,
                         sil_d,
                         rt_d,
@@ -948,6 +1056,7 @@ impl MoteurAudio {
         // Fil 3 : Analyse spectrale 60 Hz max (totalement isolé du callback RT)
         {
             let anneau_an = Arc::clone(&anneau_analyse);
+            let anneau_so = Arc::clone(&anneau_sortie);
             let rev_an = Arc::clone(&reveil_analyse);
             let analyse_p = Arc::clone(&analyse);
             let fs_an = Arc::clone(&fs_atomique);
@@ -962,6 +1071,7 @@ impl MoteurAudio {
                 .spawn(move || {
                     boucle_analyse(
                         anneau_an,
+                        anneau_so,
                         rev_an,
                         analyse_p,
                         fs_an,
@@ -1270,6 +1380,7 @@ fn boucle_decodeur(
     decode_endormi: Arc<AtomicBool>,
     anneau: Arc<AnneauPcm>,
     anneau_analyse: Arc<AnneauAnalyse>,
+    anneau_sortie: Arc<AnneauMesureSortie>,
     etat_partage: Arc<Mutex<InstantaneMoteur>>,
     silencieux: Arc<AtomicBool>,
     moteur_rt: Arc<Mutex<MoteurRt>>,
@@ -1386,6 +1497,7 @@ fn boucle_decodeur(
                     offset_reste = 0;
                     anneau.effacer();
                     anneau_analyse.vider();
+                    anneau_sortie.vider();
 
                     match DecodeurAudio::ouvrir(&chemin) {
                         Ok(mut dec) => {
@@ -1443,6 +1555,7 @@ fn boucle_decodeur(
                     offset_reste = 0;
                     anneau.effacer();
                     anneau_analyse.vider();
+                    anneau_sortie.vider();
 
                     match DecodeurAudio::ouvrir_octets(octets, &indice_ext) {
                         Ok(mut dec) => {
@@ -1637,6 +1750,7 @@ fn boucle_decodeur(
                     paquet_stereo.fill(0.0);
                     anneau.effacer();
                     anneau_analyse.vider();
+                    anneau_sortie.vider();
                     anneau.fin_bascule();
                     if let Ok(mut e) = etat_partage.lock() {
                         e.etat = EtatLecture::Arrete;
@@ -1750,6 +1864,7 @@ fn boucle_decodeur(
 #[allow(clippy::too_many_arguments)]
 fn boucle_analyse(
     anneau_analyse: Arc<AnneauAnalyse>,
+    anneau_sortie: Arc<AnneauMesureSortie>,
     reveil: Arc<(Mutex<bool>, Condvar)>,
     analyse_partagee: Arc<Mutex<TrameAnalyse>>,
     fs_atomique: Arc<AtomicU32>,
@@ -1776,6 +1891,7 @@ fn boucle_analyse(
         }
         if !analyse_active.load(Ordering::Acquire) {
             anneau_analyse.vider();
+            anneau_sortie.vider();
             if let Ok(mut guard) = reveil.0.lock() {
                 analyse_endormie.store(true, Ordering::SeqCst);
                 if !*guard
@@ -1798,7 +1914,8 @@ fn boucle_analyse(
         if n >= 2 {
             repos_consecutifs = 0;
             let fs = fs_atomique.load(Ordering::Relaxed).max(8_000);
-            let trame = analyseur.alimenter(&tampon[..n], fs);
+            let mesure_sortie = anneau_sortie.lire_et_agreger();
+            let trame = analyseur.alimenter_avec_sortie(&tampon[..n], fs, mesure_sortie);
             if let Ok(mut a) = analyse_partagee.lock() {
                 *a = trame;
             }
@@ -2061,6 +2178,112 @@ mod tests {
             etat.callback_max_us < 5_000,
             "callback RT trop long : {} us",
             etat.callback_max_us
+        );
+    }
+
+    #[test]
+    fn analyse_independante_du_volume_et_sortie_liee_au_volume() {
+        let moteur = MoteurAudio::demarrer(true, None);
+        moteur.regler_volume(1.0);
+        // Sinus 440 Hz d'amplitude 0,75 pendant 4 secondes
+        let fs = 48_000_u32;
+        let nb_trames = (fs as usize) * 4;
+        let taille_donnees = (nb_trames * 4) as u32;
+        let mut octets = Vec::with_capacity(44 + taille_donnees as usize);
+        octets.extend_from_slice(b"RIFF");
+        octets.extend_from_slice(&(36 + taille_donnees).to_le_bytes());
+        octets.extend_from_slice(b"WAVE");
+        octets.extend_from_slice(b"fmt ");
+        octets.extend_from_slice(&16_u32.to_le_bytes());
+        octets.extend_from_slice(&1_u16.to_le_bytes());
+        octets.extend_from_slice(&2_u16.to_le_bytes());
+        octets.extend_from_slice(&fs.to_le_bytes());
+        octets.extend_from_slice(&(fs * 4).to_le_bytes());
+        octets.extend_from_slice(&4_u16.to_le_bytes());
+        octets.extend_from_slice(&16_u16.to_le_bytes());
+        octets.extend_from_slice(b"data");
+        octets.extend_from_slice(&taille_donnees.to_le_bytes());
+        for i in 0..nb_trames {
+            let ech = (0.75 * (2.0 * PI * 440.0 * i as f32 / fs as f32).sin() * i16::MAX as f32)
+                .round() as i16;
+            let le = ech.to_le_bytes();
+            octets.extend_from_slice(&le);
+            octets.extend_from_slice(&le);
+        }
+        moteur.charger_octets("volume-indep.wav".into(), octets, "wav", true);
+
+        let attendre_trames = |min_seq_delta: u64| -> TrameAnalyse {
+            let depart_seq = moteur.analyse().sequence;
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_secs(2) {
+                let tr = moteur.analyse();
+                if tr.sequence >= depart_seq + min_seq_delta {
+                    return tr;
+                }
+                thread::sleep(Duration::from_millis(12));
+            }
+            moteur.analyse()
+        };
+
+        // 1. Volume 100 %
+        let tr100 = attendre_trames(15);
+        let pic_bande_100 = tr100.bandes.iter().copied().fold(0.0_f32, f32::max);
+        let pic_osc_100 = tr100.oscillo_g.iter().copied().map(f32::abs).fold(0.0_f32, f32::max);
+        assert!(tr100.rms_g > 0.75, "rms pré-volume 100% attendu haut : {}", tr100.rms_g);
+        assert!(tr100.sortie_rms_g > 0.75, "sortie rms 100% attendu haut : {}", tr100.sortie_rms_g);
+        assert!(!tr100.sortie_clip_g, "pas de saturation à 100% sur 0,75");
+
+        // 2. Volume 20 % : les visualisations restent identiques, le vumètre de sortie chute nettement
+        moteur.regler_volume(0.2);
+        let tr20 = attendre_trames(18);
+        let pic_bande_20 = tr20.bandes.iter().copied().fold(0.0_f32, f32::max);
+        let pic_osc_20 = tr20.oscillo_g.iter().copied().map(f32::abs).fold(0.0_f32, f32::max);
+        assert!(
+            (tr20.rms_g - tr100.rms_g).abs() < 0.05,
+            "rms pré-volume doit rester indépendant du volume : 20%={} vs 100%={}",
+            tr20.rms_g,
+            tr100.rms_g
+        );
+        assert!(
+            (pic_bande_20 - pic_bande_100).abs() < 0.05,
+            "spectre doit rester indépendant du volume : 20%={pic_bande_20} vs 100%={pic_bande_100}"
+        );
+        assert!(
+            (pic_osc_20 - pic_osc_100).abs() < 0.08,
+            "oscilloscope doit rester indépendant du volume : 20%={pic_osc_20} vs 100%={pic_osc_100}"
+        );
+        assert!(
+            tr20.sortie_rms_g < tr100.sortie_rms_g - 0.30,
+            "vumètre de sortie doit refléter le volume 20% : 20%={} vs 100%={}",
+            tr20.sortie_rms_g,
+            tr100.sortie_rms_g
+        );
+
+        // 3. Muet : les visualisations restent actives, le vumètre de sortie retombe vers 0
+        moteur.regler_muet(true);
+        let tr_muet = attendre_trames(22);
+        assert!(
+            tr_muet.rms_g > 0.75,
+            "visualisations actives même en muet : {}",
+            tr_muet.rms_g
+        );
+        assert!(
+            tr_muet.sortie_rms_g < 0.15,
+            "vumètre de sortie doit retomber en muet : {}",
+            tr_muet.sortie_rms_g
+        );
+
+        // 4. Volume 150 % : le vumètre de sortie signale la saturation, l'analyse pré-volume ne sature pas
+        moteur.regler_muet(false);
+        moteur.regler_volume(1.5);
+        let tr150 = attendre_trames(15);
+        assert!(
+            tr150.sortie_clip_g && tr150.sortie_clip_d,
+            "saturation sortie attendue à 150% sur signal 0,75"
+        );
+        assert!(
+            !tr150.clip_g && !tr150.clip_d,
+            "analyse pré-volume ne doit pas saturer sur boost de volume utilisateur"
         );
     }
 }

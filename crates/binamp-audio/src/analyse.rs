@@ -100,6 +100,13 @@ impl TonaliteDetectee {
 }
 
 /// Instantané des mesures temps réel transmis sans blocage à l'interface.
+///
+/// Tous les champs d'analyse musicale (`bandes`, `pics`, `colonne_spectro`, `oscillo_*`,
+/// `rms_*`, `crete_*`, `energie_*`, `beat_pulse`, `chroma`, tonalité) sont mesurés **pré-volume**
+/// (après le rack FX, mais avant le réglage d'écoute utilisateur) pour refléter fidèlement la
+/// dynamique du morceau quel que soit le volume choisi.
+/// Les champs `sortie_*` reflètent le signal réel **post-volume / post-limiteur** (pour le
+/// vumètre de sortie et les témoins de saturation).
 #[derive(Clone, Debug)]
 pub struct TrameAnalyse {
     /// 64 bandes spectrales logarithmiques (24 Hz → 20 kHz), normalisées 0..1.
@@ -111,18 +118,30 @@ pub struct TrameAnalyse {
     /// Oscilloscope temps réel déclenché (canal gauche et droit, -1..1).
     pub oscillo_g: [f32; NB_POINTS_OSCILLO],
     pub oscillo_d: [f32; NB_POINTS_OSCILLO],
-    /// Niveaux RMS gauche/droit normalisés 0..1 (-60 dBFS à 0 dBFS).
+    /// Niveaux RMS gauche/droit pré-volume normalisés 0..1 (-60 dBFS à 0 dBFS).
     pub rms_g: f32,
     pub rms_d: f32,
-    /// Crêtes instantanées avec retenue, 0..1.
+    /// Crêtes instantanées pré-volume avec retenue, 0..1.
     pub crete_g: f32,
     pub crete_d: f32,
-    /// Niveaux bruts en dBFS pour affichage chiffré.
+    /// Niveaux bruts pré-volume en dBFS.
     pub db_g: f32,
     pub db_d: f32,
-    /// Témoins de saturation récente.
+    /// Témoins de saturation récente pré-volume.
     pub clip_g: bool,
     pub clip_d: bool,
+    /// Niveaux RMS gauche/droit de sortie (post-volume / balance / muet) normalisés 0..1.
+    pub sortie_rms_g: f32,
+    pub sortie_rms_d: f32,
+    /// Crêtes de sortie (post-volume) avec retenue, 0..1.
+    pub sortie_crete_g: f32,
+    pub sortie_crete_d: f32,
+    /// Niveaux bruts de sortie (post-volume) en dBFS.
+    pub sortie_db_g: f32,
+    pub sortie_db_d: f32,
+    /// Témoins de saturation récente en sortie (liés au réglage de volume utilisateur).
+    pub sortie_clip_g: bool,
+    pub sortie_clip_d: bool,
     /// Corrélation de phase stéréo L/R (`-1.0` opposition de phase .. `+1.0` mono/en phase).
     pub correlation_stereo: f32,
     /// Rapport d'énergie latérale Side / (Mid + Side) (`0..1`).
@@ -159,6 +178,14 @@ impl Default for TrameAnalyse {
             db_d: -60.0,
             clip_g: false,
             clip_d: false,
+            sortie_rms_g: 0.0,
+            sortie_rms_d: 0.0,
+            sortie_crete_g: 0.0,
+            sortie_crete_d: 0.0,
+            sortie_db_g: -60.0,
+            sortie_db_d: -60.0,
+            sortie_clip_g: false,
+            sortie_clip_d: false,
             correlation_stereo: 1.0,
             largeur_stereo: 0.0,
             chroma: [0.0; 12],
@@ -186,6 +213,17 @@ pub struct FormeOndePiste {
     pub prete: bool,
 }
 
+/// Mesure agrégée d'un ou plusieurs blocs de sortie (post-volume / post-limiteur)
+/// transmise sans allocation depuis le callback temps réel vers le fil d'analyse.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MesureSortie {
+    pub somme_g: f32,
+    pub somme_d: f32,
+    pub max_g: f32,
+    pub max_d: f32,
+    pub trames: u32,
+}
+
 /// Analyseur temps réel exécuté côté fil audio.
 pub struct AnalyseurTempsReel {
     fft: Arc<dyn Fft<f32>>,
@@ -203,6 +241,14 @@ pub struct AnalyseurTempsReel {
     crete_d: f32,
     clip_compte_g: u32,
     clip_compte_d: u32,
+    sortie_rms_lisse_g: f32,
+    sortie_rms_lisse_d: f32,
+    sortie_crete_g: f32,
+    sortie_crete_d: f32,
+    sortie_db_g: f32,
+    sortie_db_d: f32,
+    sortie_clip_compte_g: u32,
+    sortie_clip_compte_d: u32,
     basses_lentes: f32,
     basses_prec: f32,
     beat_pulse: f32,
@@ -248,6 +294,14 @@ impl AnalyseurTempsReel {
             crete_d: 0.0,
             clip_compte_g: 0,
             clip_compte_d: 0,
+            sortie_rms_lisse_g: 0.0,
+            sortie_rms_lisse_d: 0.0,
+            sortie_crete_g: 0.0,
+            sortie_crete_d: 0.0,
+            sortie_db_g: -60.0,
+            sortie_db_d: -60.0,
+            sortie_clip_compte_g: 0,
+            sortie_clip_compte_d: 0,
             basses_lentes: 0.0,
             basses_prec: 0.0,
             beat_pulse: 0.0,
@@ -296,6 +350,14 @@ impl AnalyseurTempsReel {
         self.crete_d = 0.0;
         self.clip_compte_g = 0;
         self.clip_compte_d = 0;
+        self.sortie_rms_lisse_g = 0.0;
+        self.sortie_rms_lisse_d = 0.0;
+        self.sortie_crete_g = 0.0;
+        self.sortie_crete_d = 0.0;
+        self.sortie_db_g = -60.0;
+        self.sortie_db_d = -60.0;
+        self.sortie_clip_compte_g = 0;
+        self.sortie_clip_compte_d = 0;
         self.basses_lentes = 0.0;
         self.basses_prec = 0.0;
         self.beat_pulse = 0.0;
@@ -305,8 +367,44 @@ impl AnalyseurTempsReel {
         self.raz_tonalite();
     }
 
-    /// Ingère un bloc stéréo entrelacé et produit la nouvelle trame d'analyse.
+    /// Ingère un bloc stéréo entrelacé et produit la nouvelle trame d'analyse
+    /// (les niveaux de sortie suivent le même bloc lorsqu'aucune mesure post-volume séparée n'est fournie).
     pub fn alimenter(&mut self, stereo: &[f32], fs: u32) -> TrameAnalyse {
+        let mut somme_g = 0.0_f32;
+        let mut somme_d = 0.0_f32;
+        let mut max_g = 0.0_f32;
+        let mut max_d = 0.0_f32;
+        let mut trames = 0u32;
+        for paire in stereo.chunks_exact(2) {
+            let g = paire[0];
+            let d = paire[1];
+            somme_g += g * g;
+            somme_d += d * d;
+            max_g = max_g.max(g.abs());
+            max_d = max_d.max(d.abs());
+            trames = trames.saturating_add(1);
+        }
+        self.alimenter_avec_sortie(
+            stereo,
+            fs,
+            Some(MesureSortie {
+                somme_g,
+                somme_d,
+                max_g,
+                max_d,
+                trames,
+            }),
+        )
+    }
+
+    /// Ingère un bloc stéréo entrelacé pré-volume pour les visualisations et une mesure séparée
+    /// du signal de sortie post-volume pour le vumètre de saturation.
+    pub fn alimenter_avec_sortie(
+        &mut self,
+        stereo: &[f32],
+        fs: u32,
+        mesure_sortie: Option<MesureSortie>,
+    ) -> TrameAnalyse {
         let mut somme_g = 0.0_f32;
         let mut somme_d = 0.0_f32;
         let mut somme_gd = 0.0_f32;
@@ -380,6 +478,55 @@ impl AnalyseurTempsReel {
             self.clip_compte_d = 28;
         } else {
             self.clip_compte_d = self.clip_compte_d.saturating_sub(1);
+        }
+
+        // Niveaux de sortie réels (post-volume / balance / muet / limiteur) pour le vumètre de saturation
+        if let Some(m) = mesure_sortie {
+            if m.trames > 0 {
+                let inv_ns = 1.0 / m.trames as f32;
+                let s_rms_g_lin = (m.somme_g * inv_ns).sqrt();
+                let s_rms_d_lin = (m.somme_d * inv_ns).sqrt();
+                self.sortie_db_g = lin_vers_db(s_rms_g_lin);
+                self.sortie_db_d = lin_vers_db(s_rms_d_lin);
+                let s_rms_g_brut = normaliser_db(self.sortie_db_g, -60.0, 0.0);
+                let s_rms_d_brut = normaliser_db(self.sortie_db_d, -60.0, 0.0);
+                let skg = if s_rms_g_brut > self.sortie_rms_lisse_g {
+                    0.34
+                } else {
+                    0.11
+                };
+                let skd = if s_rms_d_brut > self.sortie_rms_lisse_d {
+                    0.34
+                } else {
+                    0.11
+                };
+                self.sortie_rms_lisse_g += (s_rms_g_brut - self.sortie_rms_lisse_g) * skg;
+                self.sortie_rms_lisse_d += (s_rms_d_brut - self.sortie_rms_lisse_d) * skd;
+
+                let s_cr_g = normaliser_db(lin_vers_db(m.max_g), -60.0, 0.0);
+                let s_cr_d = normaliser_db(lin_vers_db(m.max_d), -60.0, 0.0);
+                self.sortie_crete_g = if s_cr_g >= self.sortie_crete_g {
+                    s_cr_g
+                } else {
+                    (self.sortie_crete_g - 0.008).max(s_cr_g)
+                };
+                self.sortie_crete_d = if s_cr_d >= self.sortie_crete_d {
+                    s_cr_d
+                } else {
+                    (self.sortie_crete_d - 0.008).max(s_cr_d)
+                };
+
+                if m.max_g >= 0.985 {
+                    self.sortie_clip_compte_g = 28;
+                } else {
+                    self.sortie_clip_compte_g = self.sortie_clip_compte_g.saturating_sub(1);
+                }
+                if m.max_d >= 0.985 {
+                    self.sortie_clip_compte_d = 28;
+                } else {
+                    self.sortie_clip_compte_d = self.sortie_clip_compte_d.saturating_sub(1);
+                }
+            }
         }
 
         // Fenêtrage mono (L+R)/2 dans le tampon FFT
@@ -539,6 +686,14 @@ impl AnalyseurTempsReel {
             db_d,
             clip_g: self.clip_compte_g > 0,
             clip_d: self.clip_compte_d > 0,
+            sortie_rms_g: self.sortie_rms_lisse_g,
+            sortie_rms_d: self.sortie_rms_lisse_d,
+            sortie_crete_g: self.sortie_crete_g,
+            sortie_crete_d: self.sortie_crete_d,
+            sortie_db_g: self.sortie_db_g,
+            sortie_db_d: self.sortie_db_d,
+            sortie_clip_g: self.sortie_clip_compte_g > 0,
+            sortie_clip_d: self.sortie_clip_compte_d > 0,
             correlation_stereo: self.correlation_lissee,
             largeur_stereo: self.largeur_lissee,
             chroma: self.chroma_lisse,
@@ -573,6 +728,20 @@ impl AnalyseurTempsReel {
         }
         self.crete_g = (self.crete_g - 0.018).max(0.0);
         self.crete_d = (self.crete_d - 0.018).max(0.0);
+        self.sortie_rms_lisse_g *= 0.84;
+        self.sortie_rms_lisse_d *= 0.84;
+        if self.sortie_rms_lisse_g < 0.002 {
+            self.sortie_rms_lisse_g = 0.0;
+        }
+        if self.sortie_rms_lisse_d < 0.002 {
+            self.sortie_rms_lisse_d = 0.0;
+        }
+        self.sortie_crete_g = (self.sortie_crete_g - 0.018).max(0.0);
+        self.sortie_crete_d = (self.sortie_crete_d - 0.018).max(0.0);
+        self.sortie_db_g = -60.0;
+        self.sortie_db_d = -60.0;
+        self.sortie_clip_compte_g = 0;
+        self.sortie_clip_compte_d = 0;
         self.beat_pulse *= 0.80;
         self.sequence = self.sequence.wrapping_add(1);
         let energie_basses: f32 = self.bandes_lissees[..8].iter().sum::<f32>() / 8.0;
@@ -600,6 +769,14 @@ impl AnalyseurTempsReel {
             db_d: -60.0,
             clip_g: false,
             clip_d: false,
+            sortie_rms_g: self.sortie_rms_lisse_g,
+            sortie_rms_d: self.sortie_rms_lisse_d,
+            sortie_crete_g: self.sortie_crete_g,
+            sortie_crete_d: self.sortie_crete_d,
+            sortie_db_g: -60.0,
+            sortie_db_d: -60.0,
+            sortie_clip_g: false,
+            sortie_clip_d: false,
             correlation_stereo: self.correlation_lissee,
             largeur_stereo: self.largeur_lissee * 0.85,
             chroma: self.chroma_lisse,
@@ -1146,6 +1323,14 @@ pub fn trame_demonstration(t: f32) -> TrameAnalyse {
         db_d: -10.8 + 4.5 * battement,
         clip_g: false,
         clip_d: false,
+        sortie_rms_g: 0.68 + 0.18 * battement,
+        sortie_rms_d: 0.64 + 0.18 * battement,
+        sortie_crete_g: 0.84 + 0.10 * battement,
+        sortie_crete_d: 0.80 + 0.10 * battement,
+        sortie_db_g: -9.5 + 4.5 * battement,
+        sortie_db_d: -10.8 + 4.5 * battement,
+        sortie_clip_g: false,
+        sortie_clip_d: false,
         correlation_stereo: 0.72 + 0.14 * (t * 1.5).sin(),
         largeur_stereo: 0.38 + 0.10 * (t * 2.1).cos(),
         chroma,
@@ -1349,5 +1534,50 @@ mod tests {
             ton.tonique, ton.mineure, trame.chroma
         );
         assert!(ton.mineure, "mode mineur attendu");
+    }
+
+    #[test]
+    fn analyse_preserve_dynamique_musicale() {
+        let fs = 48_000_u32;
+        let generer = |amp: f32| {
+            let mut bloc = vec![0.0_f32; TAILLE_FFT * 2];
+            for i in 0..TAILLE_FFT {
+                let s = amp * (2.0 * PI * 440.0 * i as f32 / fs as f32).sin();
+                bloc[i * 2] = s;
+                bloc[i * 2 + 1] = s;
+            }
+            bloc
+        };
+
+        let mut an_doux = AnalyseurTempsReel::nouveau();
+        let mut an_fort = AnalyseurTempsReel::nouveau();
+        let bloc_doux = generer(0.08);
+        let bloc_fort = generer(0.80);
+        let mut t_doux = TrameAnalyse::default();
+        let mut t_fort = TrameAnalyse::default();
+        for _ in 0..10 {
+            t_doux = an_doux.alimenter(&bloc_doux, fs);
+            t_fort = an_fort.alimenter(&bloc_fort, fs);
+        }
+
+        let pic_bande_doux = t_doux.bandes.iter().copied().fold(0.0_f32, f32::max);
+        let pic_bande_fort = t_fort.bandes.iter().copied().fold(0.0_f32, f32::max);
+        let pic_osc_doux = t_doux.oscillo_g.iter().copied().map(f32::abs).fold(0.0_f32, f32::max);
+        let pic_osc_fort = t_fort.oscillo_g.iter().copied().map(f32::abs).fold(0.0_f32, f32::max);
+
+        assert!(
+            t_fort.rms_g > t_doux.rms_g + 0.25,
+            "dynamique RMS attendue : fort={} vs doux={}",
+            t_fort.rms_g,
+            t_doux.rms_g
+        );
+        assert!(
+            pic_bande_fort > pic_bande_doux + 0.20,
+            "dynamique spectrale attendue : fort={pic_bande_fort} vs doux={pic_bande_doux}"
+        );
+        assert!(
+            pic_osc_fort > pic_osc_doux * 5.0,
+            "dynamique oscilloscope attendue : fort={pic_osc_fort} vs doux={pic_osc_doux}"
+        );
     }
 }

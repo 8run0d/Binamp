@@ -1396,66 +1396,30 @@ impl ChaineDsp {
         }
     }
 
-    /// Traite sur place un tampon stéréo entrelacé (`[G0, D0, G1, D1, ...]`).
-    /// Court-circuite totalement le DSP lorsque l'égaliseur est désactivé ou plat et que les effets sont inactifs.
-    pub fn traiter_stereo(&mut self, tampon: &mut [f32]) {
-        let cible_vol = if self.muet {
-            0.0
-        } else {
-            let v = self.volume_cible;
-            if v <= 1.0 {
-                v * v
-            } else {
-                v
-            }
-        };
-        let lissage = 1.0 - (-1.0 / (0.008 * self.fs)).exp();
-        let lissage_preampli = 1.0 - (-1.0 / (0.012 * self.fs)).exp();
-        let lissage_wet = 1.0 - (-1.0 / (0.018 * self.fs)).exp();
-        let pas_crossfade_eq = 1.0 / (0.015 * self.fs);
+    /// Traite sur place les effets de la chaîne (égaliseur, compresseur, spatialisation) sans
+    /// appliquer le volume ni la balance d'écoute. Court-circuité sans modification lorsque
+    /// l'égaliseur est désactivé ou plat et que les effets sont inactifs.
+    pub fn traiter_fx(&mut self, tampon: &mut [f32]) {
         let eq_actif = self.reglage.actif && !self.eq_neutre;
         let effets_inactifs = self.effets.est_inactif();
 
-        // Chemin rapide bit-perfect quand EQ inactif/plat, effets inactifs, rampes wet à 0, balance et volume stabilisés
-        let vol_stabilise = (cible_vol - self.volume_courant).abs() < 1e-6;
-        let bal_stabilisee = (self.balance_cible - self.balance_courante).abs() < 1e-6;
         if !eq_actif
             && effets_inactifs
             && self.wet_eq < 1e-4
             && self.wet_comp < 1e-4
             && self.wet_spatial < 1e-4
-            && vol_stabilise
-            && bal_stabilisee
         {
             self.wet_eq = 0.0;
             self.wet_comp = 0.0;
             self.wet_spatial = 0.0;
             self.crossfade_eq = 1.0;
             self.preampli_courant = self.preampli_lin;
-            self.volume_courant = cible_vol;
-            self.balance_courante = self.balance_cible;
-            if self.volume_courant == 0.0 {
-                tampon.fill(0.0);
-                return;
-            }
-            if (self.volume_courant - 1.0).abs() < 1e-6 && self.balance_courante.abs() < 1e-6 {
-                // Passage direct transparent : limiteur doux uniquement au-delà de 0.985
-                for s in tampon.iter_mut() {
-                    *s = limiteur_doux(*s);
-                }
-                return;
-            }
-            let gain_g =
-                (self.volume_courant * (1.0 - self.balance_courante.max(0.0)).sqrt()) as f32;
-            let gain_d =
-                (self.volume_courant * (1.0 + self.balance_courante.min(0.0)).sqrt()) as f32;
-            for paire in tampon.chunks_exact_mut(2) {
-                paire[0] = limiteur_doux(paire[0] * gain_g);
-                paire[1] = limiteur_doux(paire[1] * gain_d);
-            }
             return;
         }
 
+        let lissage_preampli = 1.0 - (-1.0 / (0.012 * self.fs)).exp();
+        let lissage_wet = 1.0 - (-1.0 / (0.018 * self.fs)).exp();
+        let pas_crossfade_eq = 1.0 / (0.015 * self.fs);
         let comp_actif = self.effets.compresseur.actif;
         let spatial_actif = self.effets.spatial.actif;
         let cible_wet_eq = if eq_actif { 1.0 } else { 0.0 };
@@ -1465,11 +1429,6 @@ impl ChaineDsp {
         let nb_filtres_prec = self.nb_filtres_precedents;
 
         for paire in tampon.chunks_exact_mut(2) {
-            self.volume_courant += (cible_vol - self.volume_courant) * lissage;
-            self.balance_courante += (self.balance_cible - self.balance_courante) * lissage;
-            let gain_g_bal = (1.0 - self.balance_courante.max(0.0)).sqrt();
-            let gain_d_bal = (1.0 + self.balance_courante.min(0.0)).sqrt();
-
             self.wet_eq += (cible_wet_eq - self.wet_eq) * lissage_wet;
             self.wet_comp += (cible_wet_comp - self.wet_comp) * lissage_wet;
             self.wet_spatial += (cible_wet_spatial - self.wet_spatial) * lissage_wet;
@@ -1548,14 +1507,68 @@ impl ChaineDsp {
                 d = d_dry * (1.0 - w) + d_sp * w;
             }
 
-            // 4. Volume / Balance
-            g *= self.volume_courant * gain_g_bal;
-            d *= self.volume_courant * gain_d_bal;
-
-            // 5. Limiteur doux transparent
-            paire[0] = limiteur_doux(g as f32);
-            paire[1] = limiteur_doux(d as f32);
+            paire[0] = g as f32;
+            paire[1] = d as f32;
         }
+    }
+
+    /// Applique sur place l'étage d'écoute utilisateur : volume lissé, muet, balance et limiteur
+    /// doux transparent.
+    pub fn appliquer_sortie(&mut self, tampon: &mut [f32]) {
+        let cible_vol = if self.muet {
+            0.0
+        } else {
+            let v = self.volume_cible;
+            if v <= 1.0 {
+                v * v
+            } else {
+                v
+            }
+        };
+        let vol_stabilise = (cible_vol - self.volume_courant).abs() < 1e-6;
+        let bal_stabilisee = (self.balance_cible - self.balance_courante).abs() < 1e-6;
+
+        if vol_stabilise && bal_stabilisee {
+            self.volume_courant = cible_vol;
+            self.balance_courante = self.balance_cible;
+            if self.volume_courant == 0.0 {
+                tampon.fill(0.0);
+                return;
+            }
+            if (self.volume_courant - 1.0).abs() < 1e-6 && self.balance_courante.abs() < 1e-6 {
+                // Passage direct transparent : limiteur doux uniquement au-delà de 0.985
+                for s in tampon.iter_mut() {
+                    *s = limiteur_doux(*s);
+                }
+                return;
+            }
+            let gain_g =
+                (self.volume_courant * (1.0 - self.balance_courante.max(0.0)).sqrt()) as f32;
+            let gain_d =
+                (self.volume_courant * (1.0 + self.balance_courante.min(0.0)).sqrt()) as f32;
+            for paire in tampon.chunks_exact_mut(2) {
+                paire[0] = limiteur_doux(paire[0] * gain_g);
+                paire[1] = limiteur_doux(paire[1] * gain_d);
+            }
+            return;
+        }
+
+        let lissage = 1.0 - (-1.0 / (0.008 * self.fs)).exp();
+        for paire in tampon.chunks_exact_mut(2) {
+            self.volume_courant += (cible_vol - self.volume_courant) * lissage;
+            self.balance_courante += (self.balance_cible - self.balance_courante) * lissage;
+            let gain_g = self.volume_courant * (1.0 - self.balance_courante.max(0.0)).sqrt();
+            let gain_d = self.volume_courant * (1.0 + self.balance_courante.min(0.0)).sqrt();
+            paire[0] = limiteur_doux((paire[0] as f64 * gain_g) as f32);
+            paire[1] = limiteur_doux((paire[1] as f64 * gain_d) as f32);
+        }
+    }
+
+    /// Traite sur place un tampon stéréo entrelacé (`[G0, D0, G1, D1, ...]`).
+    /// Court-circuite totalement le DSP lorsque l'égaliseur est désactivé ou plat et que les effets sont inactifs.
+    pub fn traiter_stereo(&mut self, tampon: &mut [f32]) {
+        self.traiter_fx(tampon);
+        self.appliquer_sortie(tampon);
     }
 }
 
