@@ -3,6 +3,15 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 10/12/2026 — Alignement moteur BVue 0.4.0 (`--version`, robustesse GPU, AccessKit et touches `F1..F12`)
+
+- **Câblage moteur `BVue 0.4.0`** (`3b38182`, branche publique `52055ac` poussée sur `github/main`) :
+  - drapeau `--version` affichant la version de Binamp et celle du moteur (`hote::version_moteur()`) ;
+  - prise en charge de `Application::gpu_reconstruit` pour reconstruire les caches GPU et redessiner sans redémarrer après perte de périphérique ;
+  - accessibilité AccessKit (`crates/binamp/src/acces.rs`, contrôlée par `verifier_arbre` à 0 anomalie) ;
+  - alignement des raccourcis sur `Nommee::Espace` et les touches `F1..F12`, et rendu texte calibré par défaut (`ContrasteTexte::recommande()`).
+- **Vérifications** : `cargo test -p binamp` vert (40 sur 40 tests, 0 avertissement) et installation Linux en mode release vérifiée (`binamp 0.2.2 — BVue 0.4.0`).
+
 ## 07/12/2026 — version 0.2.2, thème Kinétik, menu logo et audit de l'installeur Windows
 
 - **Paquets ZIP v3 et Paramètres en 3 volets** (`52533a7` à `9f1ff97`) : format autonome ZIP v3 pour les packs
