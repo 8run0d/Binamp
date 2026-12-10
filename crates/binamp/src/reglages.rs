@@ -123,10 +123,6 @@ impl PanneauId {
     }
 }
 
-fn etat_ancre() -> EtatPanneau {
-    EtatPanneau::Ancre
-}
-
 fn etat_masque() -> EtatPanneau {
     EtatPanneau::Masque
 }
@@ -191,11 +187,11 @@ fn ratio_colonnes_defaut() -> f32 {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DispositionPanneaux {
-    #[serde(default = "etat_ancre")]
+    #[serde(default = "etat_masque")]
     pub visu: EtatPanneau,
-    #[serde(default = "etat_ancre")]
+    #[serde(default = "etat_masque")]
     pub fx: EtatPanneau,
-    #[serde(default = "etat_ancre")]
+    #[serde(default = "etat_masque")]
     pub playlist: EtatPanneau,
     #[serde(default = "etat_masque")]
     pub parametres: EtatPanneau,
@@ -213,9 +209,9 @@ pub struct DispositionPanneaux {
 impl Default for DispositionPanneaux {
     fn default() -> Self {
         Self {
-            visu: EtatPanneau::Ancre,
-            fx: EtatPanneau::Ancre,
-            playlist: EtatPanneau::Ancre,
+            visu: EtatPanneau::Masque,
+            fx: EtatPanneau::Masque,
+            playlist: EtatPanneau::Masque,
             parametres: EtatPanneau::Masque,
             ordre_principal: ordre_principal_defaut(),
             ordre_droite: ordre_droite_defaut(),
@@ -792,6 +788,92 @@ impl Default for ReglagesBinamp {
 }
 
 impl ReglagesBinamp {
+    /// Largeur logique par défaut en mode 1 colonne (corps seul ou pile verticale).
+    pub const LARGEUR_1COL_DEFAUT: f32 = 860.0;
+    /// Largeur logique par défaut en mode 2 colonnes (panneaux sous le corps + colonne droite).
+    pub const LARGEUR_2COL_DEFAUT: f32 = 1320.0;
+
+    /// Calcule la taille logique idéale `(largeur, hauteur)` de la fenêtre principale
+    /// en fonction des vues actuellement ancrées, du thème actif, du mode léger et des modales
+    /// internes ouvertes — sans jamais laisser de zone vide sous le corps.
+    pub fn taille_fenetre_ideale(
+        &self,
+        largeur_1col: f32,
+        largeur_2col: f32,
+        modale_parametres: bool,
+        modale_tags: bool,
+    ) -> [f32; 2] {
+        if self.mode_leger {
+            return [760.0, 66.0];
+        }
+
+        let marge = 12.0_f32;
+        let h_pied = 22.0_f32;
+        let h_barre = if self.decorations.masquer_par_defaut {
+            0.0
+        } else {
+            34.0
+        };
+        let h_transport = if self.style_theme == StyleTheme::Kinetik {
+            218.0_f32
+        } else {
+            186.0_f32
+        };
+        let h_corps_seul = h_barre + marge + h_transport + marge + h_pied;
+
+        let (p_gauche, p_droite) = self.panneaux.ancres_par_zone();
+        let nb_racks = if self.racks_fx.zoom.is_some() {
+            1
+        } else {
+            self.racks_fx.visibles_dans_panneau().len()
+        };
+        let hauteur_panneau = |pc: PanneauContenu| -> f32 {
+            match pc {
+                PanneauContenu::Visu => 260.0,
+                PanneauContenu::Fx => match nb_racks {
+                    0 => 176.0,
+                    1 => 236.0,
+                    2 => 360.0,
+                    _ => 440.0,
+                },
+                PanneauContenu::Playlist => 310.0,
+            }
+        };
+
+        let (mut w, mut h) = if p_gauche.is_empty() && p_droite.is_empty() {
+            // Corps seul : aucune zone vide sous le bloc de transport
+            (largeur_1col.clamp(680.0, 1280.0), h_corps_seul)
+        } else if !p_gauche.is_empty() && !p_droite.is_empty() {
+            // Deux colonnes (paysage)
+            let w2 = largeur_2col.clamp(1080.0, 1600.0);
+            let h_bas_g: f32 = p_gauche.iter().copied().map(hauteur_panneau).sum::<f32>()
+                + marge * p_gauche.len().saturating_sub(1) as f32;
+            let h_col_g = h_corps_seul + marge + 2.0 + h_bas_g;
+            let h_bas_d: f32 = p_droite.iter().copied().map(hauteur_panneau).sum::<f32>()
+                + marge * p_droite.len().saturating_sub(1) as f32;
+            let h_col_d = (h_barre + marge + h_bas_d + marge + h_pied).max(540.0);
+            (w2, h_col_g.max(h_col_d).clamp(h_corps_seul, 860.0))
+        } else {
+            // Une seule colonne (tous les panneaux actifs empilés sous le corps)
+            let mut pile = p_gauche;
+            pile.extend(p_droite);
+            let w1 = largeur_1col.clamp(720.0, 1280.0);
+            let h_bas: f32 = pile.iter().copied().map(hauteur_panneau).sum::<f32>()
+                + marge * pile.len().saturating_sub(1) as f32;
+            (w1, (h_corps_seul + marge + 2.0 + h_bas).clamp(h_corps_seul, 840.0))
+        };
+
+        if modale_parametres {
+            w = w.max(600.0);
+            h = h.max(600.0);
+        }
+        if modale_tags {
+            w = w.max(600.0);
+            h = h.max(520.0);
+        }
+        [w.round(), h.round()]
+    }
+
     /// Mémorise le dernier dossier utilisé depuis un chemin de fichier ou de dossier.
     /// Retourne `true` si la valeur a changé.
     pub fn memoriser_dossier_depuis(&mut self, chemin: &Path) -> bool {
@@ -1713,6 +1795,143 @@ pub fn dossier_decos() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("binamp").join("decos"))
 }
 
+/// Origine d'une décoration listée dans le catalogue unifié.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceDeco {
+    Integre(TypeDecoration),
+    PackInstalle,
+    Utilisateur,
+}
+
+/// Entrée normalisée du catalogue des décorations (intégrées + packs installés + importées).
+#[derive(Clone, Debug)]
+pub struct EntreeDecoInstalle {
+    pub source: SourceDeco,
+    pub format_zip: bool,
+    pub chemin: Option<PathBuf>,
+    pub fichier: FichierDeco,
+}
+
+impl EntreeDecoInstalle {
+    pub fn est_actif(&self, r: &ReglagesBinamp) -> bool {
+        match self.source {
+            SourceDeco::Integre(td) => {
+                r.deco_perso.is_none() && r.decoration_effective() == td
+            }
+            SourceDeco::PackInstalle | SourceDeco::Utilisateur => r
+                .deco_perso
+                .as_ref()
+                .is_some_and(|dp| dp.nom.eq_ignore_ascii_case(&self.fichier.nom)),
+        }
+    }
+
+    pub fn badge(&self) -> &'static str {
+        match (self.source, self.format_zip) {
+            (SourceDeco::Integre(_), _) => "INTÉGRÉE",
+            (SourceDeco::PackInstalle, true) => "PACK · ZIP v3",
+            (SourceDeco::PackInstalle, false) => "PACK",
+            (SourceDeco::Utilisateur, true) => "IMPORTÉE · ZIP v3",
+            (SourceDeco::Utilisateur, false) => "IMPORTÉE",
+        }
+    }
+
+    pub fn peut_retirer(&self) -> bool {
+        self.source == SourceDeco::Utilisateur && self.chemin.is_some()
+    }
+}
+
+/// Retourne le catalogue unifié de toutes les décorations disponibles (les 6 décorations intégrées
+/// + les packs `.binampdeco` installés + les décorations importées par l'utilisateur), sans doublon.
+pub fn lister_catalogue_decos() -> Vec<EntreeDecoInstalle> {
+    let mut out: Vec<EntreeDecoInstalle> = Vec::new();
+    let mut vus = std::collections::HashSet::new();
+    let dir_utilisateur = dossier_decos();
+
+    // 1. Les 6 décorations intégrées en tête dans leur ordre naturel
+    for td in TypeDecoration::TOUS {
+        let f = FichierDeco::depuis_etat(
+            td.nom(),
+            td,
+            StyleDisque::AlbumAuto,
+            true,
+            StyleCassette::CremeVintage,
+            StyleLecteurVertical::AluminiumSatin,
+            None,
+        );
+        vus.insert(f.nom.to_lowercase());
+        out.push(EntreeDecoInstalle {
+            source: SourceDeco::Integre(td),
+            format_zip: false,
+            chemin: None,
+            fichier: f,
+        });
+    }
+
+    // 2. Packs installés et fichiers importés par l'utilisateur
+    let mut extras_packs = Vec::new();
+    let mut extras_user = Vec::new();
+    for dir in dossiers_packs_categorie("decos") {
+        let est_user = dir_utilisateur.as_ref().is_some_and(|u| u == &dir);
+        let Ok(entrees) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entrees.flatten() {
+            let p = e.path();
+            if !p
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(EXTENSION_DECO))
+            {
+                continue;
+            }
+            let Ok(octets) = fs::read(&p) else {
+                continue;
+            };
+            let format_zip = est_archive_zip(&octets);
+            let Ok((f, _)) = FichierDeco::depuis_octets(&octets) else {
+                continue;
+            };
+            let clef = f.nom.to_lowercase();
+            if !vus.insert(clef) {
+                continue;
+            }
+            let entree = EntreeDecoInstalle {
+                source: if est_user {
+                    SourceDeco::Utilisateur
+                } else {
+                    SourceDeco::PackInstalle
+                },
+                format_zip,
+                chemin: Some(p),
+                fichier: f,
+            };
+            if est_user {
+                extras_user.push(entree);
+            } else {
+                extras_packs.push(entree);
+            }
+        }
+    }
+
+    extras_packs.sort_by(|a, b| a.fichier.nom.to_lowercase().cmp(&b.fichier.nom.to_lowercase()));
+    extras_user.sort_by(|a, b| a.fichier.nom.to_lowercase().cmp(&b.fichier.nom.to_lowercase()));
+    out.extend(extras_packs);
+    out.extend(extras_user);
+    out
+}
+
+/// Retire une décoration importée par l'utilisateur (strictement bornée au dossier `dossier_decos()`).
+pub fn retirer_deco_utilisateur(chemin: &Path) -> Result<(), String> {
+    let dir = dossier_decos().ok_or_else(|| "Dossier décorations utilisateur introuvable.".to_string())?;
+    let canon_dir = fs::canonicalize(&dir).unwrap_or(dir);
+    let canon_cible = fs::canonicalize(chemin)
+        .map_err(|e| format!("Fichier décoration introuvable : {e}"))?;
+    if !canon_cible.starts_with(&canon_dir) {
+        return Err("Seules les décorations importées par l'utilisateur peuvent être retirées.".into());
+    }
+    fs::remove_file(&canon_cible).map_err(|e| format!("Suppression impossible : {e}"))
+}
+
 /// Liste tous les fichiers `.binampdeco` valides (JSON ou paquet ZIP v3) dans le dossier utilisateur et les packs installés.
 pub fn lister_decos_utilisateur() -> Vec<(PathBuf, FichierDeco)> {
     let mut out: Vec<(PathBuf, FichierDeco)> = Vec::new();
@@ -1931,7 +2150,14 @@ mod tests {
 
     #[test]
     fn disposition_panneaux_reordonne_et_place_proprement() {
+        // Par défaut à la première ouverture : uniquement le corps (tous les panneaux masqués)
         let mut d = DispositionPanneaux::default();
+        assert_eq!(d.ancres_par_zone(), (vec![], vec![]));
+
+        // Une fois les trois panneaux ancrés, ils reprennent leur emplacement naturel
+        d.visu = EtatPanneau::Ancre;
+        d.fx = EtatPanneau::Ancre;
+        d.playlist = EtatPanneau::Ancre;
         assert_eq!(
             d.ancres_par_zone(),
             (
@@ -1969,6 +2195,71 @@ mod tests {
                 vec![PanneauContenu::Fx]
             )
         );
+    }
+
+    #[test]
+    fn taille_fenetre_ideale_sadapte_aux_vues_sans_zone_vide() {
+        let mut r = ReglagesBinamp::default();
+        // 1. Première ouverture : corps seul compact (zéro zone vide sous le corps)
+        let [w0, h0] = r.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            false,
+            false,
+        );
+        assert_eq!([w0, h0], [860.0, 266.0]);
+
+        // 2. Ajout de la Playlist seule : hauteur agrandie en 1 colonne
+        r.panneaux.playlist = EtatPanneau::Ancre;
+        let [w1, h1] = r.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            false,
+            false,
+        );
+        assert_eq!(w1, 860.0);
+        assert!(h1 > h0 + 250.0, "hauteur avec playlist attendue > {}, obtenu {h1}", h0 + 250.0);
+
+        // 3. Ajout de Visu (colonne principale) + Playlist (colonne droite) : passe en 2 colonnes
+        r.panneaux.visu = EtatPanneau::Ancre;
+        let [w2, h2] = r.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            false,
+            false,
+        );
+        assert_eq!(w2, 1320.0);
+        assert!(h2 >= 540.0);
+
+        // 4. Retrait de toutes les vues : retour exact au corps seul sans zone vide
+        r.panneaux.visu = EtatPanneau::Masque;
+        r.panneaux.playlist = EtatPanneau::Detache;
+        let [w3, h3] = r.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            false,
+            false,
+        );
+        assert_eq!([w3, h3], [860.0, 266.0]);
+
+        // 5. Ouverture de Paramètres en mode corps seul : agrandit temporairement la fenêtre
+        let [_, hp] = r.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            true,
+            false,
+        );
+        assert!(hp >= 600.0);
+    }
+
+    #[test]
+    fn catalogue_decos_inclut_les_six_integrees_sans_doublon() {
+        let cat = lister_catalogue_decos();
+        assert!(cat.len() >= TypeDecoration::TOUS.len());
+        let mut noms = std::collections::HashSet::new();
+        for e in &cat {
+            assert!(noms.insert(e.fichier.nom.to_lowercase()));
+        }
     }
 
     #[test]

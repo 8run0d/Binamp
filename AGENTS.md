@@ -34,4 +34,4 @@
 
 ## Condensé
 - Lecteur de musique desktop natif en Rust (licence `0BSD`, `8run0d/Binamp`), version `0.2.2` : `binamp-audio` (lecture multi-formats + pistes son vidéo + DSP studio + analyse tonale + export/conversion annutable), `binamp-biblio` (playlists + tags + pochettes/miniatures vidéo), `binamp-visuel` (4 thèmes dont `Kinétik` concentrique et `Hi-Fi` OLED + 6 décorations dont `Full Thème` + 13 visualisations + 4 racks FX studio 19" + paquets ZIP v3), `binamp` (desktop modulable multi-écrans + menu logo `BINAMP` + fenêtres dédiées + mode léger + MAJ GitHub optionnelles), `binamp-installeur` (setup Windows Win32 avec `VERSIONINFO`, choix des packs / `--minimal` et `--maj`).
-- Tests workspace : 71 sur 71 verts ; mis à jour le 10/12/2026.
+- Tests workspace : 75 sur 75 verts ; mis à jour le 10/12/2026.

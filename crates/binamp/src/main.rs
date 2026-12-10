@@ -154,6 +154,9 @@ fn main() {
             "--catalogue-themes" => {
                 opts.mode_catalogue_themes_seul = true;
             }
+            "--catalogue-decos" => {
+                opts.mode_catalogue_decos_seul = true;
+            }
             "--fenetre-export" => {
                 opts.ouvrir_export = true;
                 opts.mode_export_seul = true;
@@ -393,7 +396,33 @@ fn main() {
         }
     }
 
-    let masquer_deco = reglages::ReglagesBinamp::charger().decorations.masquer_par_defaut;
+    let reglages_init = if opts.mode_demo {
+        let mut r = reglages::ReglagesBinamp::default();
+        if opts.masquer_visu_fx {
+            r.panneaux.playlist = reglages::EtatPanneau::Ancre;
+        } else {
+            r.panneaux.visu = reglages::EtatPanneau::Ancre;
+            r.panneaux.fx = reglages::EtatPanneau::Ancre;
+            r.panneaux.playlist = reglages::EtatPanneau::Ancre;
+        }
+        if opts.forcer_leger {
+            r.mode_leger = true;
+        }
+        r
+    } else {
+        let mut r = reglages::ReglagesBinamp::charger();
+        if opts.forcer_leger {
+            r.mode_leger = true;
+        }
+        r
+    };
+    let masquer_deco = reglages_init.decorations.masquer_par_defaut;
+    let [w_init, h_init] = reglages_init.taille_fenetre_ideale(
+        reglages::ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+        reglages::ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+        opts.ouvrir_parametres || reglages_init.panneaux.parametres == reglages::EtatPanneau::Ancre,
+        false,
+    );
     let mode_decorations = if masquer_deco {
         hote::ModeDecorations::Sans
     } else {
@@ -404,7 +433,7 @@ fn main() {
         maximisee: false,
         decorations: mode_decorations.natives(),
         mode_decorations: Some(mode_decorations),
-        taille_initiale: Some((1360.0, 820.0)),
+        taille_initiale: Some((w_init, h_init)),
         icone: hote::IconeFenetre::depuis_png(include_bytes!("../../../outils/binamp-64.png")),
         nom: Some("binamp".into()),
         accessible: true,

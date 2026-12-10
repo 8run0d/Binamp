@@ -33,18 +33,19 @@ use crate::modale_tags::{
 };
 use crate::mpris::{self, CommandeMpris, EtatMpris};
 use crate::panneau_parametres::{
-    budget_depuis_x, peindre_fenetre_catalogue_themes, peindre_modale_info_theme,
-    peindre_parametres, EtatUiParametres, GeometrieModaleInfoTheme, GeometrieModaleThemes,
-    GeometrieParametres, OngletParametres,
+    budget_depuis_x, peindre_fenetre_catalogue_decos, peindre_fenetre_catalogue_themes,
+    peindre_modale_info_theme, peindre_parametres, EtatUiParametres, GeometrieModaleDecos,
+    GeometrieModaleInfoTheme, GeometrieModaleThemes, GeometrieParametres, OngletParametres,
 };
 use crate::panneau_playlist::{peindre_playlist, EtatPlaylistUi, GeometriePlaylist};
 use crate::reglages::{
     charger_ressources_paquet, dossier_decos, dossier_themes, dossier_visus, exporter_fichier_deco,
     exporter_fichier_theme, exporter_fichier_visu, importer_fichier_deco, importer_fichier_fx,
-    importer_fichier_theme, importer_fichier_visu, lister_catalogue_themes,
-    lister_decos_utilisateur, lister_visus_utilisateur, retirer_theme_utilisateur,
-    EntreeThemeInstalle, EtatPanneau, PanneauContenu, PanneauId, PresetEqPerso, ReglagesBinamp,
-    SauvegardeDifferee, SourceTheme, ZoneAncrage,
+    importer_fichier_theme, importer_fichier_visu, lister_catalogue_decos, lister_catalogue_themes,
+    lister_decos_utilisateur, lister_visus_utilisateur, retirer_deco_utilisateur,
+    retirer_theme_utilisateur, EntreeDecoInstalle, EntreeThemeInstalle, EtatPanneau,
+    PanneauContenu, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee, SourceDeco,
+    SourceTheme, ZoneAncrage,
 };
 use binamp_audio::{
     appliquer_config_codecs, est_conteneur_video, exporter_piste_detaille,
@@ -81,9 +82,9 @@ use binamp_visuel::{
 };
 use glam::camera::rh::proj::directx::orthographic;
 use hote::{
-    demander_fenetre, fenetre_agrandie, fenetre_decoree, Application, Bord, Bouton, Curseur,
-    DemandeFenetre, Evenement, FilleDeclaree, ModeDecorations, Modificateurs, Modificatrice,
-    Nommee, PhaseContact, PressePapiers, Reveil, Taille, ZoneFenetre,
+    demander_fenetre, fenetre_agrandie, fenetre_decoree, fenetre_plein_ecran, Application, Bord,
+    Bouton, Curseur, DemandeFenetre, Evenement, FilleDeclaree, ModeDecorations, Modificateurs,
+    Modificatrice, Nommee, PhaseContact, PressePapiers, Reveil, Taille, ZoneFenetre,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -95,8 +96,55 @@ use std::time::Instant;
 use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile};
 
 const ID_FENETRE_THEMES: &str = "catalogue-themes";
+const ID_FENETRE_DECOS: &str = "catalogue-decos";
 const ID_FENETRE_EXPORT: &str = "enregistrer-sous";
 const ID_FENETRE_APROPOS: &str = "a-propos";
+
+/// Signature structurelle de la mise en page de la fenêtre mère permettant de ne demander un
+/// redimensionnement automatique que lors d'un vrai changement de vues ou de mode (jamais en
+/// boucle contre un redimensionnement manuel de l'utilisateur).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CleTailleAuto {
+    mode_leger: bool,
+    masque_barre: bool,
+    est_kinetik: bool,
+    nb_gauche: u8,
+    nb_droite: u8,
+    visu_ancre: bool,
+    fx_ancre: bool,
+    playlist_ancre: bool,
+    nb_racks_fx: u8,
+    modale_parametres: bool,
+    modale_tags: bool,
+}
+
+impl CleTailleAuto {
+    fn depuis(r: &ReglagesBinamp, modale_tags: bool) -> Self {
+        let (pg, pd) = r.panneaux.ancres_par_zone();
+        let nb_racks = if r.racks_fx.zoom.is_some() {
+            1
+        } else {
+            r.racks_fx.visibles_dans_panneau().len()
+        };
+        Self {
+            mode_leger: r.mode_leger,
+            masque_barre: r.decorations.masquer_par_defaut,
+            est_kinetik: r.style_theme == StyleTheme::Kinetik,
+            nb_gauche: pg.len() as u8,
+            nb_droite: pd.len() as u8,
+            visu_ancre: r.panneaux.visu == EtatPanneau::Ancre,
+            fx_ancre: r.panneaux.fx == EtatPanneau::Ancre,
+            playlist_ancre: r.panneaux.playlist == EtatPanneau::Ancre,
+            nb_racks_fx: nb_racks as u8,
+            modale_parametres: r.panneaux.parametres == EtatPanneau::Ancre,
+            modale_tags,
+        }
+    }
+
+    fn est_deux_colonnes(self) -> bool {
+        !self.mode_leger && self.nb_gauche > 0 && self.nb_droite > 0
+    }
+}
 
 /// Options de création de l'application (réelle ou capture hors écran).
 #[derive(Clone, Debug, Default)]
@@ -108,6 +156,7 @@ pub struct OptionsApp {
     pub onglet_params_initial: u8,
     pub ouvrir_modale_themes: bool,
     pub mode_catalogue_themes_seul: bool,
+    pub mode_catalogue_decos_seul: bool,
     pub mode_export_seul: bool,
     pub mode_apropos_seul: bool,
     pub ouvrir_menu_app: bool,
@@ -346,9 +395,11 @@ pub struct BinampApp {
     geo_playlist: GeometriePlaylist,
     geo_params: GeometrieParametres,
     geo_modale_themes: GeometrieModaleThemes,
+    geo_modale_decos: GeometrieModaleDecos,
     geo_modale_info_theme: GeometrieModaleInfoTheme,
     fenetre_themes_info: Option<usize>,
     mode_catalogue_themes_seul: bool,
+    mode_catalogue_decos_seul: bool,
     mode_export_seul: bool,
     mode_apropos_seul: bool,
     params_ui: EtatUiParametres,
@@ -398,6 +449,9 @@ pub struct BinampApp {
     tx_mpris_srv: Option<Sender<CommandeMpris>>,
     accum_dt_visu: f32,
     taille_fenetre: [f32; 2],
+    cle_taille_auto: CleTailleAuto,
+    largeur_1col: f32,
+    largeur_2col: f32,
     taille_filles: HashMap<String, [f32; 2]>,
     inst_demarrage: Instant,
     verif_auto_maj_declenchee: bool,
@@ -415,6 +469,12 @@ impl BinampApp {
         } else {
             ReglagesBinamp::charger()
         };
+        if opts.mode_demo {
+            // En démonstration, afficher la vitrine complète (sauf si --masquer-visu-fx est passé)
+            reglages.panneaux.visu = EtatPanneau::Ancre;
+            reglages.panneaux.fx = EtatPanneau::Ancre;
+            reglages.panneaux.playlist = EtatPanneau::Ancre;
+        }
         if opts.forcer_leger {
             reglages.mode_leger = true;
         }
@@ -672,6 +732,14 @@ impl BinampApp {
         let deco_cfg_init = reglages.decorations;
         appliquer_config_codecs(reglages.codecs);
 
+        let cle_taille_auto = CleTailleAuto::depuis(&reglages, modale_tags.ouverte);
+        let taille_init = reglages.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            reglages.panneaux.parametres == EtatPanneau::Ancre,
+            modale_tags.ouverte,
+        );
+
         Self {
             moteur,
             playlist,
@@ -756,9 +824,11 @@ impl BinampApp {
             geo_playlist: GeometriePlaylist::default(),
             geo_params: GeometrieParametres::default(),
             geo_modale_themes: GeometrieModaleThemes::default(),
+            geo_modale_decos: GeometrieModaleDecos::default(),
             geo_modale_info_theme: GeometrieModaleInfoTheme::default(),
             fenetre_themes_info: None,
             mode_catalogue_themes_seul: opts.mode_catalogue_themes_seul,
+            mode_catalogue_decos_seul: opts.mode_catalogue_decos_seul,
             mode_export_seul: opts.mode_export_seul,
             mode_apropos_seul: opts.mode_apropos_seul,
             params_ui: EtatUiParametres {
@@ -771,6 +841,7 @@ impl BinampApp {
                 info_theme_ouvert: opts.ouvrir_info_theme,
                 codecs_deplies: opts.ouvrir_codecs,
                 catalogue_themes: lister_catalogue_themes(),
+                catalogue_decos: lister_catalogue_decos(),
                 decos_utilisateur: if opts.sans_services {
                     Vec::new()
                 } else {
@@ -825,7 +896,10 @@ impl BinampApp {
             tx_ipc_srv: Some(tx_ipc),
             tx_mpris_srv: Some(tx_mpris),
             accum_dt_visu: 0.0,
-            taille_fenetre: [1360.0, 820.0],
+            taille_fenetre: taille_init,
+            cle_taille_auto,
+            largeur_1col: ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            largeur_2col: ReglagesBinamp::LARGEUR_2COL_DEFAUT,
             taille_filles: HashMap::new(),
             inst_demarrage: Instant::now(),
             verif_auto_maj_declenchee: false,
@@ -1272,6 +1346,7 @@ impl BinampApp {
                 Ok((dest, deco)) => {
                     let nom = deco.nom.clone();
                     self.reglages.appliquer_fichier_deco_depuis(Some(dest), deco);
+                    self.params_ui.catalogue_decos = lister_catalogue_decos();
                     self.params_ui.decos_utilisateur = lister_decos_utilisateur();
                     self.planifier_sauvegarde(false);
                     self.notifier_statut(format!("DÉCORATION IMPORTÉE : {nom}"));
@@ -3826,6 +3901,7 @@ impl BinampApp {
                         Ok((dest, deco)) => {
                             let nom = deco.nom.clone();
                             self.reglages.appliquer_fichier_deco_depuis(Some(dest), deco);
+                            self.params_ui.catalogue_decos = lister_catalogue_decos();
                             self.params_ui.decos_utilisateur = lister_decos_utilisateur();
                             self.planifier_sauvegarde(false);
                             self.notifier_statut(format!("DÉCORATION IMPORTÉE : {nom}"));
@@ -4726,6 +4802,280 @@ impl BinampApp {
         }
     }
 
+    fn appliquer_entree_deco(&mut self, entree: &EntreeDecoInstalle) {
+        let nom = entree.fichier.nom.clone();
+        match entree.source {
+            SourceDeco::Integre(td) => {
+                self.reglages.choisir_decoration(td);
+            }
+            SourceDeco::PackInstalle | SourceDeco::Utilisateur => {
+                self.reglages
+                    .appliquer_fichier_deco_depuis(entree.chemin.clone(), entree.fichier.clone());
+            }
+        }
+        self.appliquer_theme_effectif();
+        self.planifier_sauvegarde(false);
+        self.notifier_statut(format!("DÉCORATION : {nom}"));
+    }
+
+    fn traiter_clic_fenetre_catalogue_decos(&mut self, geo: &GeometrieModaleDecos, x: f32, y: f32) {
+        if geo.bouton_fermer.contient(x, y) || geo.bouton_fermer_bas.contient(x, y) {
+            self.params_ui.modale_decos_ouverte = false;
+            return;
+        }
+        if geo.bouton_importer.l > 0.0 && geo.bouton_importer.contient(x, y) {
+            self.ouvrir_selecteur_importer_deco();
+            return;
+        }
+        if geo.bouton_exporter.l > 0.0 && geo.bouton_exporter.contient(x, y) {
+            self.ouvrir_selecteur_exporter_deco();
+            return;
+        }
+        if geo.bouton_actualiser.l > 0.0 && geo.bouton_actualiser.contient(x, y) {
+            self.params_ui.catalogue_decos = lister_catalogue_decos();
+            self.params_ui.decos_utilisateur = lister_decos_utilisateur();
+            self.notifier_statut(format!(
+                "DÉCORATIONS ACTUALISÉES ({})",
+                self.params_ui.catalogue_decos.len()
+            ));
+            return;
+        }
+        // Finitions propres à la décoration active
+        for (zc, st) in geo.boutons_style_cassette {
+            if zc.l > 0.0 && zc.contient(x, y) {
+                self.reglages.style_cassette = st;
+                self.rafraichir_theme();
+                self.notifier_statut(format!("CASSETTE : {}", st.etiquette()));
+                return;
+            }
+        }
+        for (zl, st) in geo.boutons_style_lecteur {
+            if zl.l > 0.0 && zl.contient(x, y) {
+                self.reglages.style_lecteur_vertical = st;
+                self.rafraichir_theme();
+                self.notifier_statut(format!("LECTEUR VERTICAL : {}", st.etiquette()));
+                return;
+            }
+        }
+        for &(zd, st) in &geo.boutons_style_disque {
+            if zd.l > 0.0 && zd.contient(x, y) {
+                self.reglages.style_disque = st;
+                self.rafraichir_theme();
+                self.notifier_statut(format!("DISQUE : {}", st.etiquette()));
+                return;
+            }
+        }
+        if geo.bouton_glow_disque.l > 0.0 && geo.bouton_glow_disque.contient(x, y) {
+            self.reglages.glow_disque = !self.reglages.glow_disque;
+            self.rafraichir_theme();
+            return;
+        }
+        for &(zr, idx) in &geo.lignes_retirer {
+            if zr.contient(x, y) {
+                if let Some(entree) = self.params_ui.catalogue_decos.get(idx).cloned() {
+                    if let Some(ref chemin) = entree.chemin {
+                        let etait_actif = entree.est_actif(&self.reglages);
+                        match retirer_deco_utilisateur(chemin) {
+                            Ok(()) => {
+                                if etait_actif {
+                                    let def = TypeDecoration::defaut_pour_theme(self.reglages.style_theme);
+                                    self.reglages.choisir_decoration(def);
+                                    self.appliquer_theme_effectif();
+                                    self.planifier_sauvegarde(false);
+                                }
+                                self.params_ui.catalogue_decos = lister_catalogue_decos();
+                                self.params_ui.decos_utilisateur = lister_decos_utilisateur();
+                                self.notifier_statut(format!(
+                                    "DÉCORATION RETIRÉE : {}",
+                                    entree.fichier.nom
+                                ));
+                            }
+                            Err(e) => self.notifier_statut(format!("RETRAIT DÉCO : {e}")),
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        for &(za, idx) in &geo.lignes_appliquer {
+            if za.contient(x, y) {
+                if let Some(entree) = self.params_ui.catalogue_decos.get(idx).cloned() {
+                    self.appliquer_entree_deco(&entree);
+                }
+                return;
+            }
+        }
+        for &(zc, idx) in &geo.lignes_carte {
+            if zc.contient(x, y) {
+                if let Some(entree) = self.params_ui.catalogue_decos.get(idx).cloned() {
+                    self.appliquer_entree_deco(&entree);
+                }
+                return;
+            }
+        }
+    }
+
+    fn peindre_contenu_fenetre_decos(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        w: f32,
+        h: f32,
+        d: f32,
+        survol: Option<[f32; 2]>,
+        afficher_entete: bool,
+    ) {
+        let z_ecran = Zone::new(0.0, 0.0, w, h);
+        rect(image, rep, z_ecran, self.theme.fond);
+        if self.theme.full_theme_actif() {
+            peindre_fond_jaquette_full_theme(
+                image,
+                rep,
+                z_ecran,
+                if self.a_pochette_courante {
+                    self.texture_pochette_carree
+                } else {
+                    None
+                },
+                &self.theme,
+            );
+        } else {
+            cadre_materiel(image, rep, &self.theme, z_ecran, self.theme.surface);
+        }
+        let jeu_fille = self.synchroniser_textures_papier(toile);
+        if let Some(jeu) = jeu_fille {
+            peindre_pate_papier_alpha(
+                image,
+                rep,
+                z_ecran,
+                jeu,
+                if self.theme.full_theme_actif() { 0.14 } else { 1.0 },
+                d,
+            );
+        }
+        let jeu_metal_fille = self.synchroniser_textures_metal(toile);
+        if let Some(jeu_m) = jeu_metal_fille {
+            peindre_fond_alu_alpha(
+                image,
+                rep,
+                z_ecran,
+                jeu_m,
+                self.theme.mode,
+                if self.theme.full_theme_actif() { 0.55 } else { 1.0 },
+                d,
+            );
+        }
+        let corps = if afficher_entete {
+            let z_ent = Zone::new(0.0, 0.0, w, 28.0);
+            let z_fermer = entete_modale(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "05D",
+                "[ CATALOGUE DES DÉCORATIONS ]",
+                survol,
+                d,
+            );
+            self.geo_fille_entete.insert(
+                ID_FENETRE_DECOS.to_string(),
+                (z_ent, Zone::default(), Zone::default(), z_fermer),
+            );
+            Zone::new(0.0, 28.0, w, (h - 28.0).max(40.0))
+        } else {
+            self.geo_fille_entete.remove(ID_FENETRE_DECOS);
+            z_ecran
+        };
+
+        self.geo_modale_decos = peindre_fenetre_catalogue_decos(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            corps,
+            &self.reglages,
+            &mut self.params_ui,
+            survol,
+            d,
+        );
+    }
+
+    /// Ajuste automatiquement la taille de la fenêtre mère dès qu'une vue est ajoutée, retirée,
+    /// détachée, réancrée ou qu'une modale interne / le mode léger bascule, sans jamais combattre
+    /// un redimensionnement manuel ni toucher une fenêtre maximisée ou plein écran.
+    fn synchroniser_taille_auto(&mut self, w: f32, h: f32) {
+        let cle_now = CleTailleAuto::depuis(&self.reglages, self.modale_tags.ouverte);
+        if cle_now == self.cle_taille_auto {
+            return;
+        }
+        let prec = self.cle_taille_auto;
+        // Mémoriser la largeur utilisateur du régime précédent avant de changer de configuration
+        if !prec.mode_leger && w >= 600.0 {
+            if prec.est_deux_colonnes() {
+                self.largeur_2col = w.clamp(1080.0, 1600.0);
+            } else {
+                self.largeur_1col = w.clamp(680.0, 1280.0);
+            }
+        }
+        self.cle_taille_auto = cle_now;
+
+        if self.visu_plein_ecran || fenetre_agrandie() || fenetre_plein_ecran() {
+            return;
+        }
+
+        // Si le seul changement est l'ouverture/fermeture d'une modale interne alors que la
+        // fenêtre est déjà assez grande pour l'accueillir, ne pas redimensionner inutilement.
+        let seul_changement_modale = prec.mode_leger == cle_now.mode_leger
+            && prec.masque_barre == cle_now.masque_barre
+            && prec.est_kinetik == cle_now.est_kinetik
+            && prec.nb_gauche == cle_now.nb_gauche
+            && prec.nb_droite == cle_now.nb_droite
+            && prec.visu_ancre == cle_now.visu_ancre
+            && prec.fx_ancre == cle_now.fx_ancre
+            && prec.playlist_ancre == cle_now.playlist_ancre
+            && prec.nb_racks_fx == cle_now.nb_racks_fx;
+        if seul_changement_modale {
+            let [_, h_base] = self.reglages.taille_fenetre_ideale(
+                self.largeur_1col,
+                self.largeur_2col,
+                false,
+                false,
+            );
+            let [w_cible, h_cible] = self.reglages.taille_fenetre_ideale(
+                self.largeur_1col,
+                self.largeur_2col,
+                cle_now.modale_parametres,
+                cle_now.modale_tags,
+            );
+            // Si la hauteur de base suffisait déjà à la modale, ne rien toucher
+            if h_base >= h_cible && h >= h_cible {
+                return;
+            }
+            if (w_cible - w).abs() >= 2.0 || (h_cible - h).abs() >= 2.0 {
+                demander_fenetre(DemandeFenetre::Taille(
+                    w_cible.round().max(1.0) as u32,
+                    h_cible.round().max(1.0) as u32,
+                ));
+            }
+            return;
+        }
+
+        let [w_cible, h_cible] = self.reglages.taille_fenetre_ideale(
+            self.largeur_1col,
+            self.largeur_2col,
+            cle_now.modale_parametres,
+            cle_now.modale_tags,
+        );
+        if (w_cible - w).abs() >= 2.0 || (h_cible - h).abs() >= 2.0 {
+            demander_fenetre(DemandeFenetre::Taille(
+                w_cible.round().max(1.0) as u32,
+                h_cible.round().max(1.0) as u32,
+            ));
+        }
+    }
+
     fn appliquer_entree_theme(&mut self, entree: &EntreeThemeInstalle) {
         let nom = entree.fichier.nom.clone();
         match entree.source {
@@ -5151,6 +5501,7 @@ impl BinampApp {
                 self.params_ui.apprentissage = None;
                 if ong == OngletParametres::Apparence {
                     self.params_ui.catalogue_themes = lister_catalogue_themes();
+                    self.params_ui.catalogue_decos = lister_catalogue_decos();
                     if !self.sans_services {
                         self.params_ui.decos_utilisateur = lister_decos_utilisateur();
                         self.params_ui.visus_utilisateur = lister_visus_utilisateur();
@@ -5271,22 +5622,66 @@ impl BinampApp {
             self.rafraichir_theme();
             return true;
         }
-        for (zd, td) in geo.boutons_deco {
-            if zd.l > 0.0 && zd.contient(x, y) {
-                self.reglages.choisir_decoration(td);
-                self.appliquer_theme_effectif();
-                self.planifier_sauvegarde(false);
-                self.notifier_statut(format!("DÉCORATION : {}", td.etiquette()));
-                return true;
-            }
-        }
         if geo.bouton_importer_deco.l > 0.0 && geo.bouton_importer_deco.contient(x, y) {
             self.ouvrir_selecteur_importer_deco();
             return true;
         }
-        if geo.bouton_exporter_deco.l > 0.0 && geo.bouton_exporter_deco.contient(x, y) {
-            self.ouvrir_selecteur_exporter_deco();
+        if geo.bouton_gerer_decos.l > 0.0 && geo.bouton_gerer_decos.contient(x, y) {
+            self.params_ui.catalogue_decos = lister_catalogue_decos();
+            self.params_ui.modale_decos_ouverte = !self.params_ui.modale_decos_ouverte;
             return true;
+        }
+        if geo.deco_carte_centre.l > 0.0 && geo.deco_carte_centre.contient(x, y) {
+            self.params_ui.catalogue_decos = lister_catalogue_decos();
+            self.params_ui.modale_decos_ouverte = true;
+            return true;
+        }
+        let nb_dc = self.params_ui.catalogue_decos.len();
+        if nb_dc > 1 {
+            let idx_cur = self
+                .params_ui
+                .catalogue_decos
+                .iter()
+                .position(|e| e.est_actif(&self.reglages))
+                .unwrap_or(0);
+            if geo.deco_precedent.l > 0.0 && geo.deco_precedent.contient(x, y) {
+                let cible = (idx_cur + nb_dc - 1) % nb_dc;
+                if let Some(entree) = self.params_ui.catalogue_decos.get(cible).cloned() {
+                    self.appliquer_entree_deco(&entree);
+                }
+                return true;
+            }
+            if geo.deco_suivant.l > 0.0 && geo.deco_suivant.contient(x, y) {
+                let cible = (idx_cur + 1) % nb_dc;
+                if let Some(entree) = self.params_ui.catalogue_decos.get(cible).cloned() {
+                    self.appliquer_entree_deco(&entree);
+                }
+                return true;
+            }
+            if let Some((zg, idx)) = geo.deco_carte_gauche {
+                if zg.contient(x, y) {
+                    if let Some(entree) = self.params_ui.catalogue_decos.get(idx).cloned() {
+                        self.appliquer_entree_deco(&entree);
+                    }
+                    return true;
+                }
+            }
+            if let Some((zd, idx)) = geo.deco_carte_droite {
+                if zd.contient(x, y) {
+                    if let Some(entree) = self.params_ui.catalogue_decos.get(idx).cloned() {
+                        self.appliquer_entree_deco(&entree);
+                    }
+                    return true;
+                }
+            }
+            for &(zp, idx) in &geo.deco_points {
+                if zp.contient(x, y) {
+                    if let Some(entree) = self.params_ui.catalogue_decos.get(idx).cloned() {
+                        self.appliquer_entree_deco(&entree);
+                    }
+                    return true;
+                }
+            }
         }
         for (zp, pk) in geo.boutons_palette_kinetik {
             if zp.l > 0.0 && zp.contient(x, y) {
@@ -5301,35 +5696,6 @@ impl BinampApp {
                 self.notifier_statut(format!("PALETTE KINÉTIK : {}", pk.etiquette()));
                 return true;
             }
-        }
-        for (zc, st) in geo.boutons_style_cassette {
-            if zc.l > 0.0 && zc.contient(x, y) {
-                self.reglages.style_cassette = st;
-                self.rafraichir_theme();
-                self.notifier_statut(format!("CASSETTE : {}", st.etiquette()));
-                return true;
-            }
-        }
-        for (zl, st) in geo.boutons_style_lecteur {
-            if zl.l > 0.0 && zl.contient(x, y) {
-                self.reglages.style_lecteur_vertical = st;
-                self.rafraichir_theme();
-                self.notifier_statut(format!("LECTEUR VERTICAL : {}", st.etiquette()));
-                return true;
-            }
-        }
-        for &(zd, st) in &geo.boutons_style_disque {
-            if zd.l > 0.0 && zd.contient(x, y) {
-                self.reglages.style_disque = st;
-                self.rafraichir_theme();
-                self.notifier_statut(format!("DISQUE : {}", st.etiquette()));
-                return true;
-            }
-        }
-        if geo.bouton_glow_disque.l > 0.0 && geo.bouton_glow_disque.contient(x, y) {
-            self.reglages.glow_disque = !self.reglages.glow_disque;
-            self.rafraichir_theme();
-            return true;
         }
         if geo.bouton_importer_visu.l > 0.0 && geo.bouton_importer_visu.contient(x, y) {
             self.ouvrir_selecteur_importer_visu();
@@ -5996,6 +6362,10 @@ impl Application for BinampApp {
             self.peindre_contenu_fenetre_themes(toile, image, rep, w, h, d, self.survol, true);
             return false;
         }
+        if self.mode_catalogue_decos_seul {
+            self.peindre_contenu_fenetre_decos(toile, image, rep, w, h, d, self.survol, true);
+            return false;
+        }
         if self.mode_export_seul {
             self.peindre_contenu_fenetre_export(toile, image, rep, w, h, d, self.survol, true);
             return self.export_en_cours();
@@ -6004,6 +6374,7 @@ impl Application for BinampApp {
             self.peindre_contenu_fenetre_apropos(toile, image, rep, w, h, d, self.survol, true);
             return false;
         }
+        self.synchroniser_taille_auto(w, h);
         self.synchroniser_pochette(toile);
         self.synchroniser_boucle_video(
             toile,
@@ -6387,17 +6758,19 @@ impl Application for BinampApp {
             d,
             sprites_hifi,
         );
-        // Fin filet séparateur entre commandes et panneaux
-        ligne(
-            image,
-            rep,
-            z_transport.x,
-            z_transport.bas() + 2.0,
-            z_transport.droite(),
-            z_transport.bas() + 2.0,
-            self.theme.bord,
-            1.0,
-        );
+        // Fin filet séparateur entre commandes et panneaux (uniquement si des panneaux sont ouverts)
+        if !p_gauche.is_empty() || !p_droite.is_empty() {
+            ligne(
+                image,
+                rep,
+                z_transport.x,
+                z_transport.bas() + 2.0,
+                z_transport.droite(),
+                z_transport.bas() + 2.0,
+                self.theme.bord,
+                1.0,
+            );
+        }
         // En thème Papier : relief vélin 1,0× posé sur tout le fond et par-dessus la zone Transport
         if let Some(jeu) = jeu_papier {
             peindre_relief_papier(
@@ -8415,6 +8788,16 @@ impl Application for BinampApp {
                 decorations,
             });
         }
+        if self.params_ui.modale_decos_ouverte {
+            liste.push(FilleDeclaree {
+                id: ID_FENETRE_DECOS.into(),
+                titre: "Binamp — Catalogue des décorations".into(),
+                taille: self.reglages.taille_fille_memorisee(ID_FENETRE_DECOS, [660.0, 560.0]),
+                position: self.reglages.position_fille_memorisee(ID_FENETRE_DECOS),
+                premier_plan: false,
+                decorations,
+            });
+        }
         if self.modale_export.ouverte {
             liste.push(FilleDeclaree {
                 id: ID_FENETRE_EXPORT.into(),
@@ -8446,6 +8829,15 @@ impl Application for BinampApp {
             let survol = self.survol_fille.get(id).copied();
             let afficher_entete = !self.decorations.est_masque_auto();
             self.peindre_contenu_fenetre_themes(toile, image, rep, w, h, d, survol, afficher_entete);
+            return false;
+        }
+        if id == ID_FENETRE_DECOS {
+            let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+            self.taille_filles.insert(id.to_string(), [w, h]);
+            let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
+            let survol = self.survol_fille.get(id).copied();
+            let afficher_entete = !self.decorations.est_masque_auto();
+            self.peindre_contenu_fenetre_decos(toile, image, rep, w, h, d, survol, afficher_entete);
             return false;
         }
         if id == ID_FENETRE_EXPORT {
@@ -9056,6 +9448,59 @@ impl Application for BinampApp {
             }
             return;
         }
+        if id == ID_FENETRE_DECOS {
+            match e {
+                Evenement::Taille(t) => {
+                    self.taille_filles
+                        .insert(id.to_string(), [t.largeur, t.hauteur]);
+                    if self.reglages.memoriser_taille_fille(id, t.largeur, t.hauteur) {
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                Evenement::Pointeur { x, y } => {
+                    self.survol_fille.insert(id.to_string(), [*x, *y]);
+                }
+                Evenement::Quitte => {
+                    self.survol_fille.remove(id);
+                }
+                Evenement::SurvolFichier(oui) => {
+                    self.survol_depot_fichier = *oui;
+                }
+                Evenement::FichierDepose(chemin) => {
+                    self.survol_depot_fichier = false;
+                    self.deposer_chemin(chemin.clone());
+                }
+                Evenement::Molette { dy, x, y, .. } => {
+                    if self.geo_modale_decos.zone_liste.contient(*x, *y) {
+                        self.params_ui.defilement_modale_decos += *dy;
+                    }
+                }
+                Evenement::Appui {
+                    bouton: Bouton::Gauche,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let (x, y) = (*x, *y);
+                    if let Some(&(_, _, _, z_fermer)) = self.geo_fille_entete.get(id) {
+                        if z_fermer.contient(x, y) {
+                            self.params_ui.modale_decos_ouverte = false;
+                            return;
+                        }
+                    }
+                    let geo_cat = self.geo_modale_decos.clone();
+                    self.traiter_clic_fenetre_catalogue_decos(&geo_cat, x, y);
+                }
+                Evenement::Touche {
+                    nommee: Some(Nommee::Echap),
+                    ..
+                } => {
+                    self.params_ui.modale_decos_ouverte = false;
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(pid) = PanneauId::depuis_id_fille(id) else {
             return;
         };
@@ -9514,6 +9959,8 @@ impl Application for BinampApp {
     fn position_fille(&mut self, id: &str, x: f32, y: f32) {
         let taille_defaut = if id == ID_FENETRE_THEMES {
             [680.0, 560.0]
+        } else if id == ID_FENETRE_DECOS {
+            [660.0, 560.0]
         } else if id == ID_FENETRE_EXPORT {
             [560.0, 440.0]
         } else if id == ID_FENETRE_APROPOS {
@@ -9535,6 +9982,10 @@ impl Application for BinampApp {
         if id == ID_FENETRE_THEMES {
             self.params_ui.modale_themes_ouverte = false;
             self.fenetre_themes_info = None;
+            return;
+        }
+        if id == ID_FENETRE_DECOS {
+            self.params_ui.modale_decos_ouverte = false;
             return;
         }
         if id == ID_FENETRE_EXPORT {
@@ -9996,6 +10447,58 @@ mod tests {
         app.fermer_fille(ID_FENETRE_THEMES);
         assert!(!app.params_ui.modale_themes_ouverte);
         assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_THEMES));
+    }
+
+    #[test]
+    fn fenetre_catalogue_decos_souvre_et_se_ferme_comme_fille() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_DECOS));
+        app.params_ui.modale_decos_ouverte = true;
+        assert!(app.filles().iter().any(|f| f.id == ID_FENETRE_DECOS));
+        app.fermer_fille(ID_FENETRE_DECOS);
+        assert!(!app.params_ui.modale_decos_ouverte);
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_DECOS));
+    }
+
+    #[test]
+    fn premiere_ouverture_corps_seul_et_taille_auto_sans_zone_vide() {
+        let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let fabrique = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            // Sans mode_demo : simule exactement une première installation / première ouverture
+            BinampApp::nouvelle(toile, opts)
+        };
+        let Ok((mut app, _)) = compter_images(fabrique, 860, 266, 1.0, 0.05, 60.0, &[]) else {
+            return;
+        };
+        assert_eq!(app.reglages.panneaux.visu, EtatPanneau::Masque);
+        assert_eq!(app.reglages.panneaux.fx, EtatPanneau::Masque);
+        assert_eq!(app.reglages.panneaux.playlist, EtatPanneau::Masque);
+        assert_eq!(app.taille_fenetre, [860.0, 266.0]);
+
+        // Vider toute demande résiduelle puis ajouter la Playlist → doit agrandir la hauteur
+        let _ = hote::prendre_demande_fenetre();
+        app.reglages.panneaux.playlist = EtatPanneau::Ancre;
+        app.synchroniser_taille_auto(860.0, 266.0);
+        match hote::prendre_demande_fenetre() {
+            Some(DemandeFenetre::Taille(w, h)) => {
+                assert_eq!(w, 860);
+                assert!(h > 500, "hauteur agrandie attendue avec Playlist, obtenu {h}");
+            }
+            autre => panic!("DemandeFenetre::Taille attendue à l'ajout de Playlist, obtenu {autre:?}"),
+        }
+
+        // Retirer la Playlist → doit replier immédiatement la fenêtre au corps seul (266 px)
+        app.reglages.panneaux.playlist = EtatPanneau::Masque;
+        app.synchroniser_taille_auto(860.0, 590.0);
+        assert_eq!(
+            hote::prendre_demande_fenetre(),
+            Some(DemandeFenetre::Taille(860, 266)),
+            "le retrait de toutes les vues doit replier la fenêtre sur le corps seul sans zone vide"
+        );
     }
 
     #[test]

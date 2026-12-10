@@ -11,7 +11,8 @@ use crate::assignations::{ActionRaccourci, CibleApprentissage, CibleContinueMidi
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::midi::EtatMidi;
 use crate::reglages::{
-    tsl_vers_rvb, DeclencheurDeco, EntreeThemeInstalle, ReglagesBinamp, SourceTheme,
+    tsl_vers_rvb, DeclencheurDeco, EntreeDecoInstalle, EntreeThemeInstalle, ReglagesBinamp,
+    SourceDeco, SourceTheme,
 };
 use binamp_audio::{trouver_ffmpeg, PreferenceDecodeur};
 use binamp_visuel::{
@@ -38,7 +39,7 @@ pub enum SousVueControles {
     MidiContinu,
 }
 
-/// État visuel persistant du panneau Paramètres (3 onglets, carrousel thèmes, fiche info, codecs).
+/// État visuel persistant du panneau Paramètres (3 onglets, carrousels thèmes & décos, fiche info, codecs).
 #[derive(Clone, Debug, Default)]
 pub struct EtatUiParametres {
     pub onglet: OngletParametres,
@@ -49,13 +50,36 @@ pub struct EtatUiParametres {
     pub modale_themes_ouverte: bool,
     /// Indice dans `catalogue_themes` du thème dont la fiche locale « Info & Métadonnées » est ouverte.
     pub info_theme_ouvert: Option<usize>,
+    pub defilement_modale_decos: f32,
+    /// Indique si la fenêtre dédiée « Catalogue des décorations » est ouverte.
+    pub modale_decos_ouverte: bool,
     pub defilement_controles: f32,
     pub defilement_systeme: f32,
     pub codecs_deplies: bool,
     pub apprentissage: Option<CibleApprentissage>,
     pub catalogue_themes: Vec<EntreeThemeInstalle>,
+    pub catalogue_decos: Vec<EntreeDecoInstalle>,
     pub decos_utilisateur: Vec<(PathBuf, FichierDeco)>,
     pub visus_utilisateur: Vec<(PathBuf, FichierVisu)>,
+}
+
+/// Géométrie interactive de la fenêtre dédiée « Catalogue des décorations ».
+#[derive(Clone, Debug, Default)]
+pub struct GeometrieModaleDecos {
+    pub bouton_fermer: Zone,
+    pub bouton_fermer_bas: Zone,
+    pub bouton_importer: Zone,
+    pub bouton_exporter: Zone,
+    pub bouton_actualiser: Zone,
+    pub boutons_style_cassette: [(Zone, StyleCassette); 3],
+    pub boutons_style_lecteur: [(Zone, StyleLecteurVertical); 3],
+    pub boutons_style_disque: Vec<(Zone, StyleDisque)>,
+    pub bouton_glow_disque: Zone,
+    pub zone_liste: Zone,
+    pub hauteur_totale: f32,
+    pub lignes_carte: Vec<(Zone, usize)>,
+    pub lignes_appliquer: Vec<(Zone, usize)>,
+    pub lignes_retirer: Vec<(Zone, usize)>,
 }
 
 /// Géométrie interactive de la fenêtre dédiée « Catalogue des thèmes ».
@@ -107,14 +131,15 @@ pub struct GeometrieParametres {
     // Réglages spécifiques au thème Papier et Kinétik
     pub barre_grain_papier: Zone,
     pub boutons_palette_kinetik: [(Zone, PaletteKinetik); 3],
-    // Décoration indépendante (.binampdeco) + finitions
-    pub boutons_deco: [(Zone, TypeDecoration); 6],
+    // Carrousel Décorations (.binampdeco) + accès au catalogue dédié
+    pub deco_precedent: Zone,
+    pub deco_suivant: Zone,
+    pub deco_carte_gauche: Option<(Zone, usize)>,
+    pub deco_carte_droite: Option<(Zone, usize)>,
+    pub deco_carte_centre: Zone,
+    pub deco_points: Vec<(Zone, usize)>,
     pub bouton_importer_deco: Zone,
-    pub bouton_exporter_deco: Zone,
-    pub boutons_style_cassette: [(Zone, StyleCassette); 3],
-    pub boutons_style_lecteur: [(Zone, StyleLecteurVertical); 3],
-    pub boutons_style_disque: Vec<(Zone, StyleDisque)>,
-    pub bouton_glow_disque: Zone,
+    pub bouton_gerer_decos: Zone,
     // Visualisations (.binampvisu)
     pub bouton_importer_visu: Zone,
     pub bouton_exporter_visu: Zone,
@@ -1310,6 +1335,761 @@ pub fn peindre_fenetre_catalogue_themes(
     geo
 }
 
+/// Résume en une courte ligne la finition active d'une décoration (pour la carte centrale du carrousel).
+fn resume_finition_deco(entree: &EntreeDecoInstalle, reglages: &ReglagesBinamp) -> String {
+    match entree.source {
+        SourceDeco::Integre(td) => match td {
+            TypeDecoration::Disque => {
+                let halo = if reglages.glow_disque { "Halo ON" } else { "Halo OFF" };
+                format!("{} · {halo}", reglages.style_disque.etiquette())
+            }
+            TypeDecoration::Cassette => format!("Finition : {}", reglages.style_cassette.etiquette()),
+            TypeDecoration::LecteurVertical => {
+                format!("Finition : {}", reglages.style_lecteur_vertical.etiquette())
+            }
+            TypeDecoration::ImageFixe => "Pochette fixe intégrée".into(),
+            TypeDecoration::FullTheme => "Jaquette en fond + palette piste".into(),
+            TypeDecoration::Aucune => "Corps étendu sans platine".into(),
+        },
+        SourceDeco::PackInstalle | SourceDeco::Utilisateur => {
+            if !entree.fichier.description.trim().is_empty() {
+                entree.fichier.description.trim().to_string()
+            } else {
+                format!("Socle : {}", entree.fichier.socle.nom())
+            }
+        }
+    }
+}
+
+/// Peint un aperçu vectoriel miniature fidèle à une décoration (Disque, Cassette, Lecteur vertical,
+/// Image fixe, Full Thème ou Aucune), en tenant compte du thème actif ou de la palette du pack.
+#[allow(clippy::too_many_arguments)]
+fn peindre_apercu_deco(
+    img: &mut Image,
+    rep: u32,
+    theme_ui: &ThemeBinamp,
+    z: Zone,
+    entree: &EntreeDecoInstalle,
+    reglages: &ReglagesBinamp,
+    est_centre: bool,
+) {
+    let alpha = if est_centre { 1.0 } else { 0.72 };
+    let pal = entree.fichier.couleurs.as_ref();
+    let acc = pal
+        .and_then(|p| p.accent_couleur())
+        .unwrap_or(theme_ui.accent)
+        .alpha(alpha);
+    let c_fond = theme_ui.surface_ecran.alpha(alpha);
+    let c_surf = pal
+        .and_then(|p| p.coque_couleur())
+        .unwrap_or(theme_ui.surface_haute)
+        .alpha(alpha);
+    let c_txt = theme_ui.texte.alpha(alpha * 0.78);
+    let c_bord = if est_centre {
+        theme_ui.accent
+    } else {
+        theme_ui.bord_fort.alpha(alpha)
+    };
+
+    cadre(img, rep, z, c_fond, c_bord, if est_centre { 1.3 } else { 1.0 });
+    let iz = z.retrait(3.5);
+    if iz.l < 16.0 || iz.h < 12.0 {
+        return;
+    }
+    let cx = iz.x + iz.l * 0.5;
+    let cy = iz.y + iz.h * 0.5;
+    let socle = match entree.source {
+        SourceDeco::Integre(td) => td,
+        SourceDeco::PackInstalle | SourceDeco::Utilisateur => entree.fichier.socle,
+    };
+
+    match socle {
+        TypeDecoration::Disque => {
+            let r = (iz.l.min(iz.h) * 0.44).max(5.0);
+            let halo = entree.fichier.glow_disque.unwrap_or(reglages.glow_disque);
+            if halo {
+                img.disque(
+                    Disque::plein([cx, cy], r * 1.14, acc.alpha(0.24 * alpha), rep),
+                    Melange::Normal,
+                );
+            }
+            let style = entree.fichier.style_disque.unwrap_or(reglages.style_disque);
+            let c_disque = match style {
+                StyleDisque::Aluminium => Couleur([178, 184, 194, 255]).alpha(alpha),
+                StyleDisque::VinyleNoir => Couleur([22, 24, 28, 255]).alpha(alpha),
+                StyleDisque::TitaneFume => Couleur([74, 80, 92, 255]).alpha(alpha),
+                StyleDisque::Minimal => c_surf,
+                StyleDisque::AlbumAuto => Couleur([46, 54, 68, 255]).alpha(alpha),
+            };
+            img.disque(
+                Disque::plein([cx, cy], r, c_disque, rep).lisere(c_txt.alpha(0.45), 1.0, 0.0, 0.0, 0.0),
+                Melange::Normal,
+            );
+            // Sillon subtil + macaron central + trou
+            img.disque(
+                Disque::plein([cx, cy], r * 0.68, Couleur::TRANSPARENT, rep)
+                    .lisere(c_txt.alpha(0.25), 0.8, 0.0, 0.0, 0.0),
+                Melange::Normal,
+            );
+            img.disque(Disque::plein([cx, cy], (r * 0.36).max(2.5), acc, rep), Melange::Normal);
+            img.disque(Disque::plein([cx, cy], (r * 0.14).max(1.2), c_fond, rep), Melange::Normal);
+        }
+        TypeDecoration::Cassette => {
+            let cw = (iz.l * 0.84).min(iz.h * 1.48).max(18.0);
+            let ch = (cw / 1.48).min(iz.h * 0.86).max(12.0);
+            let zc = Zone::new(cx - cw * 0.5, cy - ch * 0.5, cw, ch);
+            let style = entree
+                .fichier
+                .style_cassette
+                .unwrap_or(reglages.style_cassette);
+            let c_coque = pal.and_then(|p| p.coque_couleur()).unwrap_or(match style {
+                StyleCassette::CremeVintage => Couleur([228, 220, 200, 255]),
+                StyleCassette::ChromeStudio => Couleur([46, 50, 58, 255]),
+                StyleCassette::FumeeTransparente => Couleur([64, 70, 82, 210]),
+            });
+            cadre(img, rep, zc, c_coque.alpha(alpha), c_txt.alpha(0.55), 1.0);
+            // Bandeau d'étiquette en haut
+            let h_etiq = (ch * 0.24).clamp(3.0, 8.0);
+            rect(
+                img,
+                rep,
+                Zone::new(zc.x + 2.5, zc.y + 2.5, (zc.l - 5.0).max(4.0), h_etiq),
+                acc,
+            );
+            // Fenêtre centrale + deux bobines
+            let z_fen = Zone::new(
+                zc.x + cw * 0.18,
+                zc.y + ch * 0.42,
+                cw * 0.64,
+                (ch * 0.34).max(4.0),
+            );
+            rect(img, rep, z_fen, c_fond);
+            let r_bob = (z_fen.h * 0.38).clamp(2.0, 5.5);
+            let cy_b = z_fen.y + z_fen.h * 0.5;
+            img.disque(
+                Disque::plein([z_fen.x + z_fen.l * 0.27, cy_b], r_bob, c_txt.alpha(0.85), rep),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([z_fen.x + z_fen.l * 0.73, cy_b], r_bob, c_txt.alpha(0.85), rep),
+                Melange::Normal,
+            );
+        }
+        TypeDecoration::LecteurVertical => {
+            let vh = (iz.h * 0.88).max(14.0);
+            let vw = (vh * 0.78).min(iz.l * 0.72).max(12.0);
+            let zv = Zone::new(cx - vw * 0.5, cy - vh * 0.5, vw, vh);
+            let style = entree
+                .fichier
+                .style_lecteur
+                .unwrap_or(reglages.style_lecteur_vertical);
+            let c_alu = pal.and_then(|p| p.coque_couleur()).unwrap_or(match style {
+                StyleLecteurVertical::AluminiumSatin => Couleur([194, 198, 204, 255]),
+                StyleLecteurVertical::TitaneNoir => Couleur([44, 48, 56, 255]),
+                StyleLecteurVertical::ChampagneHifi => Couleur([210, 196, 166, 255]),
+            });
+            cadre(img, rep, zv, c_alu.alpha(alpha), c_txt.alpha(0.55), 1.0);
+            let r_cd = (vw * 0.36).max(3.5);
+            img.disque(
+                Disque::plein([cx, zv.y + vh * 0.44], r_cd, c_fond, rep)
+                    .lisere(acc, 1.0, 0.0, 0.0, 0.0),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([cx, zv.y + vh * 0.44], (r_cd * 0.28).max(1.4), acc, rep),
+                Melange::Normal,
+            );
+            // Petite LED + pied
+            rect(
+                img,
+                rep,
+                Zone::new(zv.x + 3.0, zv.bas() - 4.0, (vw * 0.25).max(3.0), 2.0),
+                acc,
+            );
+        }
+        TypeDecoration::ImageFixe => {
+            let cote = (iz.l.min(iz.h) * 0.82).max(12.0);
+            let zq = Zone::new(cx - cote * 0.5, cy - cote * 0.5, cote, cote);
+            cadre(img, rep, zq, c_surf, acc, 1.1);
+            // Composition pochette stylisée (bandeau + disque soleil + montagne)
+            rect(
+                img,
+                rep,
+                Zone::new(zq.x + 2.0, zq.y + 2.0, (zq.l - 4.0).max(2.0), (zq.h * 0.52).max(2.0)),
+                acc.alpha(0.32 * alpha),
+            );
+            img.disque(
+                Disque::plein(
+                    [zq.x + zq.l * 0.68, zq.y + zq.h * 0.34],
+                    (cote * 0.14).max(2.0),
+                    acc,
+                    rep,
+                ),
+                Melange::Normal,
+            );
+            rect(
+                img,
+                rep,
+                Zone::new(zq.x + 2.0, zq.y + zq.h * 0.62, (zq.l - 4.0).max(2.0), (zq.h * 0.32).max(2.0)),
+                c_txt.alpha(0.32),
+            );
+        }
+        TypeDecoration::FullTheme => {
+            // Mini lecteur entier baigné dans les couleurs de la jaquette
+            rect(img, rep, iz, acc.alpha(0.28 * alpha));
+            let h_top = (iz.h * 0.22).clamp(3.0, 7.0);
+            rect(img, rep, Zone::new(iz.x, iz.y, iz.l, h_top), acc.alpha(0.65 * alpha));
+            // Halo pochette en fond
+            img.disque(
+                Disque::plein([iz.x + iz.l * 0.28, cy + 2.0], (iz.h * 0.34).max(4.0), acc.alpha(0.45 * alpha), rep),
+                Melange::Normal,
+            );
+            // Mini forme d'onde pleine largeur
+            let nb_b = 7usize;
+            let hauts = [0.35_f32, 0.72, 0.90, 0.56, 0.80, 0.48, 0.62];
+            let pas = (iz.l - 6.0) / nb_b as f32;
+            for i in 0..nb_b {
+                let bh = (iz.h * 0.42 * hauts[i]).max(2.0);
+                rect(
+                    img,
+                    rep,
+                    Zone::new(iz.x + 3.0 + i as f32 * pas, cy + 3.0 - bh * 0.5, (pas - 1.5).max(1.2), bh),
+                    if i < 4 { acc } else { c_txt.alpha(0.55) },
+                );
+            }
+        }
+        TypeDecoration::Aucune => {
+            // Corps épuré 100 % largeur : titre + onde étendue d'un bord à l'autre
+            rect(
+                img,
+                rep,
+                Zone::new(iz.x + 3.0, iz.y + 3.0, (iz.l * 0.48).max(8.0), 3.0),
+                c_txt.alpha(0.65),
+            );
+            let nb_b = 9usize;
+            let hauts = [0.28_f32, 0.62, 0.88, 0.52, 0.94, 0.68, 0.45, 0.74, 0.34];
+            let pas = (iz.l - 6.0) / nb_b as f32;
+            for i in 0..nb_b {
+                let bh = (iz.h * 0.44 * hauts[i]).max(2.0);
+                rect(
+                    img,
+                    rep,
+                    Zone::new(iz.x + 3.0 + i as f32 * pas, cy + 3.0 - bh * 0.5, (pas - 1.4).max(1.2), bh),
+                    if i < 5 { acc } else { c_txt.alpha(0.42) },
+                );
+            }
+        }
+    }
+}
+
+/// Peint le contenu pleine fenêtre du « Catalogue des décorations » (fenêtre native dédiée :
+/// finitions de la décoration active + liste scrollable d'aperçus, import/export `.binampdeco`).
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_fenetre_catalogue_decos(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    zone: Zone,
+    reglages: &ReglagesBinamp,
+    ui: &mut EtatUiParametres,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieModaleDecos {
+    let mut geo = GeometrieModaleDecos::default();
+    let inner = zone.retrait(14.0);
+    if inner.l < 220.0 || inner.h < 180.0 {
+        return geo;
+    }
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let mut cy = inner.y;
+
+    // 1. Barre d'en-tête : compteur + Importer + Exporter + Actualiser
+    let nb_tot = ui.catalogue_decos.len();
+    let nb_user = ui
+        .catalogue_decos
+        .iter()
+        .filter(|e| e.source == SourceDeco::Utilisateur)
+        .count();
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("CATALOGUE DES DÉCORATIONS · {nb_tot} DISPONIBLES"),
+        &theme.police_mono,
+        9.4,
+        700.0,
+        inner.x,
+        cy + 2.0,
+        theme.accent,
+        densite,
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("{nb_user} importée(s) · Glissez un .binampdeco ici pour l'installer"),
+        &theme.police_sans,
+        9.0,
+        400.0,
+        inner.x,
+        cy + 17.0,
+        theme.texte_secondaire,
+        densite,
+    );
+
+    let w_act = 86.0;
+    let w_exp = 86.0;
+    let w_imp = 112.0;
+    geo.bouton_actualiser = Zone::new(inner.droite() - w_act, cy + 2.0, w_act, 28.0);
+    geo.bouton_exporter = Zone::new(geo.bouton_actualiser.x - 6.0 - w_exp, cy + 2.0, w_exp, 28.0);
+    geo.bouton_importer = Zone::new(geo.bouton_exporter.x - 6.0 - w_imp, cy + 2.0, w_imp, 28.0);
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_importer,
+        IconeParam::Importer,
+        "IMPORTER",
+        false,
+        sur(geo.bouton_importer),
+        true,
+        7.8,
+        densite,
+    );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_exporter,
+        IconeParam::Exporter,
+        "EXPORTER",
+        false,
+        sur(geo.bouton_exporter),
+        true,
+        7.8,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_actualiser,
+        "ACTUALISER",
+        false,
+        sur(geo.bouton_actualiser),
+        true,
+        7.8,
+        densite,
+    );
+    cy += 38.0;
+
+    // 2. Encadré Finitions propres à la décoration active (jamais encombrant dans Paramètres)
+    let deco_act = reglages.decoration_effective();
+    let a_finitions = matches!(
+        deco_act,
+        TypeDecoration::Disque | TypeDecoration::Cassette | TypeDecoration::LecteurVertical
+    );
+    let h_fin = if a_finitions { 56.0 } else { 36.0 };
+    let z_fin = Zone::new(inner.x, cy, inner.l, h_fin);
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z_fin,
+        theme.surface_ecran,
+        theme.bord,
+        1.0,
+        theme.rayon_bouton,
+    );
+    let fin_in = z_fin.retrait(8.0);
+    texte(
+        toile,
+        img,
+        rep,
+        &format!("FINITION ACTIVE · {}", deco_act.etiquette()),
+        &theme.police_mono,
+        8.2,
+        700.0,
+        fin_in.x,
+        fin_in.y,
+        theme.accent,
+        densite,
+    );
+    let y_ctl = fin_in.y + 16.0;
+    match deco_act {
+        TypeDecoration::Disque => {
+            let w_halo = 76.0;
+            let zone_styles_l = (fin_in.l - w_halo - 6.0).max(160.0);
+            let styles_d = [
+                (StyleDisque::AlbumAuto, "POCHETTE"),
+                (StyleDisque::Aluminium, "ALU"),
+                (StyleDisque::VinyleNoir, "VINYLE"),
+                (StyleDisque::TitaneFume, "TITANE"),
+                (StyleDisque::Minimal, "MINIMAL"),
+            ];
+            let gap_d = 5.0;
+            let w_d_btn = ((zone_styles_l - gap_d * (styles_d.len() as f32 - 1.0))
+                / styles_d.len() as f32)
+                .floor();
+            for (i, (st, lbl)) in styles_d.into_iter().enumerate() {
+                let zd = Zone::new(fin_in.x + i as f32 * (w_d_btn + gap_d), y_ctl, w_d_btn, 24.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zd,
+                    lbl,
+                    reglages.style_disque == st,
+                    sur(zd),
+                    true,
+                    7.8,
+                    densite,
+                );
+                geo.boutons_style_disque.push((zd, st));
+            }
+            geo.bouton_glow_disque = Zone::new(fin_in.droite() - w_halo, y_ctl, w_halo, 24.0);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                geo.bouton_glow_disque,
+                if reglages.glow_disque { "HALO ON" } else { "HALO OFF" },
+                reglages.glow_disque,
+                sur(geo.bouton_glow_disque),
+                true,
+                7.8,
+                densite,
+            );
+        }
+        TypeDecoration::Cassette => {
+            let gap_c = 6.0;
+            let w_c = ((fin_in.l - 2.0 * gap_c) / 3.0).floor();
+            for (i, st) in StyleCassette::TOUS.into_iter().enumerate() {
+                let wc = if i == 2 {
+                    (fin_in.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
+                } else {
+                    w_c
+                };
+                let zc = Zone::new(fin_in.x + i as f32 * (w_c + gap_c), y_ctl, wc, 24.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zc,
+                    st.etiquette(),
+                    reglages.style_cassette == st,
+                    sur(zc),
+                    true,
+                    8.0,
+                    densite,
+                );
+                geo.boutons_style_cassette[i] = (zc, st);
+            }
+        }
+        TypeDecoration::LecteurVertical => {
+            let gap_c = 6.0;
+            let w_c = ((fin_in.l - 2.0 * gap_c) / 3.0).floor();
+            for (i, st) in StyleLecteurVertical::TOUS.into_iter().enumerate() {
+                let wc = if i == 2 {
+                    (fin_in.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
+                } else {
+                    w_c
+                };
+                let zc = Zone::new(fin_in.x + i as f32 * (w_c + gap_c), y_ctl, wc, 24.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zc,
+                    st.etiquette(),
+                    reglages.style_lecteur_vertical == st,
+                    sur(zc),
+                    true,
+                    8.0,
+                    densite,
+                );
+                geo.boutons_style_lecteur[i] = (zc, st);
+            }
+        }
+        TypeDecoration::ImageFixe => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Miniature fixe de la pochette intégrée au thème (sans rotation).",
+                &theme.police_sans,
+                8.8,
+                400.0,
+                fin_in.x + 178.0,
+                fin_in.y - 1.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
+        TypeDecoration::FullTheme => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Jaquette en fond et palette adaptée à la piste courante.",
+                &theme.police_sans,
+                8.8,
+                400.0,
+                fin_in.x + 178.0,
+                fin_in.y - 1.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
+        TypeDecoration::Aucune => {
+            texte(
+                toile,
+                img,
+                rep,
+                "Aucune décoration — l'espace libéré profite entièrement au corps.",
+                &theme.police_sans,
+                8.8,
+                400.0,
+                fin_in.x + 178.0,
+                fin_in.y - 1.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
+    }
+    cy += h_fin + 8.0;
+
+    // 3. Liste scrollable de cartes avec aperçus
+    let h_pied = 30.0;
+    let z_liste = Zone::new(
+        inner.x,
+        cy,
+        inner.l,
+        (inner.bas() - cy - h_pied - 8.0).max(120.0),
+    );
+    geo.zone_liste = z_liste;
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z_liste,
+        theme.surface_ecran,
+        theme.bord,
+        1.0,
+        theme.rayon_bouton,
+    );
+
+    let z_int = z_liste.retrait(8.0);
+    let h_carte = 68.0;
+    let ecart = 7.0;
+    let total_h = if ui.catalogue_decos.is_empty() {
+        0.0
+    } else {
+        ui.catalogue_decos.len() as f32 * (h_carte + ecart) - ecart
+    };
+    geo.hauteur_totale = total_h;
+    let max_defil = (total_h - z_int.h).max(0.0);
+    ui.defilement_modale_decos = ui.defilement_modale_decos.clamp(0.0, max_defil);
+
+    let w_sb = if max_defil > 1.0 { 9.0 } else { 0.0 };
+    let w_carte = (z_int.l - w_sb).max(200.0);
+
+    decouper_zone(img, z_int, densite);
+    for (idx, entree) in ui.catalogue_decos.iter().enumerate() {
+        let yl = z_int.y + idx as f32 * (h_carte + ecart) - ui.defilement_modale_decos;
+        if yl + h_carte < z_int.y - 2.0 || yl > z_int.bas() + 2.0 {
+            continue;
+        }
+        let zl = Zone::new(z_int.x, yl, w_carte, h_carte);
+        let actif = entree.est_actif(reglages);
+        let surv_l = survol.is_some_and(|[px, py]| z_int.contient(px, py) && zl.contient(px, py));
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            zl,
+            if actif {
+                theme.accent_sombre_fond
+            } else if surv_l {
+                theme.surface_haute
+            } else {
+                theme.surface
+            },
+            if actif || surv_l {
+                theme.accent
+            } else {
+                theme.bord
+            },
+            if actif { 1.4 } else { 1.0 },
+            theme.rayon_bouton,
+        );
+
+        let z_ap = Zone::new(zl.x + 8.0, zl.y + 8.0, 74.0, h_carte - 16.0);
+        peindre_apercu_deco(img, rep, theme, z_ap, entree, reglages, actif);
+
+        let peut_ret = entree.peut_retirer();
+        let w_app = 84.0;
+        let w_ret = if peut_ret { 68.0 } else { 0.0 };
+        let w_actions = w_app + if peut_ret { w_ret + 6.0 } else { 0.0 };
+
+        let x_txt = z_ap.droite() + 12.0;
+        let max_txt = (zl.droite() - x_txt - w_actions - 16.0).max(100.0);
+
+        let nom_aff = tronquer(&entree.fichier.nom, (max_txt / 6.8).max(14.0) as usize);
+        texte(
+            toile,
+            img,
+            rep,
+            &nom_aff,
+            &theme.police_sans,
+            11.4,
+            700.0,
+            x_txt,
+            zl.y + 8.0,
+            if actif { theme.accent } else { theme.texte },
+            densite,
+        );
+        let badge = entree.badge();
+        let w_badge = (badge.chars().count() as f32 * 5.4 + 12.0).min(110.0);
+        let x_badge = (x_txt + nom_aff.chars().count() as f32 * 6.8 + 10.0)
+            .min(x_txt + max_txt - w_badge)
+            .max(x_txt + 78.0);
+        let z_badge = Zone::new(x_badge, zl.y + 8.0, w_badge, 15.0);
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_badge,
+            theme.surface_ecran,
+            theme.bord_fort,
+            1.0,
+            theme.rayon_bouton.min(3.0),
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            badge,
+            &theme.police_mono,
+            7.2,
+            700.0,
+            z_badge,
+            theme.texte_secondaire,
+            densite,
+        );
+
+        let desc = if !entree.fichier.description.trim().is_empty() {
+            entree.fichier.description.trim()
+        } else {
+            "Décoration .binampdeco"
+        };
+        let lignes_d = decouper_lignes_texte(desc, (max_txt / 5.1).max(20.0) as usize, 2);
+        for (li, ld) in lignes_d.iter().enumerate() {
+            texte(
+                toile,
+                img,
+                rep,
+                ld,
+                &theme.police_sans,
+                8.8,
+                400.0,
+                x_txt,
+                zl.y + 29.0 + li as f32 * 13.0,
+                theme.texte_secondaire,
+                densite,
+            );
+        }
+
+        let x_app = zl.droite() - w_actions - 10.0;
+        let z_app = Zone::new(x_app, zl.y + (h_carte - 26.0) * 0.5, w_app, 26.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            z_app,
+            if actif { "ACTIVE" } else { "APPLIQUER" },
+            actif,
+            survol.is_some_and(|[px, py]| z_int.contient(px, py) && z_app.contient(px, py)),
+            true,
+            8.0,
+            densite,
+        );
+        geo.lignes_appliquer.push((z_app, idx));
+
+        if peut_ret {
+            let z_ret = Zone::new(z_app.droite() + 6.0, z_app.y, w_ret, 26.0);
+            bouton_texte(
+                toile,
+                img,
+                rep,
+                theme,
+                z_ret,
+                "RETIRER",
+                false,
+                survol.is_some_and(|[px, py]| z_int.contient(px, py) && z_ret.contient(px, py)),
+                true,
+                7.8,
+                densite,
+            );
+            geo.lignes_retirer.push((z_ret, idx));
+        }
+
+        geo.lignes_carte.push((zl, idx));
+    }
+
+    if max_defil > 1.0 {
+        let x_sb = z_int.droite() - 4.0;
+        let ratio_h = (z_int.h / total_h).clamp(0.16, 1.0);
+        let h_sb = (z_int.h * ratio_h).max(24.0);
+        let t_sb = ui.defilement_modale_decos / max_defil;
+        let y_sb = z_int.y + t_sb * (z_int.h - h_sb);
+        rect_theme(img, rep, theme, Zone::new(x_sb, z_int.y, 4.0, z_int.h), theme.bord, 2.0);
+        rect_theme(img, rep, theme, Zone::new(x_sb, y_sb, 4.0, h_sb), theme.accent, 2.0);
+    }
+    img.decouper(None);
+
+    // 4. Pied : astuce clic droit + Fermer
+    let y_pied = inner.bas() - 26.0;
+    texte(
+        toile,
+        img,
+        rep,
+        "Astuce : clic droit sur la platine dans le lecteur pour changer de décoration à la volée.",
+        &theme.police_sans,
+        8.8,
+        500.0,
+        inner.x,
+        y_pied + 6.0,
+        theme.texte_discret,
+        densite,
+    );
+    geo.bouton_fermer_bas = Zone::new(inner.droite() - 88.0, y_pied, 88.0, 26.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_fermer_bas,
+        "FERMER",
+        false,
+        sur(geo.bouton_fermer_bas),
+        true,
+        8.2,
+        densite,
+    );
+
+    geo
+}
+
 /// Peint la sous-modale dédiée de gestion des thèmes installés (repli conservé si besoin).
 #[allow(clippy::too_many_arguments, dead_code)]
 pub fn peindre_modale_gestion_themes(
@@ -2041,7 +2821,7 @@ fn peindre_onglet_apparence(
     geo: &mut GeometrieParametres,
 ) {
     geo.zone_liste_apparence = inner;
-    let hauteur_estimee = 422.0_f32;
+    let hauteur_estimee = 520.0_f32;
     let max_defil = (hauteur_estimee - inner.h).max(0.0);
     ui.defilement_apparence = ui.defilement_apparence.clamp(0.0, max_defil);
 
@@ -2614,226 +3394,279 @@ fn peindre_onglet_apparence(
     }
     cy += 30.0;
 
-    // 3. Décoration indépendante (.binampdeco) : Disque / Cassette / Lecteur vertical + finitions
-    let deco_act = reglages.decoration_effective();
+    // 3. Décoration platine (.binampdeco) — carrousel compact d'aperçus + accès catalogue dédié
+    let nb_decos = ui.catalogue_decos.len();
+    let idx_deco_actif = ui
+        .catalogue_decos
+        .iter()
+        .position(|e| e.est_actif(reglages))
+        .unwrap_or(0);
+    let titre_dc = if nb_decos > 0 {
+        format!("DÉCORATION · {}/{nb_decos}", idx_deco_actif + 1)
+    } else {
+        "DÉCORATION".to_string()
+    };
     texte(
         toile,
         img,
         rep,
-        "DÉCORATION PLATINE (.BINAMPDECO)",
+        &titre_dc,
         &theme.police_mono,
-        8.6,
+        9.0,
         700.0,
         inner.x,
-        cy,
+        cy + 5.0,
         theme.accent,
         densite,
     );
-    cy += 14.0;
-    let gap_dc = 4.0;
-    let w_io_d = 50.0;
-    let l_tabs_dc = (inner.l - w_io_d - gap_dc).max(180.0);
-    let w_dc = ((l_tabs_dc - 2.0 * gap_dc) / 3.0).floor();
-    let w_dc_der = (l_tabs_dc - 2.0 * gap_dc - 2.0 * w_dc).max(52.0);
-    for (i, td) in TypeDecoration::TOUS.into_iter().enumerate() {
-        let col = i % 3;
-        let lig = i / 3;
-        let w_cur = if col == 2 { w_dc_der } else { w_dc };
-        let zd = Zone::new(
-            inner.x + col as f32 * (w_dc + gap_dc),
-            cy + lig as f32 * 25.0,
-            w_cur,
-            21.0,
-        );
-        bouton_texte(
-            toile,
-            img,
-            rep,
-            theme,
-            zd,
-            td.etiquette_courte(),
-            deco_act == td,
-            sur(zd),
-            true,
-            7.5,
-            densite,
-        );
-        geo.boutons_deco[i] = (zd, td);
-    }
-    geo.bouton_importer_deco = Zone::new(inner.droite() - w_io_d, cy, w_io_d, 21.0);
-    geo.bouton_exporter_deco = Zone::new(inner.droite() - w_io_d, cy + 25.0, w_io_d, 21.0);
-    bouton_texte(
+
+    let w_gerer_d = 138.0;
+    let w_imp_d = 96.0;
+    geo.bouton_gerer_decos = Zone::new(inner.droite() - w_gerer_d, cy, w_gerer_d, 22.0);
+    geo.bouton_importer_deco = Zone::new(geo.bouton_gerer_decos.x - 6.0 - w_imp_d, cy, w_imp_d, 22.0);
+    bouton_icone_sobre(
         toile,
         img,
         rep,
         theme,
         geo.bouton_importer_deco,
-        "IMP.",
+        IconeParam::Importer,
+        "IMPORTER",
         false,
         sur(geo.bouton_importer_deco),
         true,
         7.8,
         densite,
     );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_gerer_decos,
+        IconeParam::Liste,
+        "LISTE DES DÉCOS ↗",
+        ui.modale_decos_ouverte,
+        sur(geo.bouton_gerer_decos),
+        true,
+        7.6,
+        densite,
+    );
+    cy += 27.0;
+
+    let h_car_d = 70.0;
+    let w_nav_d = 24.0;
+    let gap_car_d = 6.0;
+    geo.deco_precedent = Zone::new(inner.x, cy + 8.0, w_nav_d, h_car_d - 16.0);
+    geo.deco_suivant = Zone::new(inner.droite() - w_nav_d, cy + 8.0, w_nav_d, h_car_d - 16.0);
+    let actif_nav_d = nb_decos > 1;
     bouton_texte(
         toile,
         img,
         rep,
         theme,
-        geo.bouton_exporter_deco,
-        "EXP.",
+        geo.deco_precedent,
+        "‹",
         false,
-        sur(geo.bouton_exporter_deco),
-        true,
-        7.8,
+        actif_nav_d && sur(geo.deco_precedent),
+        actif_nav_d,
+        14.0,
         densite,
     );
-    cy += 50.0;
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.deco_suivant,
+        "›",
+        false,
+        actif_nav_d && sur(geo.deco_suivant),
+        actif_nav_d,
+        14.0,
+        densite,
+    );
 
-    match deco_act {
-        TypeDecoration::ImageFixe => {
-            texte(
-                toile,
-                img,
-                rep,
-                "Miniature fixe de la pochette intégrée au thème (corps / écran OLED).",
-                &theme.police_sans,
-                8.8,
-                500.0,
-                inner.x,
-                cy + 5.0,
-                theme.texte_secondaire,
-                densite,
-            );
-        }
-        TypeDecoration::FullTheme => {
-            texte(
-                toile,
-                img,
-                rep,
-                "Jaquette en fond et palette entière adaptée à la piste (disposition & motif conservés).",
-                &theme.police_sans,
-                8.6,
-                500.0,
-                inner.x,
-                cy + 5.0,
-                theme.texte_secondaire,
-                densite,
-            );
-        }
-        TypeDecoration::Aucune => {
-            texte(
-                toile,
-                img,
-                rep,
-                "Aucune décoration — l'espace libéré profite au corps et à l'écran OLED.",
-                &theme.police_sans,
-                8.8,
-                500.0,
-                inner.x,
-                cy + 5.0,
-                theme.texte_secondaire,
-                densite,
-            );
-        }
-        TypeDecoration::Cassette => {
-            let gap_c = 6.0;
-            let w_c = ((inner.l - 2.0 * gap_c) / 3.0).floor();
-            for (i, st) in StyleCassette::TOUS.into_iter().enumerate() {
-                let wc = if i == 2 {
-                    (inner.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
-                } else {
-                    w_c
-                };
-                let zc = Zone::new(inner.x + i as f32 * (w_c + gap_c), cy, wc, 22.0);
-                bouton_texte(
-                    toile,
-                    img,
-                    rep,
-                    theme,
-                    zc,
-                    st.etiquette(),
-                    reglages.style_cassette == st,
-                    sur(zc),
-                    false,
-                    8.2,
-                    densite,
-                );
-                geo.boutons_style_cassette[i] = (zc, st);
-            }
-        }
-        TypeDecoration::LecteurVertical => {
-            let gap_c = 6.0;
-            let w_c = ((inner.l - 2.0 * gap_c) / 3.0).floor();
-            for (i, st) in StyleLecteurVertical::TOUS.into_iter().enumerate() {
-                let wc = if i == 2 {
-                    (inner.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
-                } else {
-                    w_c
-                };
-                let zc = Zone::new(inner.x + i as f32 * (w_c + gap_c), cy, wc, 22.0);
-                bouton_texte(
-                    toile,
-                    img,
-                    rep,
-                    theme,
-                    zc,
-                    st.etiquette(),
-                    reglages.style_lecteur_vertical == st,
-                    sur(zc),
-                    true,
-                    8.2,
-                    densite,
-                );
-                geo.boutons_style_lecteur[i] = (zc, st);
-            }
-        }
-        TypeDecoration::Disque => {
-            let w_halo = 64.0;
-            let zone_styles_l = (inner.l - w_halo - 6.0).max(160.0);
-            let styles_d = [
-                (StyleDisque::AlbumAuto, "POCHETTE"),
-                (StyleDisque::Aluminium, "ALU"),
-                (StyleDisque::VinyleNoir, "VINYLE"),
-                (StyleDisque::TitaneFume, "TITANE"),
-                (StyleDisque::Minimal, "MINIMAL"),
-            ];
-            let gap_d = 4.0;
-            let w_d_btn = ((zone_styles_l - gap_d * (styles_d.len() as f32 - 1.0)) / styles_d.len() as f32).floor();
-            for (i, (st, lbl)) in styles_d.into_iter().enumerate() {
-                let zd = Zone::new(inner.x + i as f32 * (w_d_btn + gap_d), cy, w_d_btn, 22.0);
-                bouton_texte(
-                    toile,
-                    img,
-                    rep,
-                    theme,
-                    zd,
-                    lbl,
-                    reglages.style_disque == st,
-                    sur(zd),
-                    false,
-                    7.8,
-                    densite,
-                );
-                geo.boutons_style_disque.push((zd, st));
-            }
-            geo.bouton_glow_disque = Zone::new(inner.droite() - w_halo, cy, w_halo, 22.0);
-            bouton_texte(
-                toile,
+    let x_piste_d = geo.deco_precedent.droite() + gap_car_d;
+    let w_piste_d = (geo.deco_suivant.x - gap_car_d - x_piste_d).max(160.0);
+    if nb_decos > 0 {
+        let w_centre = if nb_decos == 1 {
+            w_piste_d
+        } else {
+            (w_piste_d * 0.58).floor().clamp(200.0, 380.0)
+        };
+        let w_cote = if nb_decos > 1 {
+            ((w_piste_d - w_centre - 2.0 * gap_car_d) * 0.5).floor().max(52.0)
+        } else {
+            0.0
+        };
+        let x_centre = x_piste_d + if nb_decos > 1 { w_cote + gap_car_d } else { 0.0 };
+
+        if nb_decos > 1 {
+            let idx_prev = (idx_deco_actif + nb_decos - 1) % nb_decos;
+            let zg = Zone::new(x_piste_d, cy + 5.0, w_cote, h_car_d - 10.0);
+            let surv_g = sur(zg);
+            cadre_theme(
                 img,
                 rep,
                 theme,
-                geo.bouton_glow_disque,
-                if reglages.glow_disque { "HALO ON" } else { "HALO OFF" },
-                reglages.glow_disque,
-                sur(geo.bouton_glow_disque),
-                true,
+                zg,
+                if surv_g { theme.surface_haute } else { theme.surface_ecran },
+                if surv_g { theme.accent } else { theme.bord },
+                1.0,
+                theme.rayon_bouton,
+            );
+            let z_ap_g = Zone::new(zg.x + 5.0, zg.y + 4.0, (zg.l - 10.0).max(20.0), 34.0);
+            peindre_apercu_deco(img, rep, theme, z_ap_g, &ui.catalogue_decos[idx_prev], reglages, false);
+            texte_centre(
+                toile,
+                img,
+                rep,
+                &tronquer(&ui.catalogue_decos[idx_prev].fichier.nom, 11),
+                &theme.police_sans,
                 7.8,
+                600.0,
+                Zone::new(zg.x + 2.0, z_ap_g.bas() + 3.0, zg.l - 4.0, 14.0),
+                if surv_g { theme.texte } else { theme.texte_discret },
                 densite,
             );
+            geo.deco_carte_gauche = Some((zg, idx_prev));
+        }
+
+        // Carte centrale active (cliquable pour ouvrir finitions & catalogue)
+        let entree_c = &ui.catalogue_decos[idx_deco_actif];
+        let zc = Zone::new(x_centre, cy, w_centre, h_car_d);
+        let surv_c = sur(zc);
+        lueur_rect(img, rep, theme, zc, theme.accent, 0.30);
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            zc,
+            if surv_c { theme.surface_haute } else { theme.accent_sombre_fond },
+            theme.accent,
+            1.4,
+            theme.rayon_bouton,
+        );
+        geo.deco_carte_centre = zc;
+
+        let w_ap_c = (zc.l * 0.34).floor().clamp(64.0, 96.0);
+        let z_ap_c = Zone::new(zc.x + 7.0, zc.y + 7.0, w_ap_c, zc.h - 14.0);
+        peindre_apercu_deco(img, rep, theme, z_ap_c, entree_c, reglages, true);
+
+        let x_tc = z_ap_c.droite() + 9.0;
+        let w_tc = (zc.droite() - x_tc - 7.0).max(60.0);
+        texte(
+            toile,
+            img,
+            rep,
+            &tronquer(&entree_c.fichier.nom, (w_tc / 6.2).max(10.0) as usize),
+            &theme.police_sans,
+            10.6,
+            700.0,
+            x_tc,
+            zc.y + 7.0,
+            theme.accent,
+            densite,
+        );
+        let badge = entree_c.badge();
+        let z_badge = Zone::new(
+            x_tc,
+            zc.y + 24.0,
+            (badge.chars().count() as f32 * 5.2 + 10.0).min(w_tc),
+            14.0,
+        );
+        cadre_theme(
+            img,
+            rep,
+            theme,
+            z_badge,
+            theme.surface,
+            theme.bord_fort,
+            1.0,
+            theme.rayon_bouton.min(3.0),
+        );
+        texte_centre(
+            toile,
+            img,
+            rep,
+            badge,
+            &theme.police_mono,
+            6.9,
+            700.0,
+            z_badge,
+            theme.texte_secondaire,
+            densite,
+        );
+        let fin_txt = resume_finition_deco(entree_c, reglages);
+        texte(
+            toile,
+            img,
+            rep,
+            &tronquer(&fin_txt, (w_tc / 4.9).max(14.0) as usize),
+            &theme.police_sans,
+            8.2,
+            500.0,
+            x_tc,
+            zc.y + 44.0,
+            theme.texte_secondaire,
+            densite,
+        );
+
+        if nb_decos > 1 {
+            let idx_next = (idx_deco_actif + 1) % nb_decos;
+            let zd = Zone::new(zc.droite() + gap_car_d, cy + 5.0, w_cote, h_car_d - 10.0);
+            let surv_d = sur(zd);
+            cadre_theme(
+                img,
+                rep,
+                theme,
+                zd,
+                if surv_d { theme.surface_haute } else { theme.surface_ecran },
+                if surv_d { theme.accent } else { theme.bord },
+                1.0,
+                theme.rayon_bouton,
+            );
+            let z_ap_d = Zone::new(zd.x + 5.0, zd.y + 4.0, (zd.l - 10.0).max(20.0), 34.0);
+            peindre_apercu_deco(img, rep, theme, z_ap_d, &ui.catalogue_decos[idx_next], reglages, false);
+            texte_centre(
+                toile,
+                img,
+                rep,
+                &tronquer(&ui.catalogue_decos[idx_next].fichier.nom, 11),
+                &theme.police_sans,
+                7.8,
+                600.0,
+                Zone::new(zd.x + 2.0, z_ap_d.bas() + 3.0, zd.l - 4.0, 14.0),
+                if surv_d { theme.texte } else { theme.texte_discret },
+                densite,
+            );
+            geo.deco_carte_droite = Some((zd, idx_next));
         }
     }
-    cy += 27.0;
+    cy += h_car_d + 5.0;
+
+    if nb_decos > 1 {
+        let nb_pts = nb_decos.min(10);
+        let w_pt = 14.0_f32;
+        let gap_pt = 4.5_f32;
+        let tot_pt = nb_pts as f32 * w_pt + (nb_pts - 1) as f32 * gap_pt;
+        let x0_pt = inner.x + ((inner.l - tot_pt) * 0.5).max(0.0);
+        for i in 0..nb_pts {
+            let z_clic = Zone::new(x0_pt + i as f32 * (w_pt + gap_pt), cy - 2.0, w_pt, 10.0);
+            let z_vis = Zone::new(z_clic.x, cy + 1.0, w_pt, if i == idx_deco_actif { 4.0 } else { 3.0 });
+            let col = if i == idx_deco_actif {
+                theme.accent
+            } else if sur(z_clic) {
+                theme.texte_secondaire
+            } else {
+                theme.bord_fort
+            };
+            rect_theme(img, rep, theme, z_vis, col, 2.0);
+            geo.deco_points.push((z_clic, i));
+        }
+        cy += 11.0;
+    }
 
     // 3 bis. Import / Export Visualisations (.binampvisu)
     geo.bouton_importer_visu = Zone::new(inner.x, cy, w_g, 21.0);
@@ -3020,6 +3853,16 @@ fn peindre_onglet_apparence(
     geo.hauteur_totale_apparence = (cy - y_depart).max(0.0);
     let max_reel = (geo.hauteur_totale_apparence - inner.h).max(0.0);
     ui.defilement_apparence = ui.defilement_apparence.clamp(0.0, max_reel);
+
+    if max_reel > 1.0 {
+        let x_sb = inner.droite() - 3.0;
+        let ratio_h = (inner.h / geo.hauteur_totale_apparence.max(1.0)).clamp(0.18, 1.0);
+        let h_sb = (inner.h * ratio_h).max(24.0);
+        let t_sb = ui.defilement_apparence / max_reel;
+        let y_sb = inner.y + t_sb * (inner.h - h_sb);
+        rect_theme(img, rep, theme, Zone::new(x_sb, inner.y, 3.0, inner.h), theme.bord, 1.5);
+        rect_theme(img, rep, theme, Zone::new(x_sb, y_sb, 3.0, h_sb), theme.accent, 1.5);
+    }
 
     img.decouper(None);
 }
