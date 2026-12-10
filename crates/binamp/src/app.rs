@@ -107,7 +107,7 @@ const ID_FENETRE_APROPOS: &str = "a-propos";
 struct CleTailleAuto {
     mode_leger: bool,
     masque_barre: bool,
-    est_kinetik: bool,
+    style_theme: StyleTheme,
     nb_gauche: u8,
     nb_droite: u8,
     visu_ancre: bool,
@@ -129,7 +129,7 @@ impl CleTailleAuto {
         Self {
             mode_leger: r.mode_leger,
             masque_barre: r.decorations.masquer_par_defaut,
-            est_kinetik: r.style_theme == StyleTheme::Kinetik,
+            style_theme: r.style_theme,
             nb_gauche: pg.len() as u8,
             nb_droite: pd.len() as u8,
             visu_ancre: r.panneaux.visu == EtatPanneau::Ancre,
@@ -142,7 +142,7 @@ impl CleTailleAuto {
     }
 
     fn est_deux_colonnes(self) -> bool {
-        !self.mode_leger && self.nb_gauche > 0 && self.nb_droite > 0
+        !self.mode_leger && !self.style_theme.est_portrait() && self.nb_gauche > 0 && self.nb_droite > 0
     }
 }
 
@@ -4236,10 +4236,52 @@ impl BinampApp {
             rect(img, rep, z_rep_haut, self.theme.accent);
         }
         let sur = |zone: Zone| self.survol.is_some_and(|[px, py]| zone.contient(px, py));
-        let z_menu_app = Zone::new(6.0, 4.0, 108.0, 26.0);
+        let barre_compacte = w < 540.0;
+        let w_menu_app = if barre_compacte {
+            if self.theme.style == StyleTheme::Nothing { 96.0 } else { 88.0 }
+        } else {
+            108.0
+        };
+        let z_menu_app = Zone::new(6.0, 4.0, w_menu_app, 26.0);
         let menu_app_ouvert = matches!(self.menu_ctx, MenuContextuel::MenuApp { .. });
         let surv_menu_app = sur(z_menu_app);
-        if self.theme.style == StyleTheme::Kinetik {
+        if self.theme.style == StyleTheme::Nothing {
+            if menu_app_ouvert || surv_menu_app {
+                rect_theme(
+                    img,
+                    rep,
+                    &self.theme,
+                    z_menu_app,
+                    if menu_app_ouvert {
+                        self.theme.accent_sombre_fond
+                    } else {
+                        self.theme.surface_haute.alpha(0.85)
+                    },
+                    10.0,
+                );
+            }
+            // Pastille rouge Nothing + logotype NDot complet (pas ajusté en barre compacte)
+            let pas_ndot = if barre_compacte { 1.48 } else { 1.85 };
+            let h_ndot = pas_ndot * 7.0;
+            img.disque(
+                Disque::plein([z_menu_app.x + 10.0, z_menu_app.y + z_menu_app.h * 0.5], 4.0, self.theme.accent, rep),
+                Melange::Normal,
+            );
+            binamp_visuel::peindre_texte_ndot(
+                img,
+                rep,
+                "BINAMP",
+                z_menu_app.x + 19.0,
+                z_menu_app.y + (z_menu_app.h - h_ndot) * 0.5,
+                pas_ndot,
+                if menu_app_ouvert || surv_menu_app {
+                    self.theme.accent
+                } else {
+                    self.theme.texte
+                },
+                z_menu_app.l - 30.0,
+            );
+        } else if self.theme.style == StyleTheme::Kinetik {
             // Logo BINAMP sans conteneur lourd : onde + logotype + conduit souligné animé
             let pal = self.theme.couleurs_kinetik();
             let c_encre = binamp_visuel::kinetik::encre_contour_kinetik(&self.theme);
@@ -4332,7 +4374,7 @@ impl BinampApp {
 
         let bh = 22.0;
         let by = 6.0;
-        let mut bx = 122.0;
+        let mut bx = z_menu_app.droite() + if barre_compacte { 6.0 } else { 8.0 };
 
         let mut gh = ZonesBarreHaut {
             barre: z,
@@ -4352,11 +4394,19 @@ impl BinampApp {
         let rack_fx_detache = RackFxId::TOUS
             .iter()
             .any(|&r| self.reglages.racks_fx.affichage(r) == AffichageRackFx::Detache);
-        let vues = [
-            (PanneauId::Visu, "VISU", 46.0),
-            (PanneauId::Fx, "FX", 36.0),
-            (PanneauId::Playlist, "PLAYLIST", 68.0),
-        ];
+        let vues = if barre_compacte {
+            [
+                (PanneauId::Visu, "VISU", 40.0),
+                (PanneauId::Fx, "FX", 28.0),
+                (PanneauId::Playlist, "PL", 30.0),
+            ]
+        } else {
+            [
+                (PanneauId::Visu, "VISU", 46.0),
+                (PanneauId::Fx, "FX", 36.0),
+                (PanneauId::Playlist, "PLAYLIST", 68.0),
+            ]
+        };
         for (pid, lbl, bw) in vues {
             let zb = Zone::new(bx, by, bw, bh);
             let st = self.reglages.panneaux.etat(pid);
@@ -4400,13 +4450,14 @@ impl BinampApp {
         // À droite : contrôles fenêtre (—, □, ×) uniquement si l'OS n'affiche pas sa propre barre de titre,
         // suivis de Mode Léger, Aide (?) et Paramètres (engrenage + LED MAJ)
         let deco_os = fenetre_decoree();
+        let w_leger = if barre_compacte { 24.0 } else { 68.0 };
         if deco_os {
-            gh.leger = Zone::new(w - 74.0, by, 68.0, bh);
+            gh.leger = Zone::new(w - (w_leger + 6.0), by, w_leger, bh);
         } else {
             gh.fermer = Zone::new(w - 28.0, by, 22.0, bh);
             gh.agrandir = Zone::new(gh.fermer.x - 25.0, by, 22.0, bh);
             gh.reduire = Zone::new(gh.agrandir.x - 25.0, by, 22.0, bh);
-            gh.leger = Zone::new(gh.reduire.x - 74.0, by, 68.0, bh);
+            gh.leger = Zone::new(gh.reduire.x - (w_leger + 6.0), by, w_leger, bh);
         }
         let mut x_droite_barre = gh.leger.x;
 
@@ -4531,26 +4582,32 @@ impl BinampApp {
                 rect_theme(img, rep, &self.theme, gh.leger, fond_l, self.theme.rayon_bouton);
             }
             // Icône vectorielle : petit cadre de fenêtre avec barre supérieure pleine + flèche de repli
-            let ix = gh.leger.x + 6.0;
-            let iy = gh.leger.y + 6.0;
             let iw = 12.0;
             let ih = 10.0;
+            let ix = if gh.leger.l > 36.0 {
+                gh.leger.x + 6.0
+            } else {
+                gh.leger.x + (gh.leger.l - iw) * 0.5
+            };
+            let iy = gh.leger.y + 6.0;
             cadre(img, rep, Zone::new(ix, iy, iw, ih), Couleur([0, 0, 0, 0]), encre_l, 1.0);
             rect(img, rep, Zone::new(ix + 1.0, iy + 1.0, iw - 2.0, 3.5), if actif_l { encre_l } else { self.theme.accent });
             ligne(img, rep, ix + 3.5, iy + 7.5, ix + iw * 0.5, iy + 5.8, encre_l, 1.0);
             ligne(img, rep, ix + iw * 0.5, iy + 5.8, ix + iw - 3.5, iy + 7.5, encre_l, 1.0);
-            texte_centre(
-                toile,
-                img,
-                rep,
-                "LÉGER",
-                &self.theme.police_mono,
-                9.0,
-                700.0,
-                Zone::new(gh.leger.x + 19.0, gh.leger.y, gh.leger.l - 21.0, gh.leger.h),
-                encre_l,
-                densite,
-            );
+            if gh.leger.l > 36.0 {
+                texte_centre(
+                    toile,
+                    img,
+                    rep,
+                    "LÉGER",
+                    &self.theme.police_mono,
+                    9.0,
+                    700.0,
+                    Zone::new(gh.leger.x + 19.0, gh.leger.y, gh.leger.l - 21.0, gh.leger.h),
+                    encre_l,
+                    densite,
+                );
+            }
         }
         if !deco_os {
             onglet_minimal(toile, img, rep, &self.theme, gh.reduire, "—", false, sur(gh.reduire), densite);
@@ -5011,8 +5068,8 @@ impl BinampApp {
             return;
         }
         let prec = self.cle_taille_auto;
-        // Mémoriser la largeur utilisateur du régime précédent avant de changer de configuration
-        if !prec.mode_leger && w >= 600.0 {
+        // Mémoriser la largeur utilisateur du régime paysage précédent avant de changer de configuration
+        if !prec.mode_leger && !prec.style_theme.est_portrait() && w >= 600.0 {
             if prec.est_deux_colonnes() {
                 self.largeur_2col = w.clamp(1080.0, 1600.0);
             } else {
@@ -5029,7 +5086,7 @@ impl BinampApp {
         // fenêtre est déjà assez grande pour l'accueillir, ne pas redimensionner inutilement.
         let seul_changement_modale = prec.mode_leger == cle_now.mode_leger
             && prec.masque_barre == cle_now.masque_barre
-            && prec.est_kinetik == cle_now.est_kinetik
+            && prec.style_theme == cle_now.style_theme
             && prec.nb_gauche == cle_now.nb_gauche
             && prec.nb_droite == cle_now.nb_droite
             && prec.visu_ancre == cle_now.visu_ancre
@@ -5037,7 +5094,7 @@ impl BinampApp {
             && prec.playlist_ancre == cle_now.playlist_ancre
             && prec.nb_racks_fx == cle_now.nb_racks_fx;
         if seul_changement_modale {
-            let [_, h_base] = self.reglages.taille_fenetre_ideale(
+            let [w_base, h_base] = self.reglages.taille_fenetre_ideale(
                 self.largeur_1col,
                 self.largeur_2col,
                 false,
@@ -5049,8 +5106,8 @@ impl BinampApp {
                 cle_now.modale_parametres,
                 cle_now.modale_tags,
             );
-            // Si la hauteur de base suffisait déjà à la modale, ne rien toucher
-            if h_base >= h_cible && h >= h_cible {
+            // Si la taille de base suffisait déjà à la modale, ne rien toucher
+            if w_base >= w_cible && h_base >= h_cible && w >= w_cible && h >= h_cible {
                 return;
             }
             if (w_cible - w).abs() >= 2.0 || (h_cible - h).abs() >= 2.0 {
@@ -6705,7 +6762,17 @@ impl Application for BinampApp {
         };
 
         let limite_bas = h - h_pied - marge;
-        let h_transport = if self.theme.style == StyleTheme::Kinetik {
+        let est_theme_portrait = self.theme.style.est_portrait();
+        let a_des_panneaux = !p_gauche.is_empty() || !p_droite.is_empty();
+        let portrait_cote_a_cote = est_theme_portrait && a_des_panneaux && w_dispo >= 640.0;
+
+        let h_transport = if est_theme_portrait {
+            if !a_des_panneaux || portrait_cote_a_cote {
+                h_dispo
+            } else {
+                (h_dispo * 0.58).clamp(320.0, 520.0).min(h_dispo)
+            }
+        } else if self.theme.style == StyleTheme::Kinetik {
             let cible = if est_colonne_unique && (p_gauche.len() + p_droite.len()) >= 3 {
                 198.0_f32
             } else {
@@ -6718,7 +6785,10 @@ impl Application for BinampApp {
             186.0_f32.min(h_dispo)
         };
 
-        let w_gauche = if est_colonne_unique {
+        let w_gauche = if portrait_cote_a_cote {
+            let ratio = self.reglages.panneaux.ratio_colonnes.clamp(0.34, 0.52);
+            (w_dispo * ratio).floor().clamp(330.0, 415.0)
+        } else if est_theme_portrait || est_colonne_unique {
             w_dispo
         } else {
             let ratio = self.reglages.panneaux.ratio_colonnes.clamp(0.38, 0.78);
@@ -6758,8 +6828,8 @@ impl Application for BinampApp {
             d,
             sprites_hifi,
         );
-        // Fin filet séparateur entre commandes et panneaux (uniquement si des panneaux sont ouverts)
-        if !p_gauche.is_empty() || !p_droite.is_empty() {
+        // Fin filet séparateur entre commandes et panneaux (uniquement si panneaux empilés dessous)
+        if a_des_panneaux && !portrait_cote_a_cote {
             ligne(
                 image,
                 rep,
@@ -6798,7 +6868,38 @@ impl Application for BinampApp {
         let cy = z_transport.bas() + marge + 2.0;
         let reste_sous_transport = (limite_bas - cy).max(0.0);
 
-        if est_colonne_unique {
+        if portrait_cote_a_cote {
+            // Mode portrait Nothing OS avec vues ancrées : corps portrait fixe à gauche,
+            // tous les panneaux actifs empilés proprement dans la colonne de droite.
+            let mut pile = p_gauche;
+            pile.extend(p_droite);
+            let x_droite = marge + w_gauche + marge;
+            let w_droite = (w - x_droite - marge).max(200.0);
+            for (pc, z_pan) in
+                repartir_pile(&pile, x_droite, y0, w_droite, (limite_bas - y0).max(90.0))
+            {
+                let r = self.peindre_panneau_contenu(
+                    toile,
+                    image,
+                    rep,
+                    pc,
+                    z_pan,
+                    &etat,
+                    &trame,
+                    en_lecture_visu,
+                    survol_fond,
+                    d,
+                );
+                entetes.panneaux.push(r);
+            }
+            let z_sep = Zone::new(
+                marge + w_gauche - 2.0,
+                y0,
+                marge + 4.0,
+                (limite_bas - y0).max(40.0),
+            );
+            entetes.separateur_colonnes = z_sep;
+        } else if est_colonne_unique {
             // Mode adaptatif 1 colonne (portrait, fenêtre étroite, ou une seule colonne active) :
             // aucun vide sous les contrôles, tous les panneaux actifs occupent 100 % de la largeur.
             let mut pile = p_gauche;
@@ -6951,11 +7052,13 @@ impl Application for BinampApp {
                 etat.underflows
             )
         };
+        let max_chars_pied = ((w - 30.0) / 5.4).floor().max(24.0) as usize;
+        let msg_pied_aff = binamp_visuel::tronquer(&msg_gauche, max_chars_pied);
         texte(
             toile,
             image,
             rep,
-            &msg_gauche,
+            &msg_pied_aff,
             &self.theme.police_mono,
             8.5,
             500.0,
@@ -10827,5 +10930,85 @@ mod tests {
             app.playlist.aleatoire, !alea_avant,
             "Nommee::Espace + texte espace doit déclencher l'action exactement une fois"
         );
+    }
+
+    #[test]
+    fn theme_nothing_portrait_disque_rouge_et_taille_auto() {
+        let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        // 1. Taille idéale en portrait pour Nothing corps seul et passage automatique portrait <-> paysage
+        let mut r = ReglagesBinamp::default();
+        r.appliquer_style_theme(StyleTheme::Nothing);
+        assert!(r.style_theme.est_portrait());
+        let [w_port, h_port] = r.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            false,
+            false,
+        );
+        assert!(
+            h_port > w_port && (w_port - 410.0).abs() < 2.0,
+            "Nothing corps seul doit être en format portrait 410×h (obtenu {w_port}×{h_port})"
+        );
+        // Avec une vue ancrée, Nothing bascule en 2 colonnes (corps portrait à gauche + vues à droite)
+        r.panneaux.playlist = EtatPanneau::Ancre;
+        let [w_avec_vues, h_avec_vues] = r.taille_fenetre_ideale(
+            ReglagesBinamp::LARGEUR_1COL_DEFAUT,
+            ReglagesBinamp::LARGEUR_2COL_DEFAUT,
+            false,
+            false,
+        );
+        assert!(
+            w_avec_vues >= 860.0 && h_avec_vues >= h_port,
+            "Nothing avec vues ancrées doit placer les vues à droite du lecteur portrait ({w_avec_vues}×{h_avec_vues})"
+        );
+
+        // 2. Rendu hors écran complet en Nothing portrait (corps seul 410×650)
+        let fabrique = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            opts.mode_demo = true;
+            opts.style_theme_initial = Some(StyleTheme::Nothing);
+            let mut app = BinampApp::nouvelle(toile, opts);
+            app.reglages.panneaux.visu = EtatPanneau::Masque;
+            app.reglages.panneaux.fx = EtatPanneau::Masque;
+            app.reglages.panneaux.playlist = EtatPanneau::Masque;
+            app.reglages.panneaux.parametres = EtatPanneau::Masque;
+            app
+        };
+        let Ok((mut app, _)) = compter_images(fabrique, 410, 650, 1.0, 0.05, 60.0, &[]) else {
+            return;
+        };
+
+        assert!(
+            app.geo_transport.disque.rayon >= 50.0,
+            "le disque rouge Nothing doit être bien dimensionné en portrait (rayon={})",
+            app.geo_transport.disque.rayon
+        );
+        assert!(
+            app.geo_transport.lecture.l >= 44.0
+                && app.geo_transport.forme_onde.l >= 280.0
+                && app.geo_transport.barre_volume.l >= 100.0
+                && app.geo_transport.barre_balance.l >= 100.0,
+            "toutes les zones interactives du transport portrait Nothing doivent être valides"
+        );
+        // Vérifier que les boutons de la barre supérieure ne se chevauchent pas à 410 px de large
+        assert!(
+            app.geo_haut.playlist.droite() <= app.geo_haut.params.x,
+            "la barre supérieure compacte à 410 px ne doit présenter aucun chevauchement ({:?} vs {:?})",
+            app.geo_haut.playlist,
+            app.geo_haut.params
+        );
+
+        // 3. Basculer de Nothing (portrait) vers Classique (paysage) redimensionne automatiquement
+        let _ = hote::prendre_demande_fenetre();
+        app.reglages.appliquer_style_theme(StyleTheme::Classique);
+        app.rafraichir_theme();
+        app.synchroniser_taille_auto(410.0, 650.0);
+        match hote::prendre_demande_fenetre() {
+            Some(DemandeFenetre::Taille(w, h)) => {
+                assert!(w > h, "le retour en thème Classique doit repasser en paysage ({w}×{h})");
+            }
+            autre => panic!("DemandeFenetre::Taille attendue au retour paysage, obtenu {autre:?}"),
+        }
     }
 }

@@ -218,6 +218,11 @@ pub fn peindre_transport(
             toile, img, rep, ecran_mat, theme, z, d, disque, forme, trame, survol, densite,
         );
     }
+    if disp.mode == DispositionTransport::NothingPortrait || theme.style == StyleTheme::Nothing {
+        return crate::nothing::peindre_transport_nothing(
+            toile, img, rep, ecran_mat, theme, z, d, disque, forme, trame, survol, densite,
+        );
+    }
 
     let mut geo = GeometrieTransport {
         zone_corps: z,
@@ -912,6 +917,11 @@ pub fn peindre_barre_legere(
     densite: f32,
 ) -> GeometrieLegere {
     let mut geo = GeometrieLegere::default();
+    if theme.style == StyleTheme::Nothing {
+        return crate::nothing::peindre_barre_legere_nothing(
+            toile, img, rep, ecran_mat, theme, z, d, disque, trame, survol, densite,
+        );
+    }
     if theme.style == StyleTheme::Kinetik {
         peindre_carte_kinetik(img, rep, theme, z, theme.surface, 12.0, 2.5);
         let pal = theme.couleurs_kinetik();

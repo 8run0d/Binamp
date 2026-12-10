@@ -12,6 +12,8 @@ use toile::Couleur;
 ///   lecteur CD vertical métallique, écran tactile Marantz, faders motorisés, knobs rotatifs et téléviseur UHD.
 /// - `Kinetik` (« Kinétik ») : collage géométrique inspiré d'Okazz et du cubisme (Picasso), couleurs franches,
 ///   constellation asymétrique autour d'un œil-Play central, volume vertical sculptural et animations élastiques.
+/// - `Nothing` (« Nothing ») : design industriel monochrome OLED + rouge signature Nothing OS en mode portrait,
+///   grand disque rouge tournant, typographie matricielle NDot, icônes pixel et curseurs en points LED.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StyleTheme {
     #[default]
@@ -19,10 +21,17 @@ pub enum StyleTheme {
     Papier,
     Hifi,
     Kinetik,
+    Nothing,
 }
 
 impl StyleTheme {
-    pub const TOUS: [Self; 4] = [Self::Classique, Self::Papier, Self::Hifi, Self::Kinetik];
+    pub const TOUS: [Self; 5] = [
+        Self::Classique,
+        Self::Papier,
+        Self::Hifi,
+        Self::Kinetik,
+        Self::Nothing,
+    ];
 
     pub fn etiquette(self) -> &'static str {
         match self {
@@ -30,6 +39,7 @@ impl StyleTheme {
             Self::Papier => "PAPIER",
             Self::Hifi => "HI-FI",
             Self::Kinetik => "KINÉTIK",
+            Self::Nothing => "NOTHING",
         }
     }
 
@@ -39,6 +49,7 @@ impl StyleTheme {
             Self::Papier => "Papier",
             Self::Hifi => "Hi-Fi",
             Self::Kinetik => "Kinétik",
+            Self::Nothing => "Nothing",
         }
     }
 
@@ -57,6 +68,17 @@ impl StyleTheme {
         self == Self::Kinetik
     }
 
+    #[inline]
+    pub fn est_nothing(self) -> bool {
+        self == Self::Nothing
+    }
+
+    /// Indique si ce thème adopte nativement une façade de lecture en orientation portrait.
+    #[inline]
+    pub fn est_portrait(self) -> bool {
+        self == Self::Nothing
+    }
+
     /// Climat naturel proposé à l'activation du thème.
     pub fn mode_defaut(self) -> ModeTheme {
         match self {
@@ -64,6 +86,7 @@ impl StyleTheme {
             Self::Papier => ModeTheme::Clair,
             Self::Hifi => ModeTheme::Sombre,
             Self::Kinetik => ModeTheme::Sombre,
+            Self::Nothing => ModeTheme::Sombre,
         }
     }
 
@@ -74,6 +97,7 @@ impl StyleTheme {
             Self::Papier => ACCENTS_PAPIER,
             Self::Hifi => ACCENTS_HIFI,
             Self::Kinetik => ACCENTS_KINETIK,
+            Self::Nothing => ACCENTS_NOTHING,
         }
     }
 
@@ -84,6 +108,7 @@ impl StyleTheme {
             Self::Papier => ACCENTS_PAPIER[0],
             Self::Hifi => ACCENTS_HIFI[0],
             Self::Kinetik => ACCENTS_KINETIK[0],
+            Self::Nothing => ACCENTS_NOTHING[0],
         }
     }
 }
@@ -368,6 +393,40 @@ pub const ACCENTS_KINETIK: &[AccentPreset] = &[
     },
 ];
 
+/// Six couleurs d'accent industrielles du thème Nothing (Rouge Nothing signature en tête).
+pub const ACCENTS_NOTHING: &[AccentPreset] = &[
+    AccentPreset {
+        nom: "Rouge Nothing",
+        sombre: [215, 25, 33],
+        clair: [215, 25, 33],
+    },
+    AccentPreset {
+        nom: "Orange CMF",
+        sombre: [255, 77, 0],
+        clair: [224, 62, 0],
+    },
+    AccentPreset {
+        nom: "Blanc Glyph",
+        sombre: [242, 244, 248],
+        clair: [18, 20, 24],
+    },
+    AccentPreset {
+        nom: "Vert Matrice",
+        sombre: [34, 214, 118],
+        clair: [16, 148, 76],
+    },
+    AccentPreset {
+        nom: "Cyan Signal",
+        sombre: [32, 208, 244],
+        clair: [0, 134, 174],
+    },
+    AccentPreset {
+        nom: "Jaune Industriel",
+        sombre: [248, 204, 24],
+        clair: [184, 136, 0],
+    },
+];
+
 /// Module de l'interface pouvant recevoir un habillage et une disposition propres dans un thème.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModuleSkin {
@@ -401,6 +460,7 @@ pub enum DispositionTransport {
     Standard,
     MarantzCd70,
     KinetikPicasso,
+    NothingPortrait,
 }
 
 /// Configuration déclarative des emplacements de commandes du transport.
@@ -497,6 +557,31 @@ impl DispositionTransportPerso {
             afficher_deco: true,
         }
     }
+
+    /// Disposition verticale portrait façon Nothing OS : grand lecteur circulaire rouge tournant,
+    /// typographie NDot, forme d'onde en matrice de points LED, boutons ronds pixel et sliders en points.
+    pub fn nothing_portrait() -> Self {
+        Self {
+            mode: DispositionTransport::NothingPortrait,
+            commandes_gauche: vec![
+                CommandeTransport::Precedent,
+                CommandeTransport::PlayPause,
+                CommandeTransport::Stop,
+                CommandeTransport::Suivant,
+            ],
+            commandes_droite: vec![
+                CommandeTransport::Aleatoire,
+                CommandeTransport::Repeter,
+                CommandeTransport::Infos,
+                CommandeTransport::Ouvrir,
+            ],
+            volume_a_gauche: false,
+            pan_sous_droite: false,
+            ouvrir_a_droite: true,
+            ecran_pixel_led: true,
+            afficher_deco: true,
+        }
+    }
 }
 
 /// Habillage du panneau Playlist.
@@ -577,6 +662,15 @@ impl ModulesTheme {
             },
             StyleTheme::Kinetik => Self {
                 transport: Some(DispositionTransportPerso::kinetik_picasso()),
+                playlist: Some(DispositionPlaylist::Standard),
+                egaliseur: Some(DispositionEq::Standard),
+                compresseur: Some(DispositionCompresseur::Standard),
+                stereo: Some(DispositionStereo::Standard),
+                tonalite: Some(DispositionTonalite::Standard),
+                visualisation: Some(DispositionVisu::Standard),
+            },
+            StyleTheme::Nothing => Self {
+                transport: Some(DispositionTransportPerso::nothing_portrait()),
                 playlist: Some(DispositionPlaylist::Standard),
                 egaliseur: Some(DispositionEq::Standard),
                 compresseur: Some(DispositionCompresseur::Standard),
@@ -959,6 +1053,82 @@ impl ThemeBinamp {
         };
 
         let luma_accent = 0.299 * ar as f32 + 0.587 * ag as f32 + 0.114 * ab as f32;
+
+        if style == StyleTheme::Nothing {
+            let texte_sur_accent = if luma_accent > 160.0 {
+                Couleur([10, 11, 14, 255])
+            } else {
+                Couleur([255, 255, 255, 255])
+            };
+            return match mode {
+                ModeTheme::Sombre => Self {
+                    style,
+                    mode,
+                    budget,
+                    accent_sombre,
+                    accent_clair,
+                    // Noir OLED pur + boîtier graphite industriel Nothing OS
+                    fond: Couleur([8, 9, 11, 255]),
+                    surface: Couleur([20, 21, 24, 255]),
+                    surface_haute: Couleur([29, 31, 36, 255]),
+                    surface_ecran: Couleur([6, 7, 9, 255]),
+                    bord: Couleur([46, 49, 56, 255]),
+                    bord_fort: Couleur([82, 86, 96, 255]),
+                    texte: Couleur([246, 247, 249, 255]),
+                    texte_secondaire: Couleur([168, 172, 180, 255]),
+                    texte_discret: Couleur([104, 108, 117, 255]),
+                    accent,
+                    accent_vif,
+                    accent_sombre_fond: melanger(Couleur([20, 21, 24, 255]), accent, 0.22),
+                    bouton_fond: Couleur([26, 28, 33, 255]),
+                    bouton_survol: accent,
+                    bouton_texte_survol: texte_sur_accent,
+                    grille: Couleur([38, 41, 48, 255]),
+                    ombre_encre: Couleur([0, 0, 0, 150]),
+                    rayon_panneau: 18.0,
+                    rayon_bouton: 12.0,
+                    glow_accent: 0.0,
+                    modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
+                    police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
+                    police_mono: "DejaVu Sans Mono, monospace".into(),
+                },
+                ModeTheme::Clair => Self {
+                    style,
+                    mode,
+                    budget,
+                    accent_sombre,
+                    accent_clair,
+                    // Gris mat laboratoire Nothing + blanc pur industriel + contraste encre noir net
+                    fond: Couleur([234, 236, 239, 255]),
+                    surface: Couleur([247, 248, 250, 255]),
+                    surface_haute: Couleur([223, 227, 233, 255]),
+                    surface_ecran: Couleur([226, 229, 235, 255]),
+                    bord: Couleur([184, 189, 199, 255]),
+                    bord_fort: Couleur([20, 21, 24, 255]),
+                    texte: Couleur([13, 14, 17, 255]),
+                    texte_secondaire: Couleur([72, 76, 84, 255]),
+                    texte_discret: Couleur([122, 127, 138, 255]),
+                    accent,
+                    accent_vif,
+                    accent_sombre_fond: melanger(Couleur([247, 248, 250, 255]), accent, 0.16),
+                    bouton_fond: Couleur([235, 238, 243, 255]),
+                    bouton_survol: accent,
+                    bouton_texte_survol: texte_sur_accent,
+                    grille: Couleur([198, 202, 210, 255]),
+                    ombre_encre: Couleur([13, 14, 17, 48]),
+                    rayon_panneau: 18.0,
+                    rayon_bouton: 12.0,
+                    glow_accent: 0.0,
+                    modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
+                    police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
+                    police_mono: "DejaVu Sans Mono, monospace".into(),
+                },
+            };
+        }
 
         if style == StyleTheme::Kinetik {
             return Self::construire_kinetik(
@@ -1707,7 +1877,7 @@ impl ThemeBinamp {
     }
 
     pub fn avec_glow(mut self, glow: f32) -> Self {
-        self.glow_accent = if self.style == StyleTheme::Papier {
+        self.glow_accent = if matches!(self.style, StyleTheme::Papier | StyleTheme::Nothing) {
             0.0
         } else {
             glow.clamp(0.0, 1.0)
@@ -1954,6 +2124,14 @@ impl FichierTheme {
                 "Thème cinétique et utilitaire à contre-pied du matériel classique : boutons en constellation autour d'un œil-Play réactif, colonne de volume sculpturale en marge, collage génératif animé et trois palettes (Pop Galerie, Néon Shibuya, Cubiste Gouache).",
                 vec!["cinétique", "cubiste", "pop", "animé"],
             ),
+            StyleTheme::Nothing => (
+                "Design industriel Nothing OS en mode portrait : lecteur circulaire rouge tournant, police NDot et matrice de points LED.",
+                "10/12/2026",
+                "1.0",
+                "Intégré Binamp",
+                "Inspiré de l'esthétique matérielle et logicielle Nothing OS : châssis vertical portrait, disque rouge signature en rotation avec couronne LED, police matricielle à points ronds, icônes pixel et curseurs segmentés en points.",
+                vec!["nothing", "portrait", "pixel", "industriel", "rouge"],
+            ),
         };
         Self {
             version: VERSION_SCHEMA_THEME,
@@ -2066,7 +2244,9 @@ impl FichierTheme {
         );
         t.rayon_panneau = self.rayon_panneau.clamp(0.0, 32.0);
         t.rayon_bouton = self.rayon_bouton.clamp(0.0, 24.0);
-        t.glow_accent = if self.style == StyleTheme::Papier && self.lueur <= 0.01 {
+        t.glow_accent = if matches!(self.style, StyleTheme::Papier | StyleTheme::Nothing)
+            && self.lueur <= 0.01
+        {
             0.0
         } else {
             glow_utilisateur.clamp(0.0, 1.0)

@@ -1,0 +1,70 @@
+{
+  "version": 2,
+  "nom": "Nothing",
+  "auteur": "Binamp",
+  "date": "10/12/2026",
+  "version_theme": "1.0",
+  "licence": "Intégré Binamp",
+  "description": "Design industriel Nothing OS en mode portrait : lecteur circulaire rouge tournant, police NDot et matrice de points LED.",
+  "note_auteur": "Inspiré de l'esthétique matérielle et logicielle Nothing OS : châssis vertical portrait, disque rouge signature en rotation avec couronne LED, police matricielle à points ronds, icônes pixel et curseurs segmentés en points.",
+  "etiquettes": ["nothing", "portrait", "pixel", "industriel", "rouge"],
+  "style": "Nothing",
+  "mode_defaut": "Sombre",
+  "rayon_panneau": 18.0,
+  "rayon_bouton": 12.0,
+  "lueur": 0.0,
+  "modules": {
+    "transport": {
+      "mode": "NothingPortrait",
+      "commandes_gauche": ["Precedent", "PlayPause", "Stop", "Suivant"],
+      "commandes_droite": ["Aleatoire", "Repeter", "Infos", "Ouvrir"],
+      "volume_a_gauche": false,
+      "pan_sous_droite": false,
+      "ouvrir_a_droite": true,
+      "ecran_pixel_led": true,
+      "afficher_deco": true
+    },
+    "playlist": "Standard",
+    "egaliseur": "Standard",
+    "compresseur": "Standard",
+    "stereo": "Standard",
+    "tonalite": "Standard",
+    "visualisation": "Standard"
+  },
+  "sombre": {
+    "fond": "#08090B",
+    "surface": "#141518",
+    "surface_haute": "#1D1F24",
+    "surface_ecran": "#060709",
+    "bord": "#2E3138",
+    "bord_fort": "#525660",
+    "texte": "#F6F7F9",
+    "texte_secondaire": "#A8ACB4",
+    "texte_discret": "#686C75",
+    "bouton_fond": "#1A1C21",
+    "grille": "#262930",
+    "ombre_encre": "#000000"
+  },
+  "clair": {
+    "fond": "#EAECEF",
+    "surface": "#F7F8FA",
+    "surface_haute": "#DFE3E9",
+    "surface_ecran": "#E2E5EB",
+    "bord": "#B8BDC7",
+    "bord_fort": "#141518",
+    "texte": "#0D0E11",
+    "texte_secondaire": "#484C54",
+    "texte_discret": "#7A7F8A",
+    "bouton_fond": "#EBEEF3",
+    "grille": "#C6CAD2",
+    "ombre_encre": "#0D0E11"
+  },
+  "accents": [
+    { "nom": "Rouge Nothing", "sombre": "#D71921", "clair": "#D71921" },
+    { "nom": "Orange CMF", "sombre": "#FF4D00", "clair": "#E03E00" },
+    { "nom": "Blanc Glyph", "sombre": "#F2F4F8", "clair": "#121418" },
+    { "nom": "Vert Matrice", "sombre": "#22D676", "clair": "#10944C" },
+    { "nom": "Cyan Signal", "sombre": "#20D0F4", "clair": "#0086AE" },
+    { "nom": "Jaune Industriel", "sombre": "#F8CC18", "clair": "#B88800" }
+  ]
+}

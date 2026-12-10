@@ -16,7 +16,8 @@ use crate::reglages::{
 };
 use binamp_audio::{trouver_ffmpeg, PreferenceDecodeur};
 use binamp_visuel::{
-    bouton_texte, cadre, cadre_theme, entete_modale, ligne, lueur_rect, ombre_portee_theme,
+    bouton_texte, cadre, cadre_arrondi, cadre_theme, entete_modale, ligne, lueur_rect,
+    ombre_portee_theme,
     peindre_corps_bouton_hifi, rect, rect_theme, texte, texte_centre, tronquer, BudgetGraphique,
     FichierDeco, FichierVisu, ModeTheme, PaletteKinetik, StyleCassette, StyleDisque,
     StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
@@ -895,6 +896,37 @@ fn peindre_mini_lecteur_theme(
                 Disque::plein([cx_p + r_plat * 1.15, cy_p + r_plat * 0.45], (r_plat * 0.34).max(1.5), pal[3], rep),
                 Melange::Normal,
             );
+        }
+        StyleTheme::Nothing => {
+            // Silhouette verticale Nothing OS + grand disque rouge signature + points LED
+            let pw = (h_corps * 0.72).clamp(12.0, z_g.l * 0.36);
+            let ph = (h_corps - 3.0).max(12.0);
+            let zp = Zone::new(z_g.x + 3.0, z_g.y + 1.5, pw, ph);
+            cadre_arrondi(img, rep, zp, c_surf, c_txt.alpha(0.55), 0.9, 4.0);
+            let r_nd = (pw * 0.34).clamp(3.0, 8.5);
+            let ncx = zp.x + zp.l * 0.5;
+            let ncy = zp.y + ph * 0.42;
+            img.disque(Disque::plein([ncx, ncy], r_nd, acc, rep), Melange::Normal);
+            img.disque(
+                Disque::plein([ncx, ncy], (r_nd * 0.42).max(1.4), c_ecran, rep),
+                Melange::Normal,
+            );
+            img.disque(
+                Disque::plein([ncx, ncy], (r_nd * 0.18).max(0.8), c_txt, rep),
+                Melange::Normal,
+            );
+            // 3 micro-points LED de commandes en pied du boîtier portrait
+            for k in -1..=1 {
+                img.disque(
+                    Disque::plein(
+                        [ncx + k as f32 * (pw * 0.24), zp.bas() - 3.5],
+                        if k == 0 { 1.4 } else { 1.0 },
+                        if k == 0 { acc } else { c_txt.alpha(0.75) },
+                        rep,
+                    ),
+                    Melange::Normal,
+                );
+            }
         }
         StyleTheme::Classique => {
             img.disque(
@@ -3191,6 +3223,7 @@ fn peindre_onglet_apparence(
     // 2. Commandes d'apparence propres au thème actif
     let est_papier = reglages.style_theme == StyleTheme::Papier;
     let est_kinetik = reglages.style_theme == StyleTheme::Kinetik;
+    let est_nothing = reglages.style_theme == StyleTheme::Nothing;
     let nom_theme_court = reglages
         .theme_perso
         .as_ref()
@@ -3216,6 +3249,8 @@ fn peindre_onglet_apparence(
         format!("TEXTURE PAPIER · {pct_grain}%")
     } else if est_kinetik {
         format!("PALETTE KINÉTIK · {}", reglages.palette_kinetik.etiquette())
+    } else if est_nothing {
+        "FORMAT · PORTRAIT NOTHING OS".to_string()
     } else {
         format!("LUEUR · {pct_glow}%")
     };
@@ -3352,6 +3387,26 @@ fn peindre_onglet_apparence(
             }
             geo.boutons_palette_kinetik[i] = (zp, pk);
         }
+    } else if est_nothing {
+        let z_info_n = Zone::new(x_d, cy, w_d, 23.0);
+        cadre_theme(img, rep, theme, z_info_n, theme.surface_ecran, theme.bord, 1.0, theme.rayon_bouton);
+        img.disque(
+            Disque::plein([z_info_n.x + 11.0, z_info_n.y + z_info_n.h * 0.5], 3.4, theme.accent, rep),
+            Melange::Normal,
+        );
+        texte(
+            toile,
+            img,
+            rep,
+            "DISQUE ROUGE · NDOT · MATRICE LED",
+            &theme.police_mono,
+            8.0,
+            700.0,
+            z_info_n.x + 20.0,
+            z_info_n.y + 6.5,
+            theme.texte_secondaire,
+            densite,
+        );
     } else {
         geo.bouton_glow_off = Zone::new(x_d, cy, 38.0, 23.0);
         bouton_texte(

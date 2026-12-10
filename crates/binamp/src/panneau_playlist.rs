@@ -212,6 +212,12 @@ pub fn peindre_playlist(
                 theme.surface_haute,
                 theme.texte,
             ),
+            (StyleTheme::Nothing, _) => (
+                theme.surface_ecran,
+                theme.surface,
+                theme.surface_haute,
+                theme.texte,
+            ),
         }
     };
 

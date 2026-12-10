@@ -466,7 +466,7 @@ impl PreferencesTheme {
             accent_clair: def.clair,
             teinte_libre: None,
             glow_accent: match style {
-                StyleTheme::Papier | StyleTheme::Kinetik => 0.0,
+                StyleTheme::Papier | StyleTheme::Kinetik | StyleTheme::Nothing => 0.0,
                 StyleTheme::Hifi => 0.30,
                 StyleTheme::Classique => glow_defaut(),
             },
@@ -840,6 +840,35 @@ impl ReglagesBinamp {
             }
         };
 
+        // Mode portrait dédié (ex. thème Nothing OS) :
+        // - corps seul : gabarit téléphone / baladeur portrait compact (410 × 650) sans zone vide ;
+        // - avec vues ancrées : corps portrait en colonne gauche fixe + vues empilées à droite.
+        if self.style_theme.est_portrait() {
+            let h_portrait = h_barre + marge + 570.0 + marge + h_pied;
+            let (mut w, mut h) = if p_gauche.is_empty() && p_droite.is_empty() {
+                (410.0_f32, h_portrait)
+            } else {
+                let mut pile = p_gauche;
+                pile.extend(p_droite);
+                let h_pile: f32 = pile.iter().copied().map(hauteur_panneau).sum::<f32>()
+                    + marge * pile.len().saturating_sub(1) as f32;
+                let h_tot = (h_barre + marge + h_pile + marge + h_pied)
+                    .max(h_portrait)
+                    .clamp(h_portrait, 780.0);
+                let w_tot = if pile.len() >= 2 { 920.0 } else { 880.0 };
+                (w_tot, h_tot)
+            };
+            if modale_parametres {
+                w = w.max(660.0);
+                h = h.max(620.0);
+            }
+            if modale_tags {
+                w = w.max(600.0);
+                h = h.max(520.0);
+            }
+            return [w.round(), h.round()];
+        }
+
         let (mut w, mut h) = if p_gauche.is_empty() && p_droite.is_empty() {
             // Corps seul : aucune zone vide sous le bloc de transport
             (largeur_1col.clamp(680.0, 1280.0), h_corps_seul)
@@ -1027,6 +1056,7 @@ impl ReglagesBinamp {
                 StyleTheme::Papier => "papier".into(),
                 StyleTheme::Hifi => "hifi".into(),
                 StyleTheme::Kinetik => "kinetik".into(),
+                StyleTheme::Nothing => "nothing".into(),
             }
         }
     }

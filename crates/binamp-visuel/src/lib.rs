@@ -22,6 +22,7 @@ pub mod hifi_pbr;
 pub mod kinetik;
 pub mod lecteur_vertical;
 pub mod metal;
+pub mod nothing;
 pub mod papier;
 pub mod paquet;
 pub mod rack_fx;
@@ -61,6 +62,12 @@ pub use hifi_pbr::{
     peindre_texte_dot_matrix, JeuSpritesHifi, SourceJaquette,
 };
 pub use kinetik::AnneauCirculaire;
+pub use nothing::{
+    largeur_texte_ndot, peindre_barre_legere_nothing, peindre_fond_nothing,
+    peindre_icone_pixel_nothing, peindre_lecteur_rouge_nothing, peindre_ligne_pointillee_nothing,
+    peindre_texte_ndot, peindre_texte_ndot_centre, peindre_texte_ndot_droite,
+    peindre_transport_nothing, IconePixelNothing,
+};
 pub use lecteur_vertical::{peindre_lecteur_vertical, GeometrieLecteurVertical};
 pub use metal::{
     finaliser_cadre_tele_uhd, mettre_a_jour_textures_metal, peindre_brossage_plaque_hifi,
@@ -92,7 +99,8 @@ pub use theme::{
     DispositionStereo, DispositionTonalite, DispositionTransport, DispositionTransportPerso,
     DispositionVisu, FichierTheme, ModeTheme, ModuleSkin, ModulesTheme, PaletteClimatTheme,
     PaletteKinetik, PalettePiste, StyleTheme, ThemeBinamp, ACCENTS_HIFI, ACCENTS_KINETIK,
-    ACCENTS_PAPIER, ACCENTS_PROPOSES, EXTENSION_THEME, INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
+    ACCENTS_NOTHING, ACCENTS_PAPIER, ACCENTS_PROPOSES, EXTENSION_THEME, INDEX_ACCENT_DEFAUT,
+    VERSION_SCHEMA_THEME,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{

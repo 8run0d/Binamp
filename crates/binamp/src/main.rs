@@ -97,7 +97,7 @@ fn afficher_aide() {
              --params                        Affiche le panneau Paramètres\n\
              --clair                         Mode clair
              --sombre                        Mode sombre
-             --theme classique|papier        Thème visuel (Binamp Classique ou Papier)\n\
+             --theme classique|papier|hifi|kinetik|nothing  Thème visuel\n\
              --mode-visu decibel|constellation|pulsar|cosmos|flux|grille3d|polygones|sinusoides|sismographe|relief|spectro|fft|oscillo\n\
              --palette accent|mono|nb|duo|gradient|halo\n\
            binamp --version | -V             Affiche la version de Binamp et du moteur BVue\n\
@@ -199,6 +199,7 @@ fn main() {
                         "papier" | "paper" => Some(StyleTheme::Papier),
                         "hifi" | "hi-fi" | "metal" => Some(StyleTheme::Hifi),
                         "kinetik" | "kinetic" | "okazz" | "picasso" => Some(StyleTheme::Kinetik),
+                        "nothing" | "nos" | "dot" | "portrait" => Some(StyleTheme::Nothing),
                         _ => None,
                     };
                 }
