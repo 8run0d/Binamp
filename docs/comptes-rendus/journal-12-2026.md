@@ -15,6 +15,7 @@ Les entrées les plus récentes sont en tête. La présentation vitrine et l'ét
   - 5ᵉ univers visuel inspiré de Nothing OS : grand lecteur circulaire rouge tournant avec couronne 48 LED de progression, police matricielle **NDot** 5×7, banque d'icônes pixel 7×7, forme d'onde et curseurs Volume / Pan en matrices de points LED, châssis industriel (micro-grille, vis, séparateurs pointillés) en Sombre OLED et Clair gris mat, et barre légère dédiée ;
   - orientation portrait native (`410×650` corps seul, colonne portrait fixe à gauche + vues empilées à droite dès qu'une vue est ancrée), barre supérieure compacte sous `540 px` sans chevauchement et option CLI `--theme nothing`.
 - **Vérifications** : `cargo test --workspace` vert (76 sur 76 tests, 0 avertissement), captures hors écran vérifiées et installation locale release effectuée (`~/.local/share/binamp/bin/binamp`).
+- **Version `0.2.3` préparée pour la Release** (`main` `f37a11a`, équivalent `public` `76b7ec4`, tag `v0.2.3` poussé sur `github/main`) : `Binamp-Setup.exe` compilé sur `br0` (8,02 Mo, SHA-256 `05d0c970…99575a9c5`, `binamp 0.2.3 — BVue 0.4.0`, capture Windows du thème *Nothing* contrôlée) ; installeur, `SHA256SUMS.txt` et notes de version rangés hors git dans `.archives/release-v0.2.3/`. Reste : créer la Release GitHub et y téléverser l'installeur (geste de Bruno).
 
 ## 10/12/2026 — Alignement moteur BVue 0.4.0 (`--version`, robustesse GPU, AccessKit et touches `F1..F12`)
 
