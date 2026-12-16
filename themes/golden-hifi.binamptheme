@@ -1,0 +1,70 @@
+{
+  "version": 2,
+  "nom": "Golden Hi-Fi",
+  "auteur": "Binamp",
+  "date": "16/12/2026",
+  "version_theme": "1.0",
+  "licence": "Intégré Binamp",
+  "description": "Façade or champagne cannelé et brossé (Sombre) ou chrome poli aux filets d'or (Clair), grand knob 24 LED, spectre chaud et faders dorés.",
+  "note_auteur": "Chaîne hi-fi dorée champagne inspirée de l'esthétique Winamp de luxe : aile gauche cannelée avec grand potentiomètre radial lumineux, écran spectral micro-LED ambre/menthe, module noir brossé, égaliseur à faders 3D dorés et playlist en verre fumé.",
+  "etiquettes": ["golden", "hi-fi", "or", "chrome", "champagne"],
+  "style": "GoldenHifi",
+  "mode_defaut": "Sombre",
+  "rayon_panneau": 6.0,
+  "rayon_bouton": 3.5,
+  "lueur": 0.42,
+  "modules": {
+    "transport": {
+      "mode": "GoldenHifi",
+      "commandes_gauche": ["Precedent", "PlayPause", "Stop", "Suivant", "Ouvrir"],
+      "commandes_droite": ["Aleatoire", "Repeter", "Infos"],
+      "volume_a_gauche": true,
+      "pan_sous_droite": true,
+      "ouvrir_a_droite": true,
+      "ecran_pixel_led": true,
+      "afficher_deco": false
+    },
+    "playlist": "GoldenHifi",
+    "egaliseur": "GoldenHifi",
+    "compresseur": "Studio1176",
+    "stereo": "Rack500",
+    "tonalite": "Rack500",
+    "visualisation": "TeleUhd"
+  },
+  "sombre": {
+    "fond": "#08162A",
+    "surface": "#111926",
+    "surface_haute": "#1C2434",
+    "surface_ecran": "#06080C",
+    "bord": "#746242",
+    "bord_fort": "#D6BA80",
+    "texte": "#F6EEDE",
+    "texte_secondaire": "#BAAE96",
+    "texte_discret": "#7E7666",
+    "bouton_fond": "#1E2430",
+    "grille": "#2C3444",
+    "ombre_encre": "#02060E"
+  },
+  "clair": {
+    "fond": "#D8DFEA",
+    "surface": "#E8EDF5",
+    "surface_haute": "#F2F6FC",
+    "surface_ecran": "#07090D",
+    "bord": "#AE986C",
+    "bord_fort": "#9A7A3E",
+    "texte": "#161A24",
+    "texte_secondaire": "#404858",
+    "texte_discret": "#687080",
+    "bouton_fond": "#DEE5F0",
+    "grille": "#C0C8D6",
+    "ombre_encre": "#0E121C"
+  },
+  "accents": [
+    { "nom": "Or Champagne", "sombre": "#F2C66C", "clair": "#B8842A" },
+    { "nom": "Ambre LED", "sombre": "#FCA23A", "clair": "#C46A14" },
+    { "nom": "Menthe Spectre", "sombre": "#72E8B2", "clair": "#1C9268" },
+    { "nom": "Corail Crête", "sombre": "#F86844", "clair": "#C43C22" },
+    { "nom": "Chrome Azur", "sombre": "#86BAF6", "clair": "#386CB2" },
+    { "nom": "Ivoire Chaud", "sombre": "#F8F0DC", "clair": "#383024" }
+  ]
+}

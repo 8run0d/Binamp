@@ -761,7 +761,7 @@ fn peindre_panneau_vide_plus(
     geo.bouton_ajouter = zb;
 
     let surv = survol.is_some_and(|[px, py]| zb.contient(px, py));
-    let encre = if theme.style == StyleTheme::Hifi {
+    let encre = if matches!(theme.style, StyleTheme::Hifi | StyleTheme::GoldenHifi) {
         peindre_corps_bouton_hifi(img, rep, theme, zb, false, surv, false);
         if surv { theme.accent } else { theme.texte }
     } else {

@@ -100,6 +100,8 @@ pub struct JeuSpritesHifi {
     pub vis_cruciforme: Texture,
     /// Voile de verre CRT bombé (vignettage doux de bord, reflet vitreux haut-droit et scanlines).
     pub crt_verre: Texture,
+    /// Banque dédiée du thème Golden Hi-Fi (chargée uniquement lorsque ce thème est actif).
+    pub golden: Option<crate::golden_hifi::JeuSpritesGoldenHifi>,
 }
 
 #[inline]
@@ -1057,6 +1059,7 @@ pub fn mettre_a_jour_sprites_hifi(
         knob_skulptor_noir: charger_tex(toile, e.map(|j| j.knob_skulptor_noir), 160, 160, &knob_sk_n),
         vis_cruciforme: charger_tex(toile, e.map(|j| j.vis_cruciforme), 64, 64, &vis),
         crt_verre: charger_tex(toile, e.map(|j| j.crt_verre), 256, 192, &crt),
+        golden: e.and_then(|j| j.golden),
     }
 }
 

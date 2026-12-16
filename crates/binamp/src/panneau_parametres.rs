@@ -877,6 +877,38 @@ fn peindre_mini_lecteur_theme(
                 acc,
             );
         }
+        StyleTheme::GoldenHifi => {
+            // Silhouette horizontale or champagne cannelé + grand knob lumineux + écran spectre
+            let gw = (z_g.l - 4.0).max(16.0);
+            let gh = (h_corps - 4.0).max(12.0);
+            let zg = Zone::new(z_g.x + 2.0, z_g.y + 2.0, gw, gh);
+            let col_or = if entree.fichier.mode_defaut == ModeTheme::Clair {
+                Couleur([198, 212, 232, 255])
+            } else {
+                Couleur([204, 184, 146, 255])
+            };
+            cadre_arrondi(img, rep, zg, col_or, acc, 1.1, 3.0);
+            // Grand knob radial à gauche
+            let rk = (gh * 0.30).clamp(3.0, 7.5);
+            let kcx = zg.x + gw * 0.24;
+            let kcy = zg.y + gh * 0.50;
+            img.disque(Disque::plein([kcx, kcy], rk + 1.4, acc, rep), Melange::Normal);
+            img.disque(Disque::plein([kcx, kcy], rk, Couleur([220, 196, 148, 255]), rep), Melange::Normal);
+            // Mini écran sombre à droite avec 4 barres spectre ambre/menthe
+            let ze = Zone::new(zg.x + gw * 0.48, zg.y + 3.0, (gw * 0.46).max(6.0), (gh - 6.0).max(6.0));
+            rect(img, rep, ze, Couleur([8, 10, 14, 255]));
+            let cols = [
+                Couleur([255, 118, 52, 255]),
+                Couleur([255, 198, 78, 255]),
+                Couleur([178, 232, 134, 255]),
+                Couleur([92, 218, 224, 255]),
+            ];
+            let bw = (ze.l - 4.0) / 4.0;
+            for (k, &col) in cols.iter().enumerate() {
+                let bh = ze.h * [0.75, 0.55, 0.85, 0.42][k];
+                rect(img, rep, Zone::new(ze.x + 2.0 + k as f32 * bw, ze.bas() - bh - 1.0, (bw - 1.2).max(1.0), bh), col);
+            }
+        }
         StyleTheme::Kinetik => {
             let pal = PaletteKinetik::PopGalerie.quatuor(entree.fichier.mode_defaut);
             img.disque(

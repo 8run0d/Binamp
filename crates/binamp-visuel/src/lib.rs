@@ -18,6 +18,7 @@ pub mod disque;
 pub mod effets;
 pub mod eq;
 pub mod fx_fichier;
+pub mod golden_hifi;
 pub mod hifi_pbr;
 pub mod kinetik;
 pub mod lecteur_vertical;
@@ -57,6 +58,11 @@ pub use eq::{
     peindre_egaliseur_interne, ActionEq, CurseurEqActif, GeometrieEq,
 };
 pub use fx_fichier::{CiblePackFx, FichierFx, EXTENSION_FX, VERSION_SCHEMA_FX};
+pub use golden_hifi::{
+    mettre_a_jour_sprites_golden_hifi, peindre_barre_legere_golden_hifi,
+    peindre_cadre_playlist_golden_hifi, peindre_egaliseur_golden_hifi,
+    peindre_transport_golden_hifi, JeuSpritesGoldenHifi,
+};
 pub use hifi_pbr::{
     largeur_texte_dot_matrix, mettre_a_jour_sprites_hifi, peindre_sprite, peindre_sprite_teinte,
     peindre_texte_dot_matrix, JeuSpritesHifi, SourceJaquette,
@@ -98,9 +104,9 @@ pub use theme::{
     CommandeTransport, DispositionCompresseur, DispositionEq, DispositionPlaylist,
     DispositionStereo, DispositionTonalite, DispositionTransport, DispositionTransportPerso,
     DispositionVisu, FichierTheme, ModeTheme, ModuleSkin, ModulesTheme, PaletteClimatTheme,
-    PaletteKinetik, PalettePiste, StyleTheme, ThemeBinamp, ACCENTS_HIFI, ACCENTS_KINETIK,
-    ACCENTS_NOTHING, ACCENTS_PAPIER, ACCENTS_PROPOSES, EXTENSION_THEME, INDEX_ACCENT_DEFAUT,
-    VERSION_SCHEMA_THEME,
+    PaletteKinetik, PalettePiste, StyleTheme, ThemeBinamp, ACCENTS_GOLDEN_HIFI, ACCENTS_HIFI,
+    ACCENTS_KINETIK, ACCENTS_NOTHING, ACCENTS_PAPIER, ACCENTS_PROPOSES, EXTENSION_THEME,
+    INDEX_ACCENT_DEFAUT, VERSION_SCHEMA_THEME,
 };
 pub use tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 pub use transport::{

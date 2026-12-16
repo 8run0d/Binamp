@@ -113,6 +113,24 @@ pub fn peindre_egaliseur_interne(
 ) -> GeometrieEq {
     let theme_eff = theme.pour_module(ModuleSkin::Egaliseur);
     let theme = &theme_eff;
+    if theme.disposition_eq() == DispositionEq::GoldenHifi {
+        if let Some(sprites_g) = sprites_hifi.and_then(|s| s.golden.as_ref()) {
+            return crate::golden_hifi::peindre_egaliseur_golden_hifi(
+                toile,
+                img,
+                rep,
+                theme,
+                z,
+                eq,
+                nom_preset,
+                presets_ouvert,
+                survol,
+                densite,
+                afficher_bouton_actif,
+                sprites_g,
+            );
+        }
+    }
     if theme.disposition_eq() == DispositionEq::BrikStage {
         if let Some(sprites) = sprites_hifi {
             return peindre_egaliseur_brik(

@@ -65,9 +65,38 @@ pub fn peindre_playlist(
     let mut geo = GeometriePlaylist::default();
     let theme_eff = theme.pour_module(ModuleSkin::Playlist);
     let est_crt = theme_eff.disposition_playlist() == DispositionPlaylist::MoniteurCrt;
+    let est_golden = theme_eff.disposition_playlist() == DispositionPlaylist::GoldenHifi;
     let mode_initial = theme_eff.mode;
     let theme_crt_stock;
-    let (theme_ui, z_tube_crt, inner): (&ThemeBinamp, Option<Zone>, Zone) = if est_crt {
+    let (theme_ui, z_tube_crt, inner): (&ThemeBinamp, Option<Zone>, Zone) = if est_golden {
+        let z_int = binamp_visuel::peindre_cadre_playlist_golden_hifi(
+            toile,
+            img,
+            rep,
+            &theme_eff,
+            z,
+            sprites_hifi.and_then(|s| s.golden.as_ref()),
+            densite,
+        );
+        let mut tm = if mode_initial == ModeTheme::Clair {
+            theme_eff.avec_mode(ModeTheme::Sombre)
+        } else {
+            theme_eff.clone()
+        };
+        if !theme_eff.full_theme_actif() {
+            tm.surface = Couleur([12, 14, 18, 255]);
+            tm.surface_haute = Couleur([24, 26, 34, 255]);
+            tm.surface_ecran = Couleur([7, 9, 13, 255]);
+            tm.bouton_fond = Couleur([28, 30, 38, 255]);
+            tm.bord = Couleur([132, 110, 68, 255]);
+            tm.bord_fort = Couleur([216, 186, 122, 255]);
+            tm.texte = Couleur([248, 242, 226, 255]);
+            tm.texte_secondaire = Couleur([204, 192, 166, 255]);
+            tm.texte_discret = Couleur([146, 136, 114, 255]);
+        }
+        theme_crt_stock = tm;
+        (&theme_crt_stock, None, z_int)
+    } else if est_crt {
         let z_boitier = z.retrait(5.0);
         let z_ecran_int = if z_boitier.l >= 140.0 && z_boitier.h >= 120.0 {
             if mode_initial == ModeTheme::Clair {
@@ -194,7 +223,7 @@ pub fn peindre_playlist(
                 Couleur([190, 186, 178, 255]),
                 theme.texte,
             ),
-            (StyleTheme::Hifi, _) => (
+            (StyleTheme::Hifi | StyleTheme::GoldenHifi, _) => (
                 Couleur([9, 11, 15, 255]),
                 Couleur([14, 17, 23, 255]),
                 Couleur([30, 34, 44, 255]),

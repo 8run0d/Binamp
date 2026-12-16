@@ -14,21 +14,25 @@ use toile::Couleur;
 ///   constellation asymétrique autour d'un œil-Play central, volume vertical sculptural et animations élastiques.
 /// - `Nothing` (« Nothing ») : design industriel monochrome OLED + rouge signature Nothing OS en mode portrait,
 ///   grand disque rouge tournant, typographie matricielle NDot, icônes pixel et curseurs en points LED.
+/// - `GoldenHifi` (« Golden Hi-Fi ») : façade or champagne cannelé & brossé (Sombre) et chrome poli aux filets
+///   d'or (Clair), grand potentiomètre radial à anneau 24 LED, écran spectral ambre/menthe et faders dorés.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StyleTheme {
     #[default]
     Classique,
     Papier,
     Hifi,
+    GoldenHifi,
     Kinetik,
     Nothing,
 }
 
 impl StyleTheme {
-    pub const TOUS: [Self; 5] = [
+    pub const TOUS: [Self; 6] = [
         Self::Classique,
         Self::Papier,
         Self::Hifi,
+        Self::GoldenHifi,
         Self::Kinetik,
         Self::Nothing,
     ];
@@ -38,6 +42,7 @@ impl StyleTheme {
             Self::Classique => "BINAMP CLASSIQUE",
             Self::Papier => "PAPIER",
             Self::Hifi => "HI-FI",
+            Self::GoldenHifi => "GOLDEN HI-FI",
             Self::Kinetik => "KINÉTIK",
             Self::Nothing => "NOTHING",
         }
@@ -48,6 +53,7 @@ impl StyleTheme {
             Self::Classique => "Binamp Classique",
             Self::Papier => "Papier",
             Self::Hifi => "Hi-Fi",
+            Self::GoldenHifi => "Golden Hi-Fi",
             Self::Kinetik => "Kinétik",
             Self::Nothing => "Nothing",
         }
@@ -61,6 +67,11 @@ impl StyleTheme {
     #[inline]
     pub fn est_hifi(self) -> bool {
         self == Self::Hifi
+    }
+
+    #[inline]
+    pub fn est_golden_hifi(self) -> bool {
+        self == Self::GoldenHifi
     }
 
     #[inline]
@@ -85,6 +96,7 @@ impl StyleTheme {
             Self::Classique => ModeTheme::Sombre,
             Self::Papier => ModeTheme::Clair,
             Self::Hifi => ModeTheme::Sombre,
+            Self::GoldenHifi => ModeTheme::Sombre,
             Self::Kinetik => ModeTheme::Sombre,
             Self::Nothing => ModeTheme::Sombre,
         }
@@ -96,6 +108,7 @@ impl StyleTheme {
             Self::Classique => ACCENTS_PROPOSES,
             Self::Papier => ACCENTS_PAPIER,
             Self::Hifi => ACCENTS_HIFI,
+            Self::GoldenHifi => ACCENTS_GOLDEN_HIFI,
             Self::Kinetik => ACCENTS_KINETIK,
             Self::Nothing => ACCENTS_NOTHING,
         }
@@ -107,6 +120,7 @@ impl StyleTheme {
             Self::Classique => ACCENTS_PROPOSES[INDEX_ACCENT_DEFAUT],
             Self::Papier => ACCENTS_PAPIER[0],
             Self::Hifi => ACCENTS_HIFI[0],
+            Self::GoldenHifi => ACCENTS_GOLDEN_HIFI[0],
             Self::Kinetik => ACCENTS_KINETIK[0],
             Self::Nothing => ACCENTS_NOTHING[0],
         }
@@ -359,6 +373,40 @@ pub const ACCENTS_HIFI: &[AccentPreset] = &[
     },
 ];
 
+/// Six couleurs d'accent audiophiles du thème **Golden Hi-Fi** (or champagne, ambre LED, menthe spectre…).
+pub const ACCENTS_GOLDEN_HIFI: &[AccentPreset] = &[
+    AccentPreset {
+        nom: "Or Champagne",
+        sombre: [242, 198, 108],
+        clair: [184, 132, 42],
+    },
+    AccentPreset {
+        nom: "Ambre LED",
+        sombre: [252, 162, 58],
+        clair: [196, 106, 20],
+    },
+    AccentPreset {
+        nom: "Menthe Spectre",
+        sombre: [114, 232, 178],
+        clair: [28, 146, 104],
+    },
+    AccentPreset {
+        nom: "Corail Crête",
+        sombre: [248, 104, 68],
+        clair: [196, 60, 34],
+    },
+    AccentPreset {
+        nom: "Chrome Azur",
+        sombre: [134, 186, 246],
+        clair: [56, 108, 178],
+    },
+    AccentPreset {
+        nom: "Ivoire Chaud",
+        sombre: [248, 240, 220],
+        clair: [56, 48, 36],
+    },
+];
+
 /// Six couleurs d'accent franches du thème Kinétik (Okazz × Picasso).
 pub const ACCENTS_KINETIK: &[AccentPreset] = &[
     AccentPreset {
@@ -459,6 +507,7 @@ pub enum DispositionTransport {
     #[default]
     Standard,
     MarantzCd70,
+    GoldenHifi,
     KinetikPicasso,
     NothingPortrait,
 }
@@ -533,6 +582,32 @@ impl DispositionTransportPerso {
         }
     }
 
+    /// Disposition Golden Hi-Fi : façade horizontale or champagne cannelé & brossé (Sombre)
+    /// ou chrome poli & filets or (Clair), grand potentiomètre radial 24 LED, écran spectre
+    /// micro-LED, module noir brossé et pavé de touches dorées biseautées.
+    pub fn golden_hifi() -> Self {
+        Self {
+            mode: DispositionTransport::GoldenHifi,
+            commandes_gauche: vec![
+                CommandeTransport::Precedent,
+                CommandeTransport::PlayPause,
+                CommandeTransport::Stop,
+                CommandeTransport::Suivant,
+                CommandeTransport::Ouvrir,
+            ],
+            commandes_droite: vec![
+                CommandeTransport::Aleatoire,
+                CommandeTransport::Repeter,
+                CommandeTransport::Infos,
+            ],
+            volume_a_gauche: true,
+            pan_sous_droite: true,
+            ouvrir_a_droite: true,
+            ecran_pixel_led: true,
+            afficher_deco: false,
+        }
+    }
+
     /// Disposition éclatée façon Picasso × Okazz : constellation asymétrique autour d'un grand œil-Play central,
     /// collage génératif à gauche et colonne de volume verticale sculpturale en marge droite.
     pub fn kinetik_picasso() -> Self {
@@ -590,6 +665,7 @@ pub enum DispositionPlaylist {
     #[default]
     Standard,
     MoniteurCrt,
+    GoldenHifi,
 }
 
 /// Habillage du rack Égaliseur.
@@ -598,6 +674,7 @@ pub enum DispositionEq {
     #[default]
     Standard,
     BrikStage,
+    GoldenHifi,
 }
 
 /// Habillage du rack Compresseur.
@@ -655,6 +732,15 @@ impl ModulesTheme {
                 transport: Some(DispositionTransportPerso::marantz_cd70()),
                 playlist: Some(DispositionPlaylist::MoniteurCrt),
                 egaliseur: Some(DispositionEq::BrikStage),
+                compresseur: Some(DispositionCompresseur::Studio1176),
+                stereo: Some(DispositionStereo::Rack500),
+                tonalite: Some(DispositionTonalite::Rack500),
+                visualisation: Some(DispositionVisu::TeleUhd),
+            },
+            StyleTheme::GoldenHifi => Self {
+                transport: Some(DispositionTransportPerso::golden_hifi()),
+                playlist: Some(DispositionPlaylist::GoldenHifi),
+                egaliseur: Some(DispositionEq::GoldenHifi),
                 compresseur: Some(DispositionCompresseur::Studio1176),
                 stereo: Some(DispositionStereo::Rack500),
                 tonalite: Some(DispositionTonalite::Rack500),
@@ -1138,6 +1224,82 @@ impl ThemeBinamp {
                 accent_sombre,
                 accent_clair,
             );
+        }
+
+        if style == StyleTheme::GoldenHifi {
+            let texte_sur_accent = if luma_accent > 148.0 {
+                Couleur([22, 18, 10, 255])
+            } else {
+                Couleur([252, 248, 238, 255])
+            };
+            return match mode {
+                ModeTheme::Sombre => Self {
+                    style,
+                    mode,
+                    budget,
+                    accent_sombre,
+                    accent_clair,
+                    // Bleu-nuit studio profond faisant rayonner le châssis or champagne cannelé
+                    fond: Couleur([8, 22, 42, 255]),
+                    surface: Couleur([17, 25, 38, 255]),
+                    surface_haute: Couleur([28, 36, 52, 255]),
+                    surface_ecran: Couleur([6, 8, 12, 255]),
+                    bord: Couleur([116, 98, 66, 255]),
+                    bord_fort: Couleur([214, 186, 128, 255]),
+                    texte: Couleur([246, 238, 222, 255]),
+                    texte_secondaire: Couleur([186, 174, 150, 255]),
+                    texte_discret: Couleur([126, 118, 102, 255]),
+                    accent,
+                    accent_vif,
+                    accent_sombre_fond: melanger(Couleur([24, 30, 42, 255]), accent, 0.24),
+                    bouton_fond: Couleur([30, 36, 48, 255]),
+                    bouton_survol: accent,
+                    bouton_texte_survol: texte_sur_accent,
+                    grille: Couleur([44, 52, 68, 255]),
+                    ombre_encre: Couleur([2, 6, 14, 175]),
+                    rayon_panneau: 6.0,
+                    rayon_bouton: 3.5,
+                    glow_accent: 0.42,
+                    modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
+                    police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
+                    police_mono: "DejaVu Sans Mono, monospace".into(),
+                },
+                ModeTheme::Clair => Self {
+                    style,
+                    mode,
+                    budget,
+                    accent_sombre,
+                    accent_clair,
+                    // Argent-azur clair aux filets d'or poli (déclinaison Chrome & Or)
+                    fond: Couleur([216, 223, 234, 255]),
+                    surface: Couleur([232, 237, 245, 255]),
+                    surface_haute: Couleur([242, 246, 252, 255]),
+                    surface_ecran: Couleur([7, 9, 13, 255]),
+                    bord: Couleur([174, 152, 108, 255]),
+                    bord_fort: Couleur([154, 122, 62, 255]),
+                    texte: Couleur([22, 26, 36, 255]),
+                    texte_secondaire: Couleur([64, 72, 88, 255]),
+                    texte_discret: Couleur([104, 112, 128, 255]),
+                    accent,
+                    accent_vif,
+                    accent_sombre_fond: melanger(Couleur([232, 237, 245, 255]), accent, 0.18),
+                    bouton_fond: Couleur([222, 229, 240, 255]),
+                    bouton_survol: accent,
+                    bouton_texte_survol: texte_sur_accent,
+                    grille: Couleur([192, 200, 214, 255]),
+                    ombre_encre: Couleur([14, 18, 28, 52]),
+                    rayon_panneau: 6.0,
+                    rayon_bouton: 3.5,
+                    glow_accent: 0.36,
+                    modules: ModulesTheme::complet_pour_style(style),
+                    palette_full_theme: None,
+                    palette_kinetik: PaletteKinetik::default(),
+                    police_sans: "Hanken Grotesk, Noto Sans, sans-serif".into(),
+                    police_mono: "DejaVu Sans Mono, monospace".into(),
+                },
+            };
         }
 
         if style == StyleTheme::Hifi {
@@ -2115,6 +2277,14 @@ impl FichierTheme {
                 "Intégré Binamp",
                 "Hommage aux chaînes hi-fi et racks studio : façade métallique brossée, afficheur pixel LED, égaliseur graphique motorisé, compresseur type 1176 et tranches série 500.",
                 vec!["hi-fi", "studio", "métal", "oled"],
+            ),
+            StyleTheme::GoldenHifi => (
+                "Façade or champagne cannelé et brossé (Sombre) ou chrome poli aux filets d'or (Clair), grand knob 24 LED, spectre chaud et faders dorés.",
+                "16/12/2026",
+                "1.0",
+                "Intégré Binamp",
+                "Chaîne hi-fi dorée champagne inspirée de l'esthétique Winamp de luxe : aile gauche cannelée avec grand potentiomètre radial lumineux, écran spectral micro-LED ambre/menthe, module noir brossé, égaliseur à faders 3D dorés et playlist en verre fumé.",
+                vec!["golden", "hi-fi", "or", "chrome", "champagne"],
             ),
             StyleTheme::Kinetik => (
                 "Collage géométrique animé inspiré d'Okazz et du cubisme : œil-Play central, volume vertical et 3 palettes pop.",

@@ -468,6 +468,7 @@ impl PreferencesTheme {
             glow_accent: match style {
                 StyleTheme::Papier | StyleTheme::Kinetik | StyleTheme::Nothing => 0.0,
                 StyleTheme::Hifi => 0.30,
+                StyleTheme::GoldenHifi => 0.42,
                 StyleTheme::Classique => glow_defaut(),
             },
             style_disque: StyleDisque::AlbumAuto,
@@ -475,7 +476,9 @@ impl PreferencesTheme {
             grain_papier: grain_papier_defaut(),
             style_cassette: StyleCassette::CremeVintage,
             decoration: None,
-            style_lecteur_vertical: if style == StyleTheme::Hifi {
+            style_lecteur_vertical: if style == StyleTheme::GoldenHifi {
+                StyleLecteurVertical::ChampagneHifi
+            } else if style == StyleTheme::Hifi {
                 StyleLecteurVertical::AluminiumSatin
             } else {
                 StyleLecteurVertical::default()
@@ -1055,6 +1058,7 @@ impl ReglagesBinamp {
                 StyleTheme::Classique => "classique".into(),
                 StyleTheme::Papier => "papier".into(),
                 StyleTheme::Hifi => "hifi".into(),
+                StyleTheme::GoldenHifi => "golden-hifi".into(),
                 StyleTheme::Kinetik => "kinetik".into(),
                 StyleTheme::Nothing => "nothing".into(),
             }

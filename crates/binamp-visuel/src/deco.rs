@@ -91,7 +91,7 @@ impl TypeDecoration {
         match style {
             StyleTheme::Classique => Self::Disque,
             StyleTheme::Papier => Self::Cassette,
-            StyleTheme::Hifi => Self::ImageFixe,
+            StyleTheme::Hifi | StyleTheme::GoldenHifi => Self::ImageFixe,
             StyleTheme::Kinetik => Self::Disque,
             StyleTheme::Nothing => Self::Disque,
         }

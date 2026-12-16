@@ -62,9 +62,11 @@ use binamp_visuel::{
     bouton_texte, cadre, cadre_materiel, cadre_theme,
     clic_droit_panneau_fx, clic_panneau_fx, clic_rack_fx_seul, echantillonner_pochette_oled_16x16,
     enregistrer_polices, entete_modale, entete_panneau, glisser_egaliseur, glisser_potard_effet,
-    grip_perfore, ligne, lueur_rect, mettre_a_jour_textures_metal, mettre_a_jour_textures_papier,
+    grip_perfore, ligne, lueur_rect, mettre_a_jour_sprites_golden_hifi,
+    mettre_a_jour_textures_metal, mettre_a_jour_textures_papier,
     molette_egaliseur, molette_rack_effets, ombre_portee_theme, onglet_minimal,
-    peindre_barre_legere, peindre_brossage_plaque_hifi, peindre_calques_media,
+    peindre_barre_legere, peindre_barre_legere_golden_hifi, peindre_brossage_plaque_hifi,
+    peindre_calques_media,
     peindre_finition_plaque_hifi, peindre_fond_alu_alpha,
     peindre_fond_jaquette_full_theme, peindre_fond_media, peindre_logo_binamp,
     peindre_lumiere_papier, peindre_module_visu, peindre_neuf_tranches, peindre_panneau_fx,
@@ -225,6 +227,7 @@ enum GlisserActif {
     Disque,
     FormeOnde,
     Volume,
+    VolumeSecondaire,
     VolumeKnob {
         ancre_y: f32,
         val_init: f32,
@@ -375,7 +378,7 @@ pub struct BinampApp {
     clef_texture_papier: Option<([u8; 4], ModeTheme, u8)>,
     // Cache GPU des textures aluminium brossé anodisé (thème Hi-Fi, incluant la version de jaquette FullTheme)
     textures_metal: Option<JeuTexturesMetal>,
-    clef_texture_metal: Option<([u8; 4], ModeTheme, bool, u64)>,
+    clef_texture_metal: Option<(StyleTheme, [u8; 4], ModeTheme, bool, u64)>,
     // Banques GPU des médias déclaratifs embarqués dans les paquets ZIP v3 (thème, déco, visu, FX)
     banque_media_theme: BanqueMediasGpu,
     banque_media_deco: BanqueMediasGpu,
@@ -2840,7 +2843,7 @@ impl BinampApp {
     }
 
     fn synchroniser_textures_metal(&mut self, toile: &mut Toile) -> Option<JeuTexturesMetal> {
-        if self.theme.style != StyleTheme::Hifi {
+        if !matches!(self.theme.style, StyleTheme::Hifi | StyleTheme::GoldenHifi) {
             return None;
         }
         let ft = self.theme.full_theme_actif();
@@ -2849,7 +2852,7 @@ impl BinampApp {
         } else {
             0
         };
-        let clef = (self.theme.fond.0, self.theme.mode, ft, ver_jaq);
+        let clef = (self.theme.style, self.theme.fond.0, self.theme.mode, ft, ver_jaq);
         if self.clef_texture_metal == Some(clef) && self.textures_metal.is_some() {
             return self.textures_metal;
         }
@@ -2864,13 +2867,22 @@ impl BinampApp {
         } else {
             None
         };
-        let jeu = mettre_a_jour_textures_metal(
+        let mut jeu = mettre_a_jour_textures_metal(
             toile,
             self.textures_metal,
             self.theme.fond,
             self.theme.mode,
             source_jaq,
         );
+        if self.theme.style == StyleTheme::GoldenHifi {
+            let exist_golden = self.textures_metal.and_then(|j| j.sprites.golden);
+            jeu.sprites.golden = Some(mettre_a_jour_sprites_golden_hifi(
+                toile,
+                exist_golden,
+                self.theme.mode,
+                source_jaq,
+            ));
+        }
         self.textures_metal = Some(jeu);
         self.clef_texture_metal = Some(clef);
         Some(jeu)
@@ -6622,19 +6634,34 @@ impl Application for BinampApp {
         // Mode léger / compact : barre Winamp haute densité
         if self.reglages.mode_leger || h < 110.0 {
             let z_barre = Zone::new(4.0, 4.0, (w - 8.0).max(120.0), (h - 8.0).clamp(46.0, 74.0));
-            self.geo_leger = peindre_barre_legere(
-                toile,
-                image,
-                rep,
-                ecran_mat,
-                &self.theme,
-                z_barre,
-                &donnees,
-                &self.disque,
-                &trame,
-                self.survol,
-                d,
-            );
+            self.geo_leger = if self.theme.style == StyleTheme::GoldenHifi {
+                peindre_barre_legere_golden_hifi(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_barre,
+                    &donnees,
+                    &trame,
+                    jeu_metal.as_ref().and_then(|j| j.sprites.golden.as_ref()),
+                    self.survol,
+                    d,
+                )
+            } else {
+                peindre_barre_legere(
+                    toile,
+                    image,
+                    rep,
+                    ecran_mat,
+                    &self.theme,
+                    z_barre,
+                    &donnees,
+                    &self.disque,
+                    &trame,
+                    self.survol,
+                    d,
+                )
+            };
             self.geo_transport = GeometrieTransport::default();
             if self.menu_ctx.est_ouvert() {
                 let z_ecran = Zone::new(0.0, 0.0, w, h);
@@ -6772,6 +6799,15 @@ impl Application for BinampApp {
             } else {
                 (h_dispo * 0.58).clamp(320.0, 520.0).min(h_dispo)
             }
+        } else if self.theme.style == StyleTheme::GoldenHifi {
+            let cible = if !a_des_panneaux {
+                (h_dispo).clamp(220.0, 310.0)
+            } else if est_colonne_unique && (p_gauche.len() + p_droite.len()) >= 3 {
+                212.0_f32
+            } else {
+                238.0_f32
+            };
+            cible.min(h_dispo)
         } else if self.theme.style == StyleTheme::Kinetik {
             let cible = if est_colonne_unique && (p_gauche.len() + p_droite.len()) >= 3 {
                 198.0_f32
@@ -6802,7 +6838,11 @@ impl Application for BinampApp {
         let z_transport = Zone::new(marge, y0, w_gauche, h_transport);
         let sprites_hifi = jeu_metal.as_ref().map(|j| &j.sprites);
         if let Some(jeu_m) = jeu_metal {
-            if self.theme.disposition_transport().mode != binamp_visuel::DispositionTransport::MarantzCd70 {
+            if !matches!(
+                self.theme.disposition_transport().mode,
+                binamp_visuel::DispositionTransport::MarantzCd70
+                    | binamp_visuel::DispositionTransport::GoldenHifi
+            ) {
                 let z_plaque_tr = Zone::new(
                     z_transport.x - 4.0,
                     z_transport.y - 4.0,
@@ -6854,15 +6894,17 @@ impl Application for BinampApp {
                 d,
             );
         } else if let Some(jeu_m) = jeu_metal {
-            peindre_finition_plaque_hifi(
-                image,
-                rep,
-                &self.theme,
-                Zone::new(z_transport.x - 4.0, z_transport.y - 4.0, z_transport.l + 8.0, z_transport.h + 6.0),
-                jeu_m,
-                false,
-                d,
-            );
+            if self.theme.style == StyleTheme::Hifi {
+                peindre_finition_plaque_hifi(
+                    image,
+                    rep,
+                    &self.theme,
+                    Zone::new(z_transport.x - 4.0, z_transport.y - 4.0, z_transport.l + 8.0, z_transport.h + 6.0),
+                    jeu_m,
+                    false,
+                    d,
+                );
+            }
         }
 
         let cy = z_transport.bas() + marge + 2.0;
@@ -7545,6 +7587,14 @@ impl Application for BinampApp {
                                 self.moteur.regler_volume(v);
                             } else if !vertical && zone.l > 1.0 {
                                 let v = ((*x - zone.x) / zone.l).clamp(0.0, 1.0);
+                                self.reglages.volume = v;
+                                self.moteur.regler_volume(v);
+                            }
+                        }
+                        GlisserActif::VolumeSecondaire => {
+                            let zone = self.geo_transport.barre_volume_secondaire;
+                            if zone.h > 1.0 {
+                                let v = (1.0 - (*y - zone.y) / zone.h).clamp(0.0, 1.0);
                                 self.reglages.volume = v;
                                 self.moteur.regler_volume(v);
                             }
@@ -8404,6 +8454,16 @@ impl Application for BinampApp {
                         self.moteur.aller_a(p * duree);
                         self.glisser = Some(GlisserActif::FormeOnde);
                     }
+                    return;
+                }
+                if self.geo_transport.barre_volume_secondaire.contient(x, y)
+                    && self.geo_transport.barre_volume_secondaire.h > 1.0
+                {
+                    let z_v = self.geo_transport.barre_volume_secondaire;
+                    let v = (1.0 - (y - z_v.y) / z_v.h).clamp(0.0, 1.0);
+                    self.reglages.volume = v;
+                    self.moteur.regler_volume(v);
+                    self.glisser = Some(GlisserActif::VolumeSecondaire);
                     return;
                 }
                 if self.geo_transport.anneau_volume.is_none() && self.geo_transport.barre_volume.contient(x, y) {
@@ -11010,5 +11070,67 @@ mod tests {
             }
             autre => panic!("DemandeFenetre::Taille attendue au retour paysage, obtenu {autre:?}"),
         }
+    }
+
+    #[test]
+    fn theme_golden_hifi_champagne_chrome_eq_et_double_volume() {
+        let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        // 1. Paquet officiel JSON valide et dispos complètes
+        let brut = include_str!("../../../themes/golden-hifi.binamptheme");
+        let fichier = FichierTheme::depuis_json(brut).expect("golden-hifi.binamptheme valide");
+        assert_eq!(fichier.style, StyleTheme::GoldenHifi);
+        assert_eq!(fichier.nom, "Golden Hi-Fi");
+
+        // 2. Rendu hors écran Sombre (Or Champagne) avec Égaliseur Golden Hi-Fi actif
+        let fabrique_sombre = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            opts.mode_demo = true;
+            opts.forcer_sombre = true;
+            opts.style_theme_initial = Some(StyleTheme::GoldenHifi);
+            let mut app = BinampApp::nouvelle(toile, opts);
+            app.reglages
+                .racks_fx
+                .definir_affichage(RackFxId::Egaliseur, AffichageRackFx::Visible);
+            app
+        };
+        let Ok((app_s, _)) = compter_images(fabrique_sombre, 1360, 820, 1.0, 0.05, 60.0, &[]) else {
+            return;
+        };
+        assert!(
+            app_s.textures_metal.and_then(|j| j.sprites.golden).is_some(),
+            "les sprites PBR Golden Hi-Fi doivent être générés en mode Sombre"
+        );
+        assert!(
+            app_s.geo_transport.volume_rotatif
+                && app_s.geo_transport.barre_volume.l >= 60.0
+                && app_s.geo_transport.barre_volume_secondaire.h >= 30.0
+                && app_s.geo_transport.lecture.l >= 30.0
+                && app_s.geo_transport.forme_onde.l >= 100.0,
+            "toutes les commandes Or Champagne (gros knob, fader volume, transport, piste) doivent être valides"
+        );
+
+        // 3. Rendu hors écran Clair (Chrome & Or)
+        let fabrique_clair = |toile: &mut Toile, _| {
+            let mut opts = OptionsApp::default();
+            opts.sans_services = true;
+            opts.mode_demo = true;
+            opts.forcer_clair = true;
+            opts.style_theme_initial = Some(StyleTheme::GoldenHifi);
+            let mut app = BinampApp::nouvelle(toile, opts);
+            app.reglages
+                .racks_fx
+                .definir_affichage(RackFxId::Egaliseur, AffichageRackFx::Visible);
+            app
+        };
+        let Ok((app_c, _)) = compter_images(fabrique_clair, 1360, 820, 1.0, 0.05, 60.0, &[]) else {
+            return;
+        };
+        assert!(
+            !app_c.geo_transport.volume_rotatif
+                && app_c.geo_transport.barre_volume.l >= 80.0
+                && app_c.geo_transport.forme_onde.l >= 200.0,
+            "les commandes Chrome & Or (piste TRACK POSITION, cartouche VOLUME horizontal) doivent être valides"
+        );
     }
 }

@@ -275,7 +275,7 @@ pub fn peindre_fond_jaquette_full_theme(
         );
         // Voile chromatique léger pour laisser la jaquette bien nette et reconnaissable tout en protégeant la lisibilité
         let alpha_voile = match (theme.mode, theme.style) {
-            (ModeTheme::Sombre, StyleTheme::Hifi) => 0.24,
+            (ModeTheme::Sombre, StyleTheme::Hifi | StyleTheme::GoldenHifi) => 0.24,
             (ModeTheme::Sombre, StyleTheme::Papier) => 0.30,
             (ModeTheme::Sombre, StyleTheme::Kinetik) => 0.30,
             (ModeTheme::Sombre, StyleTheme::Nothing) => 0.26,

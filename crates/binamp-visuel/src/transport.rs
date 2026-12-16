@@ -137,6 +137,8 @@ pub struct GeometrieTransport {
     pub repetition: Zone,
     pub muet: Zone,
     pub barre_volume: Zone,
+    /// Contrôle de volume vertical secondaire synchronisé (ex. fader droit du thème Golden Hi-Fi).
+    pub barre_volume_secondaire: Zone,
     pub barre_balance: Zone,
     /// Vrai lorsque le contrôle de volume est un potentiomètre rotatif (glisser vertical).
     pub volume_rotatif: bool,
@@ -210,6 +212,14 @@ pub fn peindre_transport(
         if let Some(sprites) = sprites_hifi {
             return peindre_transport_marantz(
                 toile, img, rep, theme, z, d, disque, forme, trame, &disp, sprites, survol, densite,
+            );
+        }
+    }
+    if disp.mode == DispositionTransport::GoldenHifi || theme.style == StyleTheme::GoldenHifi {
+        if let Some(sprites_g) = sprites_hifi.and_then(|s| s.golden.as_ref()) {
+            return crate::golden_hifi::peindre_transport_golden_hifi(
+                toile, img, rep, ecran_mat, theme, z, d, disque, forme, trame, sprites_g, survol,
+                densite,
             );
         }
     }
