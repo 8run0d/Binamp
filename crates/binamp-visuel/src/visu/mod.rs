@@ -33,7 +33,11 @@ pub use palette::{CouleursVisu, PaletteVisu};
 pub use spectro::SpectrogrammeGpu;
 
 use crate::dessin::{cadre, cadre_arrondi, rect_arrondi, texte, texte_droite, Zone};
-use crate::metal::{finaliser_cadre_tele_uhd, preparer_cadre_tele_uhd};
+use crate::hifi_pbr::JeuSpritesHifi;
+use crate::metal::{
+    finaliser_cadre_tele_uhd, finaliser_cadre_visu_golden_hifi, preparer_cadre_tele_uhd,
+    preparer_cadre_visu_golden_hifi,
+};
 use crate::theme::{DispositionVisu, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp};
 use binamp_audio::TrameAnalyse;
 use serde::{Deserialize, Serialize};
@@ -541,6 +545,7 @@ pub fn peindre_module_visu(
     plein_ecran: bool,
     survole: bool,
     densite: f32,
+    sprites_hifi: Option<&JeuSpritesHifi>,
 ) -> GeometrieVisu {
     let mut geo = GeometrieVisu::default();
     if z.l < 32.0 || z.h < 32.0 {
@@ -549,9 +554,13 @@ pub fn peindre_module_visu(
 
     let theme_eff = theme.pour_module(ModuleSkin::Visualisation);
     let theme = &theme_eff;
-    let est_tele_uhd = !plein_ecran && theme.disposition_visu() == DispositionVisu::TeleUhd;
+    let disp_visu = theme.disposition_visu();
+    let est_tele_uhd = !plein_ecran && disp_visu == DispositionVisu::TeleUhd;
+    let est_golden = !plein_ecran && disp_visu == DispositionVisu::GoldenHifi;
     let z_ecran = if plein_ecran {
         z
+    } else if est_golden {
+        preparer_cadre_visu_golden_hifi(img, rep, theme, z, sprites_hifi)
     } else if est_tele_uhd {
         preparer_cadre_tele_uhd(img, rep, theme, z)
     } else if theme.style == StyleTheme::Papier {
@@ -561,7 +570,7 @@ pub fn peindre_module_visu(
     };
     geo.zone_ecran = z_ecran;
 
-    let rayon_coins = if plein_ecran || est_tele_uhd {
+    let rayon_coins = if plein_ecran || est_tele_uhd || est_golden {
         0.0
     } else {
         theme.rayon_boite(z_ecran.l, z_ecran.h, 16.0)
@@ -574,7 +583,7 @@ pub fn peindre_module_visu(
         theme,
         z_ecran,
         rayon_coins,
-        !plein_ecran && !est_tele_uhd,
+        !plein_ecran && !est_tele_uhd && !est_golden,
         mode,
         palette,
         couleurs_perso,
@@ -600,7 +609,9 @@ pub fn peindre_module_visu(
         );
     }
 
-    if est_tele_uhd {
+    if est_golden {
+        finaliser_cadre_visu_golden_hifi(img, rep, theme, z_ecran);
+    } else if est_tele_uhd {
         finaliser_cadre_tele_uhd(img, rep, theme, z_ecran);
     }
 

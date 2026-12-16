@@ -36,6 +36,13 @@ pub fn peindre_corps_tonalite(
     }
     let theme_eff = theme.pour_module(ModuleSkin::Tonalite);
     let theme = &theme_eff;
+    if theme.disposition_tonalite() == DispositionTonalite::GoldenHifi {
+        if let Some(sprites_g) = sprites_hifi.and_then(|s| s.golden.as_ref()) {
+            return crate::golden_hifi::peindre_tonalite_golden_hifi(
+                toile, img, rep, theme, z, trame, survol, densite, sprites_g,
+            );
+        }
+    }
     if theme.disposition_tonalite() == DispositionTonalite::Rack500 {
         if let Some(sprites) = sprites_hifi {
             return peindre_tonalite_rack500(toile, img, rep, theme, z, trame, survol, densite, sprites);

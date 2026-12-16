@@ -14,14 +14,17 @@ use crate::dessin::{
     texte_centre as dessin_texte_centre, texte_droite as dessin_texte_droite, tronquer, Zone,
 };
 use crate::disque::{peindre_disque_complet, EtatDisque};
+use crate::effets::{valeur_norm_effet, CurseurEffetActif, GeometrieEffets};
 use crate::eq::GeometrieEq;
 use crate::hifi_pbr::{peindre_sprite_teinte, SourceJaquette};
 use crate::theme::{melanger, BudgetGraphique, ModeTheme, ThemeBinamp};
+use crate::tonalite::GeometrieTonalite;
 use crate::transport::{DonneesTransport, GeometrieLegere, GeometrieTransport};
 use crate::visu::ModeFormeOnde;
 use binamp_audio::{
-    courbe_reponse_eq, EtatLecture, FormeOndePiste, ModeBandesEq, ReglageEq, TrameAnalyse,
-    NB_BANDES, NB_POINTS_OSCILLO,
+    courbe_compresseur, courbe_reponse_eq, EtatLecture, FormeOndePiste, ModeBandesEq,
+    PresetCompresseur, ReglageCompresseur, ReglageEffets, ReglageEq, TrameAnalyse, NB_BANDES,
+    NB_POINTS_OSCILLO, NOTES_FR, NOTES_INTL,
 };
 use binamp_biblio::{formater_duree, ModeRepetition};
 use glam::Mat4;
@@ -2585,5 +2588,1675 @@ pub fn peindre_barre_legere_golden_hifi(
 
     // Garde l'usage propre si besoin
     let _ = (BudgetGraphique::Equilibre, cadre);
+    geo
+}
+
+// =================================================================================================
+// 7. PRIMITIVES COMMUNES DES RACKS FX GOLDEN HI-FI (FAÇADE, POTARDS, BOÎTIERS ENCASTRÉS)
+// =================================================================================================
+
+/// Peint la façade métallique d'un rack FX Golden Hi-Fi (`plaque_champagne`, aile gauche cannelée
+/// discrète sur les racks larges, double chanfrein doré) et retourne la zone intérieure utile.
+fn peindre_facade_rack_golden(
+    img: &mut Image,
+    rep: u32,
+    clair: bool,
+    z: Zone,
+    sprites: &JeuSpritesGoldenHifi,
+    avec_aile: bool,
+) -> Zone {
+    peindre_tex(img, rep, sprites.plaque_champagne, z);
+
+    let w_aile = if avec_aile && z.l >= 280.0 {
+        (z.l * 0.036).clamp(11.0, 18.0).round()
+    } else {
+        0.0
+    };
+    if w_aile > 0.0 {
+        let z_aile = Zone::new(z.x + 1.5, z.y + 1.5, w_aile, (z.h - 3.0).max(2.0));
+        peindre_tex(img, rep, sprites.aile_cannelee, z_aile);
+        ligne(
+            img,
+            rep,
+            z_aile.droite(),
+            z.y + 3.0,
+            z_aile.droite(),
+            z.bas() - 3.0,
+            if clair {
+                Couleur([146, 114, 52, 220])
+            } else {
+                Couleur([82, 62, 32, 220])
+            },
+            1.2,
+        );
+        ligne(
+            img,
+            rep,
+            z_aile.droite() + 1.2,
+            z.y + 3.0,
+            z_aile.droite() + 1.2,
+            z.bas() - 3.0,
+            Couleur([255, 244, 210, if clair { 150 } else { 115 }]),
+            0.9,
+        );
+    }
+
+    // Double filet doré périphérique (biseau externe brillant + filet gravé interne)
+    let c_or_ext = if clair {
+        Couleur([184, 146, 72, 240])
+    } else {
+        Couleur([240, 216, 162, 232])
+    };
+    let c_or_int = if clair {
+        Couleur([255, 248, 228, 165])
+    } else {
+        Couleur([126, 98, 52, 185])
+    };
+    cadre_arrondi(img, rep, z, Couleur::TRANSPARENT, c_or_ext, 1.6, 5.0);
+    cadre_arrondi(img, rep, z.retrait(2.3), Couleur::TRANSPARENT, c_or_int, 0.85, 3.6);
+
+    let x_deb = z.x + w_aile + 8.0;
+    Zone::new(
+        x_deb,
+        z.y + 6.0,
+        (z.droite() - 8.0 - x_deb).max(80.0),
+        (z.h - 12.0).max(40.0),
+    )
+}
+
+/// Peint un boîtier écran noir encastré biseauté or (pour VU-mètre, courbe DYN, goniomètre, tonalité).
+fn peindre_boitier_ecran_golden(
+    img: &mut Image,
+    rep: u32,
+    clair: bool,
+    z: Zone,
+    avec_bloc_brosse: Option<&JeuSpritesGoldenHifi>,
+    rayon: f32,
+) {
+    if z.l < 8.0 || z.h < 8.0 {
+        return;
+    }
+    // Chanfrein d'encastrement creusé dans le métal
+    rect_arrondi(
+        img,
+        rep,
+        Zone::new(z.x - 1.2, z.y - 1.2, z.l + 2.4, z.h + 2.4),
+        Couleur([18, 14, 8, if clair { 110 } else { 190 }]),
+        rayon + 1.2,
+    );
+    if let Some(sp) = avec_bloc_brosse {
+        peindre_tex(img, rep, sp.bloc_noir_brosse, z);
+        cadre_arrondi(
+            img,
+            rep,
+            z,
+            Couleur::TRANSPARENT,
+            if clair {
+                Couleur([178, 142, 74, 240])
+            } else {
+                Couleur([218, 184, 114, 235])
+            },
+            1.4,
+            rayon,
+        );
+    } else {
+        cadre_arrondi(
+            img,
+            rep,
+            z,
+            Couleur([7, 9, 13, 255]),
+            if clair {
+                Couleur([178, 142, 74, 240])
+            } else {
+                Couleur([218, 184, 114, 235])
+            },
+            1.4,
+            rayon,
+        );
+    }
+    // Fin filet intérieur lumineux
+    cadre_arrondi(
+        img,
+        rep,
+        z.retrait(1.8),
+        Couleur::TRANSPARENT,
+        Couleur([255, 238, 192, 42]),
+        0.75,
+        (rayon - 1.0).max(0.8),
+    );
+}
+
+/// Peint un séparateur gravé vertical doré sur la façade champagne/chrome.
+fn peindre_separateur_grave_v(img: &mut Image, rep: u32, x: f32, y0: f32, y1: f32, clair: bool) {
+    if y1 <= y0 + 6.0 {
+        return;
+    }
+    ligne(
+        img,
+        rep,
+        x,
+        y0,
+        x,
+        y1,
+        if clair {
+            Couleur([112, 92, 54, 125])
+        } else {
+            Couleur([68, 52, 26, 150])
+        },
+        1.0,
+    );
+    ligne(
+        img,
+        rep,
+        x + 1.1,
+        y0,
+        x + 1.1,
+        y1,
+        Couleur([255, 246, 218, if clair { 140 } else { 95 }]),
+        0.85,
+    );
+}
+
+/// Peint un potentiomètre Golden Hi-Fi (`gros_knob_or` ou `petit_knob_molete`) avec anneau LED
+/// segmenté ambre/or, repère gravé net, étiquette supérieure et valeur chiffrée gravée dessous.
+#[allow(clippy::too_many_arguments)]
+fn peindre_potard_golden(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    sprites: &JeuSpritesGoldenHifi,
+    z: Zone,
+    nom: &str,
+    valeur: &str,
+    norm: f32,
+    neutre: Option<f32>,
+    grand: bool,
+    actif: bool,
+    survol: bool,
+    densite: f32,
+) {
+    if z.l < 26.0 || z.h < 34.0 {
+        return;
+    }
+    let clair = theme.mode == ModeTheme::Clair;
+    let h_lbl = if z.h < 62.0 { 9.5 } else { 10.5 };
+    let h_val = if z.h < 62.0 { 9.5 } else { 10.5 };
+    let h_zone = (z.h - h_lbl - h_val - 4.0).max(14.0);
+    let serre = h_zone < 42.0;
+    let r_max = (z.l * 0.44).min(h_zone * if serre { 0.42 } else { 0.47 });
+    let r_ext = r_max.clamp(10.0, if grand { 32.0 } else { 21.0 });
+    let ep_anneau = if grand {
+        (r_ext * 0.21).clamp(3.2, 6.0)
+    } else {
+        (r_ext * 0.20).clamp(2.2, 4.0)
+    };
+    let r_int = (r_ext - ep_anneau).max(6.5);
+    let r_knob = (r_int - 1.2).max(6.0);
+
+    let cx = z.x + z.l * 0.5;
+    let cy = z.y + z.h * 0.5;
+    let marge_txt = if serre { 1.0 } else { 2.4 };
+    let y_lbl = (cy - r_ext - h_lbl - marge_txt).max(z.y);
+    let y_val = (cy + r_ext + marge_txt).min(z.bas() - h_val);
+
+    // Puits sombre circulaire biseauté derrière l'anneau LED
+    img.disque(
+        Disque::plein(
+            [cx, cy],
+            r_ext + 1.8,
+            Couleur([24, 18, 10, if clair { 155 } else { 195 }]),
+            rep,
+        ),
+        Melange::Normal,
+    );
+    if survol {
+        img.disque(
+            Disque::plein([cx, cy], r_ext + 3.4, theme.accent.alpha(0.32), rep),
+            Melange::Normal,
+        );
+    }
+
+    // Anneau segmenté lumineux 270° (20 segments sur gros knob, 15 sur petit)
+    let nb_seg = if grand { 20usize } else { 15usize };
+    let a_min = 135.0_f32.to_radians();
+    let a_span = 270.0_f32.to_radians();
+    let n_norm = norm.clamp(0.0, 1.0);
+    let (t_lo, t_hi) = match neutre {
+        Some(n0) => (n0.min(n_norm), n0.max(n_norm)),
+        None => (0.0, n_norm),
+    };
+    let c_led_on = melanger(Couleur([255, 224, 134, 255]), theme.accent, 0.45);
+    let c_led_off = Couleur([76, 62, 42, 135]);
+    let ep_seg = if grand { 2.1 } else { 1.5 };
+
+    for i in 0..nb_seg {
+        let t = i as f32 / (nb_seg - 1) as f32;
+        let ang = a_min + t * a_span;
+        let (sa, ca) = ang.sin_cos();
+        let x0 = cx + ca * r_int;
+        let y0 = cy + sa * r_int;
+        let x1 = cx + ca * r_ext;
+        let y1 = cy + sa * r_ext;
+        let allume = actif
+            && if neutre.is_some() {
+                t >= t_lo - 0.025 && t <= t_hi + 0.025 && (t_hi - t_lo) > 0.015
+            } else {
+                t <= n_norm + 0.015 && n_norm > 0.01
+            };
+        if allume {
+            if theme.glow_accent > 0.1 {
+                ligne(
+                    img,
+                    rep,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    theme.accent.alpha(0.28 * theme.glow_accent),
+                    ep_seg + 2.2,
+                );
+            }
+            ligne(img, rep, x0, y0, x1, y1, c_led_on, ep_seg);
+        } else {
+            ligne(img, rep, x0, y0, x1, y1, c_led_off, ep_seg * 0.8);
+        }
+    }
+
+    // Sprite PBR du potentiomètre doré
+    let tex = if grand {
+        sprites.gros_knob_or
+    } else {
+        sprites.petit_knob_molete
+    };
+    let z_k = Zone::new(cx - r_knob, cy - r_knob, r_knob * 2.0, r_knob * 2.0);
+    peindre_tex(img, rep, tex, z_k);
+
+    // Repère angulaire gravé net sur la face du knob
+    let ang_v = a_min + n_norm * a_span;
+    let (sa, ca) = ang_v.sin_cos();
+    let r_deb = r_knob * 0.22;
+    let r_fin = r_knob * 0.70;
+    let c_rep = if survol {
+        Couleur([255, 236, 174, 255])
+    } else {
+        Couleur([26, 18, 10, 240])
+    };
+    ligne(
+        img,
+        rep,
+        cx + ca * r_deb,
+        cy + sa * r_deb,
+        cx + ca * r_fin,
+        cy + sa * r_fin,
+        Couleur([255, 248, 224, 95]),
+        if grand { 2.8 } else { 2.2 },
+    );
+    ligne(
+        img,
+        rep,
+        cx + ca * r_deb,
+        cy + sa * r_deb,
+        cx + ca * r_fin,
+        cy + sa * r_fin,
+        c_rep,
+        if grand { 2.0 } else { 1.5 },
+    );
+
+    // Étiquette supérieure et valeur inférieure gravées sur la plaque
+    let c_encre = if clair {
+        Couleur([20, 26, 38, 245])
+    } else {
+        Couleur([36, 26, 12, 245])
+    };
+    let c_encre_val = if survol {
+        if clair {
+            Couleur([146, 94, 18, 255])
+        } else {
+            Couleur([18, 12, 4, 255])
+        }
+    } else if actif {
+        c_encre
+    } else {
+        c_encre.alpha(0.65)
+    };
+    texte_centre(
+        toile,
+        img,
+        rep,
+        nom,
+        Zone::new(z.x - 4.0, y_lbl, z.l + 8.0, h_lbl),
+        if z.l >= 56.0 { 7.5 } else { 6.6 },
+        &theme.police_mono,
+        if actif { c_encre } else { c_encre.alpha(0.68) },
+        densite,
+    );
+    texte_centre(
+        toile,
+        img,
+        rep,
+        valeur,
+        Zone::new(z.x - 4.0, y_val, z.l + 8.0, h_val),
+        if z.l >= 56.0 { 7.2 } else { 6.5 },
+        &theme.police_mono,
+        c_encre_val,
+        densite,
+    );
+}
+
+// =================================================================================================
+// 8. COMPRESSEUR GOLDEN HI-FI (FAÇADE OR CHAMPAGNE / CHROME, VU-MÈTRE AMBRE & COURBE DYN)
+// =================================================================================================
+
+/// Peint le VU-mètre analogique de réduction de gain Golden Hi-Fi :
+/// boîtier noir biseauté or, cadran rétroéclairé ambre/champagne chaud, graduations et aiguille fine.
+#[allow(clippy::too_many_arguments)]
+fn peindre_vu_metre_golden(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    sprites: &JeuSpritesGoldenHifi,
+    z: Zone,
+    reduction_gain_db: f32,
+    actif: bool,
+    densite: f32,
+) {
+    let clair = theme.mode == ModeTheme::Clair;
+    peindre_boitier_ecran_golden(img, rep, clair, z, None, 4.0);
+    let ri = z.retrait(3.5);
+    if ri.l < 36.0 || ri.h < 22.0 {
+        return;
+    }
+
+    // Cadran rétroéclairé ambre/champagne chaud lorsque actif, bronze sombre sinon
+    let c_cadran = if actif {
+        Couleur([244, 214, 148, 255])
+    } else {
+        Couleur([46, 38, 26, 255])
+    };
+    let c_cadran_bord = if actif {
+        Couleur([188, 142, 66, 255])
+    } else {
+        Couleur([28, 22, 16, 255])
+    };
+    cadre_arrondi(img, rep, ri, c_cadran, c_cadran_bord, 1.0, 2.5);
+    if actif {
+        // Douce lueur de rétroéclairage tungstène au centre haut du cadran
+        img.disque(
+            Disque::plein(
+                [ri.x + ri.l * 0.5, ri.y + ri.h * 0.25],
+                ri.l.max(ri.h) * 0.58,
+                Couleur([255, 246, 210, 120]),
+                rep,
+            )
+            .degrade(
+                Couleur([255, 246, 210, 130]),
+                Couleur::TRANSPARENT,
+                [0.0, 0.0],
+                1.6,
+            ),
+            Melange::Normal,
+        );
+    }
+
+    let c_encre = if actif {
+        Couleur([38, 26, 12, 240])
+    } else {
+        Couleur([170, 152, 120, 180])
+    };
+    let c_corail = Couleur([210, 56, 42, 255]);
+
+    // Pivot centré en bas + arc gradué (-20 dB à gauche → 0 dB à droite)
+    let cx = ri.x + ri.l * 0.5;
+    let y_pied_bande = ri.bas() - 10.0;
+    let h_cadran_utile = (y_pied_bande - ri.y - 2.0).max(16.0);
+    let pivot_y = y_pied_bande + h_cadran_utile * 0.42;
+    let r_arc = (h_cadran_utile * 1.10).min(ri.l * 0.54);
+    let a_gauche = -126.0_f32.to_radians();
+    let a_droite = -54.0_f32.to_radians();
+
+    for s in 0..16 {
+        let f0 = s as f32 / 16.0;
+        let f1 = (s + 1) as f32 / 16.0;
+        let a0 = a_gauche + f0 * (a_droite - a_gauche);
+        let a1 = a_gauche + f1 * (a_droite - a_gauche);
+        let c = if f0 < 0.36 { c_corail } else { c_encre };
+        ligne(
+            img,
+            rep,
+            cx + r_arc * a0.cos(),
+            pivot_y + r_arc * a0.sin(),
+            cx + r_arc * a1.cos(),
+            pivot_y + r_arc * a1.sin(),
+            c,
+            1.4,
+        );
+    }
+
+    // Graduations (-20, -10, -5, 0)
+    for &(db, frac) in &[("-20", 0.0_f32), ("-10", 0.5), ("-5", 0.75), ("0", 1.0)] {
+        let a = a_gauche + frac * (a_droite - a_gauche);
+        let c_t = if frac < 0.4 { c_corail } else { c_encre };
+        ligne(
+            img,
+            rep,
+            cx + (r_arc - 2.8) * a.cos(),
+            pivot_y + (r_arc - 2.8) * a.sin(),
+            cx + (r_arc + 2.4) * a.cos(),
+            pivot_y + (r_arc + 2.4) * a.sin(),
+            c_t,
+            1.1,
+        );
+        if ri.l >= 96.0 && ri.h >= 46.0 {
+            let r_txt = (r_arc - 10.5).max(8.0);
+            let tx = cx + r_txt * a.cos() - 7.0;
+            let ty = (pivot_y + r_txt * a.sin() + 2.0).min(y_pied_bande - 2.0);
+            texte(
+                toile,
+                img,
+                rep,
+                db,
+                tx,
+                ty,
+                6.3,
+                &theme.police_mono,
+                c_t,
+                densite,
+            );
+        }
+    }
+
+    // Aiguille fine réactive strictement bornée à l'intérieur du cadran + ombre portée
+    let gr = if actif { reduction_gain_db.abs().clamp(0.0, 20.0) } else { 0.0 };
+    let frac_aig = 1.0 - (gr / 20.0);
+    let ang = a_gauche + frac_aig * (a_droite - a_gauche);
+    let r_tip = (r_arc + 1.8).min((pivot_y - (ri.y + 3.0)) / (-ang.sin()).max(0.25));
+    let r_base_bord = (pivot_y - (ri.bas() - 2.5)) / (-ang.sin()).max(0.25);
+    let r_base = r_base_bord.max(r_arc * 0.22).min(r_tip - 4.0);
+    let p0 = [cx + r_base * ang.cos(), pivot_y + r_base * ang.sin()];
+    let p1 = [cx + r_tip * ang.cos(), pivot_y + r_tip * ang.sin()];
+    ligne(
+        img,
+        rep,
+        p0[0] + 1.1,
+        p0[1] + 1.2,
+        p1[0] + 1.1,
+        p1[1] + 1.2,
+        Couleur([38, 24, 10, 68]),
+        2.0,
+    );
+    ligne(
+        img,
+        rep,
+        p0[0],
+        p0[1],
+        p1[0],
+        p1[1],
+        if actif {
+            Couleur([24, 16, 8, 250])
+        } else {
+            Couleur([198, 168, 110, 210])
+        },
+        1.55,
+    );
+    // Petit cabochon de pivot discret en pied centré du cadran
+    img.disque(
+        Disque::plein([cx, ri.bas() - 1.5], 3.2, Couleur([34, 24, 12, 220]), rep),
+        Melange::Normal,
+    );
+
+    // Libellé GR en pied de cadran
+    let y_pied = ri.bas() - 2.0;
+    texte(
+        toile,
+        img,
+        rep,
+        "VU · GR",
+        ri.x + 3.0,
+        y_pied,
+        6.6,
+        &theme.police_mono,
+        c_encre,
+        densite,
+    );
+    let val_gr = if gr >= 0.1 {
+        format!("-{gr:.1}dB")
+    } else {
+        "0.0dB".to_string()
+    };
+    texte_droite(
+        toile,
+        img,
+        rep,
+        &val_gr,
+        ri.droite() - 3.0,
+        y_pied,
+        6.8,
+        &theme.police_mono,
+        if gr > 3.0 { c_corail } else { c_encre },
+        densite,
+    );
+
+    // Voile de vitre très léger sur le cadran
+    peindre_sprite_teinte(img, rep, sprites.verre_ecran, ri, Couleur([255, 255, 255, 110]));
+}
+
+/// Peint le mini-écran noir biseauté or de courbe de transfert du Compresseur Golden Hi-Fi.
+#[allow(clippy::too_many_arguments)]
+fn peindre_courbe_golden(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    sprites: &JeuSpritesGoldenHifi,
+    z: Zone,
+    comp: &ReglageCompresseur,
+    actif: bool,
+    densite: f32,
+) {
+    let clair = theme.mode == ModeTheme::Clair;
+    peindre_boitier_ecran_golden(img, rep, clair, z, None, 4.0);
+    let ri = z.retrait(4.5);
+    if ri.l < 28.0 || ri.h < 20.0 {
+        return;
+    }
+
+    // Grille 4×4 bronze très discrète
+    let c_grille = Couleur([58, 48, 30, 145]);
+    for i in 1..4 {
+        let f = i as f32 / 4.0;
+        let gx = ri.x + ri.l * f;
+        let gy = ri.y + ri.h * f;
+        ligne(img, rep, gx, ri.y, gx, ri.bas(), c_grille, 0.85);
+        ligne(img, rep, ri.x, gy, ri.droite(), gy, c_grille, 0.85);
+    }
+
+    // Diagonale de référence 1:1
+    ligne(
+        img,
+        rep,
+        ri.x,
+        ri.bas(),
+        ri.droite(),
+        ri.y,
+        Couleur([116, 98, 66, 155]),
+        0.9,
+    );
+
+    let c_courbe = if actif {
+        melanger(Couleur([255, 206, 92, 255]), theme.accent, 0.35)
+    } else {
+        Couleur([132, 122, 102, 185])
+    };
+
+    // Repère vertical du seuil
+    let f_seuil = ((comp.seuil_db + 48.0) / 48.0).clamp(0.0, 1.0);
+    let x_seuil = ri.x + ri.l * f_seuil;
+    ligne(img, rep, x_seuil, ri.y, x_seuil, ri.bas(), c_courbe.alpha(0.35), 1.0);
+
+    // Courbe entrée → sortie (-48..0 dB)
+    const N: usize = 24;
+    let mut prev: Option<(f32, f32)> = None;
+    for i in 0..=N {
+        let fx = i as f32 / N as f32;
+        let in_db = -48.0 + fx * 48.0;
+        let out_db = courbe_compresseur(comp, in_db).clamp(-48.0, 0.0);
+        let fy = ((out_db + 48.0) / 48.0).clamp(0.0, 1.0);
+        let px = ri.x + ri.l * fx;
+        let py = ri.bas() - ri.h * fy;
+        if let Some((lx, ly)) = prev {
+            if actif && theme.glow_accent > 0.1 {
+                ligne(img, rep, lx, ly, px, py, c_courbe.alpha(0.26), 3.6);
+            }
+            ligne(img, rep, lx, ly, px, py, c_courbe, 1.8);
+        }
+        prev = Some((px, py));
+    }
+
+    // Point brillant sur le seuil
+    let out_seuil = courbe_compresseur(comp, comp.seuil_db).clamp(-48.0, 0.0);
+    let y_seuil = ri.bas() - ri.h * ((out_seuil + 48.0) / 48.0).clamp(0.0, 1.0);
+    if actif {
+        img.disque(
+            Disque::plein([x_seuil, y_seuil], 5.0, c_courbe.alpha(0.28), rep),
+            Melange::Normal,
+        );
+    }
+    img.disque(Disque::plein([x_seuil, y_seuil], 2.5, Couleur([255, 242, 196, 255]), rep), Melange::Normal);
+
+    texte(
+        toile,
+        img,
+        rep,
+        "DYN",
+        ri.x + 2.0,
+        ri.y + 7.5,
+        6.5,
+        &theme.police_mono,
+        Couleur([216, 184, 118, 220]),
+        densite,
+    );
+    peindre_sprite_teinte(img, rep, sprites.verre_ecran, z.retrait(1.5), Couleur([255, 255, 255, 130]));
+}
+
+/// Peint le rack Compresseur du thème **Golden Hi-Fi** :
+/// façade or champagne / chrome à double filet doré et aile cannelée, 6 touches presets dorées,
+/// 2 gros knobs `gros_knob_or` (SEUIL, GAIN), 4 petits knobs `petit_knob_molete` (ATTAQ., RELÂCH.,
+/// KNEE, MIX), colonne de poussoirs métalliques dorés RATIO (20/12/8/4), VU-mètre GR ambre chaud
+/// et courbe de transfert encastrés.
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_compresseur_golden_hifi(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    effets: &ReglageEffets,
+    reduction_gain_db: f32,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    geo: &mut GeometrieEffets,
+    sprites: &JeuSpritesGoldenHifi,
+) {
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+    let ri = peindre_facade_rack_golden(img, rep, clair, z, sprites, true);
+    let c = &effets.compresseur;
+    let actif = c.actif;
+
+    let c_grave = if clair {
+        Couleur([22, 28, 40, 245])
+    } else {
+        Couleur([38, 28, 14, 245])
+    };
+
+    // 1. Rangée supérieure des 6 préréglages en touches métalliques dorées biseautées
+    let h_pre = 18.0;
+    let gap_p = 3.5;
+    let nb_p = PresetCompresseur::TOUS.len();
+    let bw_p = ((ri.l - (nb_p as f32 - 1.0) * gap_p) / nb_p as f32).max(24.0);
+    for (i, preset) in PresetCompresseur::TOUS.into_iter().enumerate() {
+        let zp = Zone::new(ri.x + i as f32 * (bw_p + gap_p), ri.y, bw_p, h_pre);
+        geo.comp_presets[i] = (zp, preset);
+        let sel = c.preset == Some(preset);
+        let lbl = if bw_p < 46.0 {
+            match preset {
+                PresetCompresseur::Neutre => "NEUT.",
+                PresetCompresseur::Limiteur => "LIM.",
+                autre => autre.etiquette(),
+            }
+        } else {
+            preset.etiquette()
+        };
+        peindre_touche_metallique(img, rep, zp, clair, sel, sur(zp), theme.accent, 3.0);
+        let z_txt = if sel {
+            Zone::new(zp.x, zp.y - 1.0, zp.l, zp.h - 2.0)
+        } else {
+            zp
+        };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            lbl,
+            z_txt,
+            if bw_p >= 56.0 { 7.4 } else { 6.6 },
+            &theme.police_mono,
+            c_grave,
+            densite,
+        );
+    }
+
+    // 2. Corps adaptatif Portrait ou Paysage
+    let y_corps_brut = ri.y + h_pre + 6.0;
+    let h_corps_brut = (ri.bas() - y_corps_brut).max(46.0);
+    let mode_portrait = (ri.h > ri.l * 0.92 || ri.l < 330.0) && h_corps_brut >= 176.0;
+
+    let (z_seuil, z_gain, petits_zones, z_ratio, z_vu, z_courbe, sep_x1, sep_x2) = if mode_portrait {
+        let h_tot = h_corps_brut.min(350.0);
+        let y0 = y_corps_brut + (h_corps_brut - h_tot) * 0.5;
+        let h_mes = (h_tot * 0.30).clamp(54.0, 92.0);
+        let w_vu = ((ri.l - 6.0) * 0.54).floor();
+        let w_cb = (ri.l - 6.0 - w_vu).max(52.0);
+        let z_vu = Zone::new(ri.x, y0, w_vu, h_mes);
+        let z_courbe = Some(Zone::new(z_vu.droite() + 6.0, y0, w_cb, h_mes));
+
+        let y1 = z_vu.bas() + 8.0;
+        let h_gros = ((h_tot - h_mes - 16.0) * 0.44).clamp(64.0, 98.0);
+        let w_demi = ((ri.l - 8.0) * 0.5).floor();
+        let z_seuil = Zone::new(ri.x, y1, w_demi, h_gros);
+        let z_gain = Zone::new(ri.x + w_demi + 8.0, y1, w_demi, h_gros);
+
+        let y2 = z_seuil.bas() + 6.0;
+        let h_bas = (y0 + h_tot - y2).clamp(72.0, 126.0);
+        let w_rat = (ri.l * 0.24).clamp(44.0, 66.0);
+        let w_p_tot = (ri.l - w_rat - 8.0).max(80.0);
+        let w_col = ((w_p_tot - 4.0) * 0.5).floor();
+        let h_demi_p = ((h_bas - 4.0) * 0.5).max(34.0);
+        let p_zones = [
+            Zone::new(ri.x, y2, w_col, h_demi_p),
+            Zone::new(ri.x, y2 + h_demi_p + 4.0, w_col, h_demi_p),
+            Zone::new(ri.x + w_col + 4.0, y2, w_col, h_demi_p),
+            Zone::new(ri.x + w_col + 4.0, y2 + h_demi_p + 4.0, w_col, h_demi_p),
+        ];
+        let z_ratio = Zone::new(ri.droite() - w_rat, y2, w_rat, h_bas.min(118.0));
+        (z_seuil, z_gain, p_zones, z_ratio, z_vu, z_courbe, None, None)
+    } else {
+        let h_corps = h_corps_brut.min(188.0);
+        let y_corps = y_corps_brut + (h_corps_brut - h_corps) * 0.5;
+        let compact = ri.l < 420.0;
+
+        let w_mes = (ri.l * if compact { 0.27 } else { 0.30 }).clamp(88.0, 260.0);
+        let w_ratio = (ri.l * 0.10).clamp(42.0, 74.0);
+        let w_rest = (ri.l - w_mes - w_ratio - 26.0).max(120.0);
+        let w_gros = (w_rest * 0.27).clamp(44.0, 128.0);
+        let w_col_petit = ((w_rest - 2.0 * w_gros - 14.0) * 0.5).clamp(34.0, 102.0);
+        let w_gauche_tot = 2.0 * w_gros + 2.0 * w_col_petit + w_ratio + 26.0;
+        let espace_libre = (ri.l - w_mes - w_gauche_tot).max(0.0);
+        let pad_g = (espace_libre * 0.28).round();
+
+        let x_seuil = ri.x + pad_g;
+        let x_gain = x_seuil + w_gros + 4.0;
+        let sep1 = x_gain + w_gros + 5.0;
+        let x_col1 = sep1 + 6.0;
+        let x_col2 = x_col1 + w_col_petit + 4.0;
+        let x_ratio = (x_col2 + w_col_petit + 7.0).min(ri.droite() - w_mes - w_ratio - 9.0);
+        let sep2 = ri.droite() - w_mes - 5.0;
+        let x_mes = ri.droite() - w_mes;
+
+        let z_seuil = Zone::new(x_seuil, y_corps, w_gros, h_corps);
+        let z_gain = Zone::new(x_gain, y_corps, w_gros, h_corps);
+        let h_demi = ((h_corps - 3.0) * 0.5).max(34.0);
+        let p_zones = [
+            Zone::new(x_col1, y_corps, w_col_petit, h_demi),
+            Zone::new(x_col1, y_corps + h_demi + 3.0, w_col_petit, h_demi),
+            Zone::new(x_col2, y_corps, w_col_petit, h_demi),
+            Zone::new(x_col2, y_corps + h_demi + 3.0, w_col_petit, h_demi),
+        ];
+        let h_rat = h_corps.min(134.0);
+        let z_ratio = Zone::new(x_ratio, y_corps + (h_corps - h_rat) * 0.5, w_ratio, h_rat);
+
+        let (z_vu, z_courbe) = if h_corps >= 108.0 {
+            let h_vu = ((h_corps - 5.0) * 0.52).clamp(46.0, 88.0).round();
+            let h_cb = (h_corps - h_vu - 5.0).max(40.0);
+            (
+                Zone::new(x_mes, y_corps, w_mes, h_vu),
+                Some(Zone::new(x_mes, y_corps + h_vu + 5.0, w_mes, h_cb)),
+            )
+        } else if w_mes >= 148.0 {
+            let w_v = ((w_mes - 4.0) * 0.55).round();
+            let w_c = (w_mes - 4.0 - w_v).max(46.0);
+            (
+                Zone::new(x_mes, y_corps, w_v, h_corps),
+                Some(Zone::new(x_mes + w_v + 4.0, y_corps, w_c, h_corps)),
+            )
+        } else {
+            (Zone::new(x_mes, y_corps, w_mes, h_corps), None)
+        };
+        (
+            z_seuil,
+            z_gain,
+            p_zones,
+            z_ratio,
+            z_vu,
+            z_courbe,
+            Some((sep1, y_corps + 4.0, y_corps + h_corps - 4.0)),
+            Some((sep2, y_corps + 4.0, y_corps + h_corps - 4.0)),
+        )
+    };
+
+    if let Some((sx, y0, y1)) = sep_x1 {
+        peindre_separateur_grave_v(img, rep, sx, y0, y1, clair);
+    }
+    if let Some((sx, y0, y1)) = sep_x2 {
+        peindre_separateur_grave_v(img, rep, sx, y0, y1, clair);
+    }
+
+    // 3. Gros potentiomètres dorés SEUIL et GAIN
+    peindre_potard_golden(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites,
+        z_seuil,
+        "SEUIL",
+        &format!("{:+.0} dB", c.seuil_db),
+        valeur_norm_effet(effets, CurseurEffetActif::CompSeuil),
+        None,
+        true,
+        actif,
+        sur(z_seuil),
+        densite,
+    );
+    geo.curseurs.push((z_seuil, CurseurEffetActif::CompSeuil));
+
+    peindre_potard_golden(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites,
+        z_gain,
+        "GAIN",
+        &format!("{:+.1} dB", c.gain_db),
+        valeur_norm_effet(effets, CurseurEffetActif::CompGain),
+        Some(12.0 / 36.0),
+        true,
+        actif,
+        sur(z_gain),
+        densite,
+    );
+    geo.curseurs.push((z_gain, CurseurEffetActif::CompGain));
+
+    // 4. Quatre petits potentiomètres moletés dorés (ATTAQ., RELÂCH., KNEE, MIX)
+    let att_txt = if c.attaque_ms < 10.0 {
+        format!("{:.1}ms", c.attaque_ms)
+    } else {
+        format!("{:.0}ms", c.attaque_ms)
+    };
+    let petits: &[(Zone, &str, String, CurseurEffetActif)] = &[
+        (petits_zones[0], "ATTAQ.", att_txt, CurseurEffetActif::CompAttaque),
+        (
+            petits_zones[1],
+            "RELÂCH.",
+            format!("{:.0}ms", c.relachement_ms),
+            CurseurEffetActif::CompRelachement,
+        ),
+        (
+            petits_zones[2],
+            "KNEE",
+            format!("{:.0}dB", c.knee_db),
+            CurseurEffetActif::CompKnee,
+        ),
+        (
+            petits_zones[3],
+            "MIX",
+            format!("{:.0}%", c.mix * 100.0),
+            CurseurEffetActif::CompMix,
+        ),
+    ];
+    for (zk, nom, val, cur) in petits {
+        peindre_potard_golden(
+            toile,
+            img,
+            rep,
+            theme,
+            sprites,
+            *zk,
+            nom,
+            val,
+            valeur_norm_effet(effets, *cur),
+            None,
+            false,
+            actif,
+            sur(*zk),
+            densite,
+        );
+        geo.curseurs.push((*zk, *cur));
+    }
+
+    // 5. Colonne RATIO en poussoirs métalliques dorés biseautés (avec barre LED ambre sur actif)
+    texte_centre(
+        toile,
+        img,
+        rep,
+        "RATIO",
+        Zone::new(z_ratio.x - 4.0, z_ratio.y, z_ratio.l + 8.0, 10.5),
+        7.0,
+        &theme.police_mono,
+        if actif { c_grave } else { c_grave.alpha(0.68) },
+        densite,
+    );
+    let ratios = [20.0_f32, 12.0, 8.0, 4.0];
+    let y_r0 = z_ratio.y + 12.0;
+    let h_r_dispo = (z_ratio.h - 24.0).max(36.0);
+    let h_btn_r = ((h_r_dispo - 9.0) / 4.0).max(8.0);
+    let idx_sel = ratios
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| ((*a - c.ratio).abs()).total_cmp(&((*b - c.ratio).abs())))
+        .map(|(i, _)| i)
+        .unwrap_or(3);
+    for (i, &r_val) in ratios.iter().enumerate() {
+        let yr = y_r0 + i as f32 * (h_btn_r + 3.0);
+        let z_touche = Zone::new(z_ratio.x + 2.0, yr, (z_ratio.l - 4.0).max(20.0), h_btn_r);
+        let enfonce = i == idx_sel && actif;
+        peindre_touche_metallique(
+            img,
+            rep,
+            z_touche,
+            clair,
+            enfonce,
+            sur(z_touche),
+            theme.accent,
+            2.5,
+        );
+        let lbl_r = if r_val >= 19.5 {
+            "20:1".to_string()
+        } else {
+            format!("{:.0}:1", r_val)
+        };
+        let z_tr = if enfonce {
+            Zone::new(z_touche.x, z_touche.y - 1.0, z_touche.l, z_touche.h - 1.5)
+        } else {
+            z_touche
+        };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            &lbl_r,
+            z_tr,
+            6.8,
+            &theme.police_mono,
+            c_grave,
+            densite,
+        );
+    }
+    let ratio_bas = if c.ratio >= 19.5 {
+        "∞:1".to_string()
+    } else {
+        format!("{:.1}:1", c.ratio)
+    };
+    texte_centre(
+        toile,
+        img,
+        rep,
+        &ratio_bas,
+        Zone::new(z_ratio.x - 4.0, z_ratio.bas() - 10.5, z_ratio.l + 8.0, 10.5),
+        6.8,
+        &theme.police_mono,
+        if actif { c_grave } else { c_grave.alpha(0.68) },
+        densite,
+    );
+    geo.curseurs.push((z_ratio, CurseurEffetActif::CompRatio));
+
+    // 6. VU-mètre GR ambre chaud + mini-écran courbe de transfert
+    peindre_vu_metre_golden(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites,
+        z_vu,
+        reduction_gain_db,
+        actif,
+        densite,
+    );
+    if let Some(zc) = z_courbe {
+        peindre_courbe_golden(toile, img, rep, theme, sprites, zc, c, actif, densite);
+    }
+}
+
+// =================================================================================================
+// 9. IMAGERIE STÉRÉO GOLDEN HI-FI (BLOC NOIR BROSSÉ, GONIOMÈTRE DORÉ-MENTHE & 3 KNOBS DORÉS)
+// =================================================================================================
+
+/// Peint le rack Imagerie Stéréo du thème **Golden Hi-Fi** :
+/// façade `plaque_champagne` à double chanfrein doré, bloc encastré `bloc_noir_brosse` portant le
+/// goniomètre Lissajous (trace doré-menthe chaud sur `verre_ecran`) + corrélateur de phase à
+/// segments LED, et 3 potentiomètres dorés (`gros_knob_or` pour LARGEUR, `petit_knob_molete` pour
+/// MONO GRAVES et ESPACE).
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_spatial_golden_hifi(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    effets: &ReglageEffets,
+    trame: Option<&TrameAnalyse>,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    geo: &mut GeometrieEffets,
+    sprites: &JeuSpritesGoldenHifi,
+) {
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+    let ri = peindre_facade_rack_golden(img, rep, clair, z, sprites, true);
+    let sp = &effets.spatial;
+    let actif = sp.actif;
+
+    let portrait = (ri.h > ri.l * 0.92 || ri.l < 290.0) && ri.h >= 145.0;
+    let (z_bloc, z_knobs, sep_x) = if portrait {
+        let h_tot = ri.h.min(310.0);
+        let y0 = ri.y + (ri.h - h_tot) * 0.5;
+        let h_g = (h_tot * 0.50).min(ri.l * 0.72).clamp(74.0, 156.0);
+        let w_g = ri.l.min(h_g * 1.55);
+        let zg = Zone::new(ri.x + (ri.l - w_g) * 0.5, y0, w_g, h_g);
+        let zk = Zone::new(ri.x, zg.bas() + 8.0, ri.l, (y0 + h_tot - zg.bas() - 8.0).max(62.0));
+        (zg, zk, None)
+    } else {
+        let h_eff = ri.h.min(176.0);
+        let y0 = ri.y + (ri.h - h_eff) * 0.5;
+        let w_g = (ri.l * 0.38).clamp(84.0, 194.0);
+        let zg = Zone::new(ri.x, y0, w_g, h_eff);
+        let sx = zg.droite() + 6.0;
+        let x_k = sx + 7.0;
+        let zk = Zone::new(x_k, y0, (ri.droite() - x_k).max(90.0), h_eff);
+        (zg, zk, Some((sx, y0 + 4.0, y0 + h_eff - 4.0)))
+    };
+
+    if let Some((sx, y0, y1)) = sep_x {
+        peindre_separateur_grave_v(img, rep, sx, y0, y1, clair);
+    }
+
+    // 1. Bloc encastré noir anodisé brossé (goniomètre Lissajous + corrélateur LED)
+    peindre_boitier_ecran_golden(img, rep, clair, z_bloc, Some(sprites), 4.5);
+    let in_b = z_bloc.retrait(5.0);
+    let h_corr = 16.0;
+    let z_scope = Zone::new(in_b.x, in_b.y, in_b.l, (in_b.h - h_corr - 5.0).max(30.0));
+    let z_corr = Zone::new(in_b.x, z_scope.bas() + 5.0, in_b.l, h_corr);
+
+    // Vitre noire du goniomètre
+    cadre_arrondi(
+        img,
+        rep,
+        z_scope,
+        Couleur([5, 7, 10, 255]),
+        Couleur([148, 122, 72, 185]),
+        1.0,
+        3.0,
+    );
+    let rs = z_scope.retrait(4.0);
+    if rs.l > 22.0 && rs.h > 22.0 {
+        let cx = rs.x + rs.l * 0.5;
+        let cy = rs.y + rs.h * 0.5;
+        let r = (rs.l.min(rs.h) * 0.46).max(10.0);
+
+        // Cercle de référence & axes dorés très discrets
+        img.disque(
+            Disque::plein([cx, cy], r, Couleur::TRANSPARENT, rep).lisere(
+                Couleur([128, 106, 66, 90]),
+                0.9,
+                0.0,
+                0.0,
+                0.0,
+            ),
+            Melange::Normal,
+        );
+        let c_axe = Couleur([126, 106, 68, 115]);
+        ligne(img, rep, cx, cy - r, cx, cy + r, c_axe, 0.9);
+        ligne(img, rep, cx - r, cy, cx + r, cy, c_axe, 0.9);
+        let d45 = r * std::f32::consts::FRAC_1_SQRT_2;
+        ligne(img, rep, cx - d45, cy - d45, cx + d45, cy + d45, c_axe.alpha(0.65), 0.85);
+        ligne(img, rep, cx + d45, cy - d45, cx - d45, cy + d45, c_axe.alpha(0.65), 0.85);
+
+        let c_rep = Couleur([212, 182, 118, 210]);
+        texte(toile, img, rep, "G", rs.x + 1.5, rs.y + 7.0, 6.6, &theme.police_mono, c_rep, densite);
+        texte(
+            toile,
+            img,
+            rep,
+            "D",
+            rs.droite() - 6.5,
+            rs.y + 7.0,
+            6.6,
+            &theme.police_mono,
+            c_rep,
+            densite,
+        );
+
+        // Nuage/trace Lissajous doré-menthe chaud
+        if let Some(t) = trame {
+            let pas = 3;
+            let mut prev: Option<(f32, f32)> = None;
+            let n_ech = t.oscillo_g.len().min(t.oscillo_d.len());
+            for i in (0..n_ech).step_by(pas) {
+                let g = t.oscillo_g[i];
+                let d = t.oscillo_d[i];
+                let mid = (g + d) * 0.5;
+                let side = (d - g) * 0.5;
+                let px = cx + (side * r * 1.15).clamp(-r, r);
+                let py = cy - (mid * r * 1.15).clamp(-r, r);
+                if let Some((lx, ly)) = prev {
+                    let c_seg = if actif {
+                        let mix_side = (side.abs() * 1.7).clamp(0.0, 1.0);
+                        melanger(
+                            Couleur([252, 206, 98, 230]),
+                            Couleur([114, 236, 178, 235]),
+                            mix_side,
+                        )
+                    } else {
+                        Couleur([148, 138, 118, 145])
+                    };
+                    if actif && theme.glow_accent > 0.1 {
+                        ligne(img, rep, lx, ly, px, py, c_seg.alpha(0.24), 3.0);
+                    }
+                    ligne(img, rep, lx, ly, px, py, c_seg, 1.25);
+                }
+                prev = Some((px, py));
+            }
+        }
+    }
+    peindre_sprite_teinte(img, rep, sprites.verre_ecran, z_scope.retrait(1.0), Couleur([255, 255, 255, 135]));
+
+    // Corrélateur de phase en segments LED (-1 .. 0 .. +1)
+    cadre_arrondi(
+        img,
+        rep,
+        z_corr,
+        Couleur([6, 8, 12, 255]),
+        Couleur([148, 122, 72, 185]),
+        1.0,
+        2.5,
+    );
+    let rc = z_corr.retrait(2.5);
+    if rc.l > 36.0 && rc.h > 6.0 {
+        let marge_lbl = 15.0;
+        let z_segs = Zone::new(
+            rc.x + marge_lbl,
+            rc.y + 1.5,
+            (rc.l - 2.0 * marge_lbl).max(18.0),
+            (rc.h - 3.0).max(4.0),
+        );
+        let corr = trame.map(|t| t.correlation_stereo).unwrap_or(1.0).clamp(-1.0, 1.0);
+        let nb_seg = 15usize;
+        let mid_idx = nb_seg / 2; // 7
+        let pas = z_segs.l / nb_seg as f32;
+        let seg_w = (pas * 0.72).max(1.8);
+        let idx_val = (((corr + 1.0) * 0.5) * (nb_seg - 1) as f32).round() as usize;
+        let lo = mid_idx.min(idx_val);
+        let hi = mid_idx.max(idx_val);
+
+        for i in 0..nb_seg {
+            let sx = z_segs.x + i as f32 * pas + (pas - seg_w) * 0.5;
+            let allume = i >= lo && i <= hi;
+            let c_base = if i < mid_idx {
+                Couleur([246, 98, 66, 255]) // corail hors-phase
+            } else if i <= mid_idx + 2 {
+                Couleur([250, 198, 86, 255]) // or-ambre
+            } else {
+                Couleur([114, 236, 178, 255]) // vert menthe en phase
+            };
+            let col = if allume {
+                if actif { c_base } else { c_base.alpha(0.55) }
+            } else {
+                Couleur([38, 34, 28, 145])
+            };
+            let zs = Zone::new(sx, z_segs.y, seg_w, z_segs.h);
+            if allume && actif && theme.glow_accent > 0.1 {
+                rect(
+                    img,
+                    rep,
+                    Zone::new(zs.x - 0.8, zs.y - 0.8, zs.l + 1.6, zs.h + 1.6),
+                    c_base.alpha(0.24),
+                );
+            }
+            rect(img, rep, zs, col);
+        }
+        let c_lb = Couleur([212, 186, 128, 220]);
+        texte(toile, img, rep, "-1", rc.x + 1.0, rc.bas() - 2.0, 6.4, &theme.police_mono, c_lb, densite);
+        texte_droite(
+            toile,
+            img,
+            rep,
+            "+1",
+            rc.droite() - 1.0,
+            rc.bas() - 2.0,
+            6.4,
+            &theme.police_mono,
+            c_lb,
+            densite,
+        );
+    }
+
+    // 2. Trois potentiomètres dorés (LARGEUR en gros knob, MONO GRAV. & ESPACE en petits knobs)
+    let mono_txt = if sp.mono_basses_hz < 1.0 {
+        "OFF".to_string()
+    } else {
+        format!("{:.0} Hz", sp.mono_basses_hz)
+    };
+    let w_larg = (z_knobs.l * 0.38).max(44.0);
+    let w_petit = ((z_knobs.l - w_larg - 8.0) * 0.5).max(34.0);
+    let z_larg = Zone::new(z_knobs.x, z_knobs.y, w_larg, z_knobs.h);
+    let z_mono = Zone::new(z_larg.droite() + 4.0, z_knobs.y, w_petit, z_knobs.h);
+    let z_esp = Zone::new(z_mono.droite() + 4.0, z_knobs.y, w_petit, z_knobs.h);
+
+    peindre_potard_golden(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites,
+        z_larg,
+        "LARGEUR",
+        &format!("{:.0}%", sp.largeur * 100.0),
+        valeur_norm_effet(effets, CurseurEffetActif::SpatialLargeur),
+        Some(0.5),
+        true,
+        actif,
+        sur(z_larg),
+        densite,
+    );
+    geo.curseurs.push((z_larg, CurseurEffetActif::SpatialLargeur));
+
+    peindre_potard_golden(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites,
+        z_mono,
+        "MONO GRAV.",
+        &mono_txt,
+        valeur_norm_effet(effets, CurseurEffetActif::SpatialMonoBasses),
+        None,
+        false,
+        actif,
+        sur(z_mono),
+        densite,
+    );
+    geo.curseurs.push((z_mono, CurseurEffetActif::SpatialMonoBasses));
+
+    peindre_potard_golden(
+        toile,
+        img,
+        rep,
+        theme,
+        sprites,
+        z_esp,
+        "ESPACE",
+        &format!("{:.0}%", sp.espace * 100.0),
+        valeur_norm_effet(effets, CurseurEffetActif::SpatialEspace),
+        None,
+        false,
+        actif,
+        sur(z_esp),
+        densite,
+    );
+    geo.curseurs.push((z_esp, CurseurEffetActif::SpatialEspace));
+}
+
+// =================================================================================================
+// 10. TONALITÉ GOLDEN HI-FI (GRAND AFFICHEUR VERRE NOIR BISEAUTÉ OR, ACCORDEUR LED & CHROMAGRAMME)
+// =================================================================================================
+
+/// Peint le rack Tonalité du thème **Golden Hi-Fi** :
+/// façade `plaque_champagne` à double filet doré et grand afficheur central encastré en verre noir
+/// biseauté or (tonalité globale en doré lumineux, note fondamentale, accordeur LED à segments
+/// chauds corail → ambre → vert menthe, et chromagramme 12 demi-tons en colonnettes micro-LED).
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_tonalite_golden_hifi(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z: Zone,
+    trame: Option<&TrameAnalyse>,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+    sprites: &JeuSpritesGoldenHifi,
+) -> GeometrieTonalite {
+    let mut geo = GeometrieTonalite::default();
+    let clair = theme.mode == ModeTheme::Clair;
+    let sur = |zone: Zone| survol.is_some_and(|[px, py]| zone.contient(px, py));
+    let ri = peindre_facade_rack_golden(img, rep, clair, z, sprites, true);
+
+    // Grand afficheur central encastré en verre noir biseauté or
+    peindre_boitier_ecran_golden(img, rep, clair, ri, None, 4.5);
+    let ecran = ri.retrait(6.0);
+    if ecran.l < 70.0 || ecran.h < 42.0 {
+        return geo;
+    }
+
+    let c_or_vif = Couleur([255, 224, 138, 255]);
+    let c_or_doux = Couleur([218, 184, 114, 225]);
+    let c_ivoire = Couleur([250, 244, 228, 248]);
+    let c_ambre = Couleur([252, 168, 56, 255]);
+    let c_corail = Couleur([248, 98, 62, 255]);
+    let c_menthe = Couleur([114, 236, 178, 255]);
+    let c_filet = Couleur([148, 122, 74, 145]);
+
+    let compact = ecran.h < 108.0;
+    let portrait = ecran.l < 270.0 && ecran.h >= 136.0;
+    let gap = if compact { 5.0 } else { 7.0 };
+    let h_chroma = if compact { 32.0 } else { (ecran.h * 0.36).clamp(38.0, 56.0) };
+    let h_haut = (ecran.h - h_chroma - gap - 2.0).max(34.0);
+
+    let (z_ton, z_note) = if portrait {
+        let h_b = ((h_haut - gap) * 0.50).floor();
+        (
+            Zone::new(ecran.x, ecran.y, ecran.l, h_b),
+            Zone::new(ecran.x, ecran.y + h_b + gap, ecran.l, (h_haut - gap - h_b).max(30.0)),
+        )
+    } else {
+        let w_g = ((ecran.l - gap) * 0.48).round().max(58.0);
+        let w_d = (ecran.l - gap - w_g).max(58.0);
+        (
+            Zone::new(ecran.x, ecran.y, w_g, h_haut),
+            Zone::new(ecran.x + w_g + gap, ecran.y, w_d, h_haut),
+        )
+    };
+    let y_sep_h = ecran.y + h_haut + gap * 0.5;
+    let z_chroma = Zone::new(ecran.x, y_sep_h + gap * 0.5, ecran.l, (ecran.bas() - y_sep_h - gap * 0.5).max(24.0));
+
+    // Filets intérieurs dorés séparant les zones de l'afficheur
+    ligne(img, rep, ecran.x, y_sep_h, ecran.droite(), y_sep_h, c_filet, 0.9);
+    if !portrait {
+        let x_sep = z_ton.droite() + gap * 0.5;
+        ligne(img, rep, x_sep, ecran.y, x_sep, y_sep_h - 3.0, c_filet, 0.9);
+    } else {
+        let y_sep_p = z_ton.bas() + gap * 0.5;
+        ligne(img, rep, ecran.x, y_sep_p, ecran.droite(), y_sep_p, c_filet, 0.9);
+    }
+
+    // 1. Bloc Tonalité globale + bouton métallique doré RAZ
+    texte(
+        toile,
+        img,
+        rep,
+        if z_ton.l >= 168.0 { "TONALITÉ DU MORCEAU" } else { "TONALITÉ" },
+        z_ton.x,
+        z_ton.y + 7.5,
+        7.2,
+        &theme.police_mono,
+        c_or_doux,
+        densite,
+    );
+
+    let w_raz = 34.0;
+    let h_raz = 15.0;
+    let z_raz = Zone::new(z_ton.droite() - w_raz, z_ton.y - 1.0, w_raz, h_raz);
+    geo.bouton_raz = z_raz;
+    peindre_touche_metallique(img, rep, z_raz, clair, false, sur(z_raz), theme.accent, 2.5);
+    texte_centre(
+        toile,
+        img,
+        rep,
+        "RAZ",
+        z_raz,
+        7.0,
+        &theme.police_mono,
+        if clair { Couleur([22, 28, 40, 245]) } else { Couleur([38, 28, 14, 245]) },
+        densite,
+    );
+
+    if let Some(ton) = trame.and_then(|t| t.tonalite_morceau) {
+        let nom_fr = ton.libelle_fr();
+        let nom_intl = ton.libelle_intl();
+        let rel = ton.relative_fr();
+        let pct = (ton.confiance * 100.0).round() as u32;
+        let taille_p = if compact || z_ton.l < 150.0 { 13.5 } else { 17.5 };
+        let y_nom = z_ton.y + if compact { 21.0 } else { 29.0 };
+        texte(
+            toile,
+            img,
+            rep,
+            &nom_fr,
+            z_ton.x,
+            y_nom,
+            taille_p,
+            &theme.police_sans,
+            c_or_vif,
+            densite,
+        );
+        let y_sub = y_nom + if compact { 12.0 } else { 14.5 };
+        if y_sub <= z_ton.bas() - 7.0 {
+            let info = if z_ton.l >= 150.0 {
+                format!("{nom_intl} · rel. {rel} · {pct}%")
+            } else {
+                format!("{nom_intl} · {pct}%")
+            };
+            texte(
+                toile,
+                img,
+                rep,
+                &info,
+                z_ton.x,
+                y_sub,
+                7.6,
+                &theme.police_mono,
+                c_ivoire.alpha(0.76),
+                densite,
+            );
+        }
+        // Barre de confiance en micro-LED dorées → menthe en bas du bloc tonalité
+        if z_ton.h >= 44.0 {
+            let z_conf = Zone::new(z_ton.x, z_ton.bas() - 5.5, z_ton.l, 4.5);
+            let nb_c = ((z_conf.l / 6.0).floor() as usize).clamp(8, 24);
+            let pas_c = z_conf.l / nb_c as f32;
+            let seg_l = (pas_c * 0.72).max(2.0);
+            let act_c = (ton.confiance.clamp(0.0, 1.0) * nb_c as f32).round() as usize;
+            for i in 0..nb_c {
+                let u = i as f32 / (nb_c.saturating_sub(1).max(1)) as f32;
+                let col = if i < act_c {
+                    melanger(c_or_vif, c_menthe, u)
+                } else {
+                    Couleur([38, 34, 28, 130])
+                };
+                rect(img, rep, Zone::new(z_conf.x + i as f32 * pas_c, z_conf.y, seg_l, z_conf.h), col);
+            }
+        }
+    } else {
+        texte_centre(
+            toile,
+            img,
+            rep,
+            "ANALYSE EN COURS…",
+            Zone::new(z_ton.x, z_ton.y + 14.0, z_ton.l, (z_ton.h - 14.0).max(12.0)),
+            8.2,
+            &theme.police_mono,
+            c_or_doux.alpha(0.78),
+            densite,
+        );
+    }
+
+    // 2. Bloc Note fondamentale + Accordeur LED à segments chauds (corail → ambre → vert menthe)
+    texte(
+        toile,
+        img,
+        rep,
+        if z_note.l >= 148.0 {
+            "FONDAMENTALE · INSTANT T"
+        } else {
+            "FONDAMENTALE"
+        },
+        z_note.x,
+        z_note.y + 7.5,
+        7.2,
+        &theme.police_mono,
+        c_ambre,
+        densite,
+    );
+    let note = trame.and_then(|t| t.note_instantanee);
+    if let Some(n) = note {
+        let fr = n.libelle_fr();
+        let intl = n.libelle_intl();
+        let taille_n = if compact || z_note.l < 150.0 { 13.5 } else { 17.5 };
+        let y_nom = z_note.y + if compact { 21.0 } else { 29.0 };
+        texte(
+            toile,
+            img,
+            rep,
+            &fr,
+            z_note.x,
+            y_nom,
+            taille_n,
+            &theme.police_sans,
+            c_ivoire,
+            densite,
+        );
+        let det = format!("{intl} · {:.1} Hz · {:+.0}c", n.freq_hz, n.cents);
+        if z_note.l >= 120.0 {
+            texte_droite(
+                toile,
+                img,
+                rep,
+                &det,
+                z_note.droite(),
+                y_nom - 1.5,
+                7.6,
+                &theme.police_mono,
+                c_or_doux,
+                densite,
+            );
+        }
+    } else {
+        texte(
+            toile,
+            img,
+            rep,
+            "—",
+            z_note.x,
+            z_note.y + if compact { 21.0 } else { 28.0 },
+            14.0,
+            &theme.police_mono,
+            c_or_doux.alpha(0.7),
+            densite,
+        );
+    }
+
+    // Accordeur LED à 15 segments chauds en pied du bloc fondamentale
+    let h_acc = if compact { 9.0 } else { 11.5 };
+    let z_acc = Zone::new(z_note.x, z_note.bas() - h_acc, z_note.l, h_acc);
+    cadre_arrondi(
+        img,
+        rep,
+        z_acc,
+        Couleur([10, 12, 16, 255]),
+        Couleur([96, 78, 46, 175]),
+        0.9,
+        2.0,
+    );
+    let ra = z_acc.retrait(2.0);
+    if ra.l > 28.0 && ra.h > 3.0 {
+        let nb_seg = 15usize;
+        let centre_i = nb_seg / 2;
+        let pas_a = ra.l / nb_seg as f32;
+        let seg_w = (pas_a * 0.74).max(1.8);
+        let idx_act = note.map(|n| {
+            let t = ((n.cents + 50.0) / 100.0).clamp(0.0, 1.0);
+            (t * (nb_seg - 1) as f32).round() as usize
+        });
+        for i in 0..nb_seg {
+            let dist = (i as i32 - centre_i as i32).abs();
+            let c_seg = if dist == 0 {
+                c_menthe
+            } else if dist <= 2 {
+                c_or_vif
+            } else if dist <= 4 {
+                c_ambre
+            } else {
+                c_corail
+            };
+            let actif_i = idx_act == Some(i);
+            let voisin = idx_act.is_some_and(|a| (a as i32 - i as i32).abs() == 1);
+            let sx = ra.x + i as f32 * pas_a + (pas_a - seg_w) * 0.5;
+            let zs = Zone::new(sx, ra.y, seg_w, ra.h);
+            if actif_i {
+                if theme.glow_accent > 0.1 {
+                    rect(
+                        img,
+                        rep,
+                        Zone::new(zs.x - 1.2, zs.y - 1.0, zs.l + 2.4, zs.h + 2.0),
+                        c_seg.alpha(0.32),
+                    );
+                }
+                rect(img, rep, zs, c_seg);
+            } else if voisin {
+                rect(img, rep, zs, c_seg.alpha(0.45));
+            } else if dist == 0 {
+                rect(img, rep, zs, c_menthe.alpha(0.24));
+            } else {
+                rect(img, rep, zs, Couleur([36, 32, 26, 150]));
+            }
+        }
+    }
+
+    // 3. Chromagramme 12 demi-tons en colonnettes micro-LED (or / ambre / menthe)
+    let chroma = trame.map(|t| t.chroma).unwrap_or([0.0; 12]);
+    let tonalite = trame.and_then(|t| t.tonalite_morceau);
+    let note_active = note.map(|n| n.classe as usize);
+    let gap_c = 2.5;
+    let w_col = ((z_chroma.l - 11.0 * gap_c) / 12.0).max(4.0);
+    let h_lbl = 11.0;
+    let h_bars = (z_chroma.h - h_lbl - 2.0).max(8.0);
+    let nb_r = ((h_bars / 4.0).floor() as usize).clamp(4, 10);
+    let pas_y = h_bars / nb_r as f32;
+    let dot_h = (pas_y * 0.68).clamp(1.6, 3.2);
+
+    for i in 0..12 {
+        let x = z_chroma.x + i as f32 * (w_col + gap_c);
+        let val = chroma[i].clamp(0.0, 1.0);
+        let dans_gamme = tonalite.is_some_and(|t| t.est_dans_gamme(i as u8));
+        let est_tonique = tonalite.is_some_and(|t| (t.tonique as usize) == i);
+        let est_note = note_active == Some(i);
+
+        let actives = (val * nb_r as f32).round() as usize;
+        let actives = if actives == 0 && (est_note || est_tonique) { 1 } else { actives };
+
+        for r in 0..nb_r {
+            let y = z_chroma.y + h_bars - (r + 1) as f32 * pas_y + (pas_y - dot_h) * 0.5;
+            let v_n = r as f32 / (nb_r.saturating_sub(1).max(1)) as f32;
+            let z_dot = Zone::new(x, y, w_col, dot_h);
+            if r < actives {
+                let col = if est_note {
+                    melanger(c_ambre, c_corail, v_n * 0.65)
+                } else if est_tonique {
+                    melanger(c_or_vif, c_menthe, 0.45 + v_n * 0.55)
+                } else if dans_gamme {
+                    melanger(c_or_vif, c_ambre, v_n * 0.45)
+                } else {
+                    Couleur([146, 128, 94, 170])
+                };
+                if (est_note || est_tonique) && theme.glow_accent > 0.1 {
+                    rect(
+                        img,
+                        rep,
+                        Zone::new(z_dot.x - 0.6, z_dot.y - 0.5, z_dot.l + 1.2, z_dot.h + 1.0),
+                        col.alpha(0.22),
+                    );
+                }
+                rect(img, rep, z_dot, col);
+            } else {
+                let c_off = if est_tonique {
+                    Couleur([28, 46, 38, 125])
+                } else if dans_gamme {
+                    Couleur([40, 34, 24, 115])
+                } else {
+                    Couleur([24, 22, 20, 95])
+                };
+                rect(img, rep, z_dot, c_off);
+            }
+        }
+
+        let etiq = if w_col >= 22.0 {
+            NOTES_FR[i]
+        } else {
+            NOTES_INTL[i]
+        };
+        let c_lbl = if est_note {
+            c_ambre
+        } else if est_tonique {
+            c_menthe
+        } else if dans_gamme {
+            c_or_vif
+        } else {
+            c_or_doux.alpha(0.58)
+        };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            etiq,
+            Zone::new(x - 1.0, z_chroma.y + h_bars + 1.5, w_col + 2.0, h_lbl),
+            if w_col >= 26.0 { 7.4 } else { 6.6 },
+            &theme.police_mono,
+            c_lbl,
+            densite,
+        );
+    }
+
+    // Voile de verre subtil uniquement sur le bas (chromagramme) et sans obscurcir le bouton RAZ
+    peindre_sprite_teinte(
+        img,
+        rep,
+        sprites.verre_ecran,
+        z_chroma,
+        Couleur([255, 255, 255, 85]),
+    );
     geo
 }

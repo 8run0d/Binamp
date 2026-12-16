@@ -60,7 +60,8 @@ pub use eq::{
 pub use fx_fichier::{CiblePackFx, FichierFx, EXTENSION_FX, VERSION_SCHEMA_FX};
 pub use golden_hifi::{
     mettre_a_jour_sprites_golden_hifi, peindre_barre_legere_golden_hifi,
-    peindre_cadre_playlist_golden_hifi, peindre_egaliseur_golden_hifi,
+    peindre_cadre_playlist_golden_hifi, peindre_compresseur_golden_hifi,
+    peindre_egaliseur_golden_hifi, peindre_spatial_golden_hifi, peindre_tonalite_golden_hifi,
     peindre_transport_golden_hifi, JeuSpritesGoldenHifi,
 };
 pub use hifi_pbr::{
@@ -76,10 +77,10 @@ pub use nothing::{
 };
 pub use lecteur_vertical::{peindre_lecteur_vertical, GeometrieLecteurVertical};
 pub use metal::{
-    finaliser_cadre_tele_uhd, mettre_a_jour_textures_metal, peindre_brossage_plaque_hifi,
-    peindre_corps_bouton_hifi, peindre_ecran_verre_hifi, peindre_finition_plaque_hifi,
-    peindre_fond_alu, peindre_fond_alu_alpha, peindre_vis_hifi, preparer_cadre_tele_uhd,
-    JeuTexturesMetal, TAILLE_TUILE_METAL,
+    finaliser_cadre_tele_uhd, finaliser_cadre_visu_golden_hifi, mettre_a_jour_textures_metal,
+    peindre_brossage_plaque_hifi, peindre_corps_bouton_hifi, peindre_ecran_verre_hifi,
+    peindre_finition_plaque_hifi, peindre_fond_alu, peindre_fond_alu_alpha, peindre_vis_hifi,
+    preparer_cadre_tele_uhd, preparer_cadre_visu_golden_hifi, JeuTexturesMetal, TAILLE_TUILE_METAL,
 };
 pub use papier::{
     mettre_a_jour_textures_papier, peindre_lumiere_papier, peindre_pate_papier,

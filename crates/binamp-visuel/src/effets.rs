@@ -376,6 +376,24 @@ pub fn peindre_corps_compresseur(
     }
     let theme_eff = theme.pour_module(ModuleSkin::Compresseur);
     let theme = &theme_eff;
+    if theme.disposition_compresseur() == DispositionCompresseur::GoldenHifi {
+        if let Some(sprites_g) = sprites_hifi.and_then(|s| s.golden.as_ref()) {
+            crate::golden_hifi::peindre_compresseur_golden_hifi(
+                toile,
+                img,
+                rep,
+                theme,
+                z,
+                effets,
+                reduction_gain_db,
+                survol,
+                densite,
+                geo,
+                sprites_g,
+            );
+            return;
+        }
+    }
     if theme.disposition_compresseur() == DispositionCompresseur::Studio1176 {
         if let Some(sprites) = sprites_hifi {
             peindre_compresseur_1176(
@@ -907,6 +925,14 @@ pub fn peindre_corps_spatial(
     }
     let theme_eff = theme.pour_module(ModuleSkin::Stereo);
     let theme = &theme_eff;
+    if theme.disposition_stereo() == DispositionStereo::GoldenHifi {
+        if let Some(sprites_g) = sprites_hifi.and_then(|s| s.golden.as_ref()) {
+            crate::golden_hifi::peindre_spatial_golden_hifi(
+                toile, img, rep, theme, z, effets, trame, survol, densite, geo, sprites_g,
+            );
+            return;
+        }
+    }
     if theme.disposition_stereo() == DispositionStereo::Rack500 {
         if let Some(sprites) = sprites_hifi {
             peindre_spatial_rack500(

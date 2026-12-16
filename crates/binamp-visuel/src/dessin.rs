@@ -355,6 +355,33 @@ pub fn cadre_materiel(img: &mut Image, rep: u32, theme: &ThemeBinamp, z: Zone, f
         cadre_arrondi(img, rep, z, fond, theme.bord_fort, 1.0, r);
         return;
     }
+    if theme.style == StyleTheme::GoldenHifi {
+        let clair = theme.mode == ModeTheme::Clair;
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_panneau);
+        let c_bord = if clair {
+            Couleur([174, 142, 78, 225])
+        } else {
+            Couleur([154, 128, 76, 220])
+        };
+        cadre_arrondi(img, rep, z, fond, c_bord, 1.15, r);
+        if z.l > 8.0 && z.h > 4.0 {
+            ligne(
+                img,
+                rep,
+                z.x + r.max(3.0),
+                z.y + 1.0,
+                z.droite() - r.max(3.0),
+                z.y + 1.0,
+                if clair {
+                    Couleur([255, 250, 236, 175])
+                } else {
+                    Couleur([238, 208, 146, 82])
+                },
+                0.9,
+            );
+        }
+        return;
+    }
     cadre(img, rep, z, fond, theme.bord, 1.0);
     if z.l <= 2.0 || z.h <= 2.0 {
         return;
@@ -1011,6 +1038,64 @@ pub fn bouton_texte(
         return;
     }
 
+    if theme.style == StyleTheme::GoldenHifi {
+        let clair = theme.mode == ModeTheme::Clair;
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+        let (fond, bord, encre) = if survole {
+            (theme.bouton_survol, theme.bord_fort, theme.bouton_texte_survol)
+        } else if actif {
+            if clair {
+                (Couleur([210, 222, 240, 255]), Couleur([174, 134, 54, 245]), Couleur([24, 28, 38, 255]))
+            } else {
+                (Couleur([38, 46, 64, 255]), theme.accent, theme.accent)
+            }
+        } else if clair {
+            (Couleur([224, 232, 244, 255]), Couleur([170, 144, 92, 220]), theme.texte)
+        } else {
+            (Couleur([24, 32, 46, 255]), Couleur([128, 106, 66, 215]), theme.texte)
+        };
+        if actif || survole {
+            lueur_rect(img, rep, theme, z, theme.accent, if survole { 0.85 } else { 0.55 });
+        }
+        cadre_arrondi(img, rep, z, fond, bord, 1.0, r);
+        if z.l > 6.0 && z.h > 6.0 && !survole {
+            ligne(
+                img,
+                rep,
+                z.x + 2.0,
+                z.y + 1.0,
+                z.droite() - 2.0,
+                z.y + 1.0,
+                Couleur([255, 246, 222, if clair { 155 } else { 42 }]),
+                0.85,
+            );
+        }
+        if actif && !survole && z.l >= 24.0 {
+            let lw = (z.l * 0.44).clamp(6.0, 18.0);
+            rect_arrondi(
+                img,
+                rep,
+                Zone::new(z.x + (z.l - lw) * 0.5, z.bas() - 2.4, lw, 1.5),
+                theme.accent,
+                0.8,
+            );
+        }
+        let fam = if mono { &theme.police_mono } else { &theme.police_sans };
+        texte_centre(
+            toile,
+            img,
+            rep,
+            libelle,
+            fam,
+            taille_texte,
+            if actif { 700.0 } else { 600.0 },
+            z,
+            encre,
+            densite,
+        );
+        return;
+    }
+
     let (fond, encre, bord) = if survole {
         (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
     } else if actif {
@@ -1099,6 +1184,18 @@ fn bouton_icone_detacher(
     } else if theme.style == StyleTheme::Hifi {
         peindre_corps_bouton_hifi(img, rep, theme, z, false, survole, false);
         if survole { theme.accent } else { theme.texte_secondaire }
+    } else if theme.style == StyleTheme::GoldenHifi {
+        let clair = theme.mode == ModeTheme::Clair;
+        let r = theme.rayon_boite(z.l, z.h, theme.rayon_bouton);
+        let (fond, bord, encre) = if survole {
+            (theme.bouton_survol, theme.bord_fort, theme.bouton_texte_survol)
+        } else if clair {
+            (Couleur([224, 232, 244, 255]), Couleur([170, 144, 92, 220]), theme.texte_secondaire)
+        } else {
+            (Couleur([24, 32, 46, 255]), Couleur([128, 106, 66, 215]), theme.texte_secondaire)
+        };
+        cadre_arrondi(img, rep, z, fond, bord, 1.0, r);
+        encre
     } else {
         let (fond, encre, bord) = if survole {
             (theme.bouton_survol, theme.bouton_texte_survol, theme.accent_vif)
@@ -1274,6 +1371,103 @@ pub fn entete_panneau(
             toile, img, rep, theme, z_mas_r, "×", false, s_mas_r, false, 12.0, densite,
         );
         return (z_det_r, z_mas_r);
+    }
+
+    if theme.style == StyleTheme::GoldenHifi {
+        // En-tête haute couture Golden Hi-Fi : bandeau bleu-nuit (Sombre) ou chrome-azur (Clair)
+        // avec double filet doré fin, diode dorée lumineuse et titre propre sans crochets.
+        let clair = theme.mode == ModeTheme::Clair;
+        rect(
+            img,
+            rep,
+            Zone::new(z.x + 1.0, z.y + 1.0, (z.l - 2.0).max(0.0), (z.h - 1.0).max(1.0)),
+            if clair {
+                Couleur([222, 230, 242, 235])
+            } else {
+                Couleur([15, 24, 40, 240])
+            },
+        );
+        // Fin reflet doré sur l'arête supérieure
+        ligne(
+            img,
+            rep,
+            z.x + 6.0,
+            z.y + 1.0,
+            z.droite() - 6.0,
+            z.y + 1.0,
+            if clair {
+                Couleur([255, 250, 234, 195])
+            } else {
+                Couleur([238, 206, 138, 95])
+            },
+            0.9,
+        );
+        // Double filet doré en pied d'en-tête
+        ligne(
+            img,
+            rep,
+            z.x + 6.0,
+            z.bas() - 1.0,
+            z.droite() - 6.0,
+            z.bas() - 1.0,
+            if clair {
+                Couleur([174, 140, 72, 225])
+            } else {
+                Couleur([186, 152, 86, 205])
+            },
+            1.0,
+        );
+        ligne(
+            img,
+            rep,
+            z.x + 6.0,
+            z.bas(),
+            z.droite() - 6.0,
+            z.bas(),
+            if clair {
+                Couleur([255, 250, 234, 155])
+            } else {
+                Couleur([6, 10, 18, 220])
+            },
+            0.85,
+        );
+        // Diode dorée lumineuse à gauche du titre
+        let x_led = z.x + 14.0;
+        let y_led = z.y + z.h * 0.5;
+        let c_led = crate::theme::melanger(Couleur([255, 226, 146, 255]), theme.accent, 0.45);
+        img.disque(
+            Disque::plein([x_led, y_led], 4.4, theme.accent.alpha(0.32), rep)
+                .degrade(theme.accent.alpha(0.36), Couleur::TRANSPARENT, [0.0, 0.0], 1.8),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein([x_led, y_led], 2.1, c_led, rep)
+                .lisere(Couleur([52, 38, 16, 180]), 0.55, 0.0, 0.0, 0.0),
+            Melange::Normal,
+        );
+        let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+        texte(
+            toile,
+            img,
+            rep,
+            titre_propre,
+            &theme.police_mono,
+            9.6,
+            700.0,
+            z.x + 24.0,
+            z.y + (z.h - 11.5) * 0.5,
+            theme.texte,
+            densite,
+        );
+        let z_mas_g = Zone::new(z.droite() - 28.0, by, 21.0, bh);
+        let z_det_g = Zone::new(z_mas_g.x - 25.0, by, 21.0, bh);
+        let s_det_g = survol.is_some_and(|[px, py]| z_det_g.contient(px, py));
+        let s_mas_g = survol.is_some_and(|[px, py]| z_mas_g.contient(px, py));
+        bouton_icone_detacher(img, rep, theme, z_det_g, est_detache, s_det_g);
+        bouton_texte(
+            toile, img, rep, theme, z_mas_g, "×", false, s_mas_g, true, 11.0, densite,
+        );
+        return (z_det_g, z_mas_g);
     }
 
     if theme.style == StyleTheme::Hifi {
@@ -1465,6 +1659,100 @@ pub fn entete_modale(
             toile, img, rep, theme, z_fermer, "×", false, s_fer, false, 12.0, densite,
         );
         return z_fermer;
+    }
+
+    if theme.style == StyleTheme::GoldenHifi {
+        // En-tête haute couture Golden Hi-Fi : bandeau bleu-nuit (Sombre) ou chrome-azur (Clair)
+        // avec double filet doré fin, diode dorée lumineuse et titre propre sans crochets.
+        let clair = theme.mode == ModeTheme::Clair;
+        rect(
+            img,
+            rep,
+            Zone::new(z.x + 1.0, z.y + 1.0, (z.l - 2.0).max(0.0), (z.h - 1.0).max(1.0)),
+            if clair {
+                Couleur([222, 230, 242, 235])
+            } else {
+                Couleur([15, 24, 40, 240])
+            },
+        );
+        // Fin reflet doré sur l'arête supérieure
+        ligne(
+            img,
+            rep,
+            z.x + 6.0,
+            z.y + 1.0,
+            z.droite() - 6.0,
+            z.y + 1.0,
+            if clair {
+                Couleur([255, 250, 234, 195])
+            } else {
+                Couleur([238, 206, 138, 95])
+            },
+            0.9,
+        );
+        // Double filet doré en pied d'en-tête
+        ligne(
+            img,
+            rep,
+            z.x + 6.0,
+            z.bas() - 1.0,
+            z.droite() - 6.0,
+            z.bas() - 1.0,
+            if clair {
+                Couleur([174, 140, 72, 225])
+            } else {
+                Couleur([186, 152, 86, 205])
+            },
+            1.0,
+        );
+        ligne(
+            img,
+            rep,
+            z.x + 6.0,
+            z.bas(),
+            z.droite() - 6.0,
+            z.bas(),
+            if clair {
+                Couleur([255, 250, 234, 155])
+            } else {
+                Couleur([6, 10, 18, 220])
+            },
+            0.85,
+        );
+        // Diode dorée lumineuse à gauche du titre
+        let x_led = z.x + 14.0;
+        let y_led = z.y + z.h * 0.5;
+        let c_led = crate::theme::melanger(Couleur([255, 226, 146, 255]), theme.accent, 0.45);
+        img.disque(
+            Disque::plein([x_led, y_led], 4.4, theme.accent.alpha(0.32), rep)
+                .degrade(theme.accent.alpha(0.36), Couleur::TRANSPARENT, [0.0, 0.0], 1.8),
+            Melange::Normal,
+        );
+        img.disque(
+            Disque::plein([x_led, y_led], 2.1, c_led, rep)
+                .lisere(Couleur([52, 38, 16, 180]), 0.55, 0.0, 0.0, 0.0),
+            Melange::Normal,
+        );
+        let titre_propre = titre.trim_matches(|c| c == '[' || c == ']' || c == ' ');
+        texte(
+            toile,
+            img,
+            rep,
+            titre_propre,
+            &theme.police_mono,
+            9.6,
+            700.0,
+            z.x + 24.0,
+            z.y + (z.h - 11.5) * 0.5,
+            theme.texte,
+            densite,
+        );
+        let z_mas_g = Zone::new(z.droite() - 26.0, by, 21.0, bh);
+        let s_mas_g = survol.is_some_and(|[px, py]| z_mas_g.contient(px, py));
+        bouton_texte(
+            toile, img, rep, theme, z_mas_g, "×", false, s_mas_g, true, 11.0, densite,
+        );
+        return z_mas_g;
     }
 
     if theme.style == StyleTheme::Hifi {

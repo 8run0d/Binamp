@@ -3385,6 +3385,7 @@ impl BinampApp {
                         Some(trame),
                     );
                 }
+                let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
                 self.geo_visu = peindre_module_visu(
                     toile,
                     image,
@@ -3401,6 +3402,7 @@ impl BinampApp {
                     false,
                     surv_visu,
                     d,
+                    sprites_hifi,
                 );
                 if let Some(ref medias_v) = self.reglages.visu_perso.as_ref().and_then(|v| v.medias.as_ref()) {
                     if let Some(ref c) = medias_v.cadre_9slice {
@@ -6597,6 +6599,7 @@ impl Application for BinampApp {
                 true,
                 surv_visu,
                 d,
+                None,
             );
             self.geo_params = GeometrieParametres::default();
             self.geo_modale_themes = GeometrieModaleThemes::default();
@@ -9126,6 +9129,7 @@ impl Application for BinampApp {
                     &trame,
                     en_lecture,
                 );
+                let sprites_hifi_fille = jeu_metal_fille.as_ref().map(|j| &j.sprites);
                 self.geo_fille_visu = peindre_module_visu(
                     toile,
                     image,
@@ -9142,6 +9146,7 @@ impl Application for BinampApp {
                     false,
                     surv_v,
                     d,
+                    sprites_hifi_fille,
                 );
                 self.geo_menu_visu_fille = if self.menu_visu_fille.ouvert {
                     peindre_menu_visu(
@@ -11075,13 +11080,30 @@ mod tests {
     #[test]
     fn theme_golden_hifi_champagne_chrome_eq_et_double_volume() {
         let _garde = VERROU_GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        // 1. Paquet officiel JSON valide et dispos complètes
+        // 1. Paquet officiel JSON valide et dispos complètes Golden Hi-Fi
         let brut = include_str!("../../../themes/golden-hifi.binamptheme");
         let fichier = FichierTheme::depuis_json(brut).expect("golden-hifi.binamptheme valide");
         assert_eq!(fichier.style, StyleTheme::GoldenHifi);
         assert_eq!(fichier.nom, "Golden Hi-Fi");
+        let modules = fichier.modules.as_ref().expect("modules Golden Hi-Fi");
+        assert_eq!(
+            modules.compresseur,
+            Some(binamp_visuel::DispositionCompresseur::GoldenHifi)
+        );
+        assert_eq!(
+            modules.stereo,
+            Some(binamp_visuel::DispositionStereo::GoldenHifi)
+        );
+        assert_eq!(
+            modules.tonalite,
+            Some(binamp_visuel::DispositionTonalite::GoldenHifi)
+        );
+        assert_eq!(
+            modules.visualisation,
+            Some(binamp_visuel::DispositionVisu::GoldenHifi)
+        );
 
-        // 2. Rendu hors écran Sombre (Or Champagne) avec Égaliseur Golden Hi-Fi actif
+        // 2. Rendu hors écran Sombre (Or Champagne) avec tous les racks FX et la Visualisation Golden Hi-Fi
         let fabrique_sombre = |toile: &mut Toile, _| {
             let mut opts = OptionsApp::default();
             opts.sans_services = true;
@@ -11089,14 +11111,32 @@ mod tests {
             opts.forcer_sombre = true;
             opts.style_theme_initial = Some(StyleTheme::GoldenHifi);
             let mut app = BinampApp::nouvelle(toile, opts);
-            app.reglages
-                .racks_fx
-                .definir_affichage(RackFxId::Egaliseur, AffichageRackFx::Visible);
+            for id in RackFxId::TOUS {
+                app.reglages.racks_fx.definir_affichage(id, AffichageRackFx::Visible);
+            }
+            app.reglages.effets.compresseur.actif = true;
+            app.reglages.effets.spatial.actif = true;
             app
         };
-        let Ok((app_s, _)) = compter_images(fabrique_sombre, 1360, 820, 1.0, 0.05, 60.0, &[]) else {
+        let Ok((app_s, _)) = compter_images(fabrique_sombre, 1440, 920, 1.0, 0.05, 60.0, &[]) else {
             return;
         };
+        assert_eq!(
+            app_s.theme.disposition_compresseur(),
+            binamp_visuel::DispositionCompresseur::GoldenHifi
+        );
+        assert_eq!(
+            app_s.theme.disposition_stereo(),
+            binamp_visuel::DispositionStereo::GoldenHifi
+        );
+        assert_eq!(
+            app_s.theme.disposition_tonalite(),
+            binamp_visuel::DispositionTonalite::GoldenHifi
+        );
+        assert_eq!(
+            app_s.theme.disposition_visu(),
+            binamp_visuel::DispositionVisu::GoldenHifi
+        );
         assert!(
             app_s.textures_metal.and_then(|j| j.sprites.golden).is_some(),
             "les sprites PBR Golden Hi-Fi doivent être générés en mode Sombre"
@@ -11109,8 +11149,25 @@ mod tests {
                 && app_s.geo_transport.forme_onde.l >= 100.0,
             "toutes les commandes Or Champagne (gros knob, fader volume, transport, piste) doivent être valides"
         );
+        assert!(
+            app_s.geo_fx.effets.comp_presets.iter().all(|(z, _)| z.l >= 20.0 && z.h >= 12.0),
+            "les 6 presets du Compresseur Golden Hi-Fi doivent être cliquables"
+        );
+        assert!(
+            app_s.geo_fx.effets.curseurs.len() >= 10,
+            "les 7 contrôles Compresseur + 3 contrôles Imagerie Stéréo Golden Hi-Fi doivent être actifs (obtenu {})",
+            app_s.geo_fx.effets.curseurs.len()
+        );
+        assert!(
+            app_s.geo_fx.tonalite.bouton_raz.l >= 20.0 && app_s.geo_fx.tonalite.bouton_raz.h >= 10.0,
+            "le bouton RAZ du rack Tonalité Golden Hi-Fi doit être positionné"
+        );
+        assert!(
+            app_s.geo_visu.zone_ecran.l >= 80.0 && app_s.geo_visu.zone_ecran.h >= 60.0,
+            "la zone d'écran du cadre Visualisation Golden Hi-Fi doit être valide"
+        );
 
-        // 3. Rendu hors écran Clair (Chrome & Or)
+        // 3. Rendu hors écran Clair (Chrome & Or) avec tous les racks FX et Visualisation
         let fabrique_clair = |toile: &mut Toile, _| {
             let mut opts = OptionsApp::default();
             opts.sans_services = true;
@@ -11118,12 +11175,14 @@ mod tests {
             opts.forcer_clair = true;
             opts.style_theme_initial = Some(StyleTheme::GoldenHifi);
             let mut app = BinampApp::nouvelle(toile, opts);
-            app.reglages
-                .racks_fx
-                .definir_affichage(RackFxId::Egaliseur, AffichageRackFx::Visible);
+            for id in RackFxId::TOUS {
+                app.reglages.racks_fx.definir_affichage(id, AffichageRackFx::Visible);
+            }
+            app.reglages.effets.compresseur.actif = true;
+            app.reglages.effets.spatial.actif = true;
             app
         };
-        let Ok((app_c, _)) = compter_images(fabrique_clair, 1360, 820, 1.0, 0.05, 60.0, &[]) else {
+        let Ok((app_c, _)) = compter_images(fabrique_clair, 1440, 920, 1.0, 0.05, 60.0, &[]) else {
             return;
         };
         assert!(
@@ -11131,6 +11190,12 @@ mod tests {
                 && app_c.geo_transport.barre_volume.l >= 80.0
                 && app_c.geo_transport.forme_onde.l >= 200.0,
             "les commandes Chrome & Or (piste TRACK POSITION, cartouche VOLUME horizontal) doivent être valides"
+        );
+        assert!(
+            app_c.geo_fx.effets.curseurs.len() >= 10
+                && app_c.geo_fx.tonalite.bouton_raz.l >= 20.0
+                && app_c.geo_visu.zone_ecran.l >= 80.0,
+            "les racks FX et la Visualisation Golden Hi-Fi doivent aussi être valides en mode Clair"
         );
     }
 }

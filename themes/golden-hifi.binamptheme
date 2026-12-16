@@ -26,10 +26,10 @@
     },
     "playlist": "GoldenHifi",
     "egaliseur": "GoldenHifi",
-    "compresseur": "Studio1176",
-    "stereo": "Rack500",
-    "tonalite": "Rack500",
-    "visualisation": "TeleUhd"
+    "compresseur": "GoldenHifi",
+    "stereo": "GoldenHifi",
+    "tonalite": "GoldenHifi",
+    "visualisation": "GoldenHifi"
   },
   "sombre": {
     "fond": "#08162A",

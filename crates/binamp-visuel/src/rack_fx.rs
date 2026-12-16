@@ -285,6 +285,86 @@ struct PaletteRackStudio {
 
 fn palette_rack(id: RackFxId, theme: &ThemeBinamp) -> PaletteRackStudio {
     let clair = theme.mode == ModeTheme::Clair;
+    if theme.style == StyleTheme::GoldenHifi {
+        return match id {
+            RackFxId::Egaliseur => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([222, 230, 242, 255]),
+                        oreille: Couleur([204, 214, 230, 255]),
+                        bord: Couleur([174, 142, 76, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([212, 222, 238, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([15, 24, 38, 255]),
+                        oreille: Couleur([10, 17, 29, 255]),
+                        bord: Couleur([166, 136, 78, 255]),
+                        accent: theme.accent,
+                        entete: Couleur([20, 31, 49, 255]),
+                    }
+                }
+            }
+            RackFxId::Compresseur => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([220, 228, 240, 255]),
+                        oreille: Couleur([202, 212, 228, 255]),
+                        bord: Couleur([176, 140, 68, 255]),
+                        accent: Couleur([192, 118, 24, 255]),
+                        entete: Couleur([210, 220, 236, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([16, 25, 40, 255]),
+                        oreille: Couleur([11, 18, 30, 255]),
+                        bord: Couleur([178, 144, 78, 255]),
+                        accent: Couleur([252, 178, 68, 255]),
+                        entete: Couleur([22, 33, 52, 255]),
+                    }
+                }
+            }
+            RackFxId::Spatial => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([224, 231, 242, 255]),
+                        oreille: Couleur([206, 215, 230, 255]),
+                        bord: Couleur([168, 140, 82, 255]),
+                        accent: Couleur([34, 148, 108, 255]),
+                        entete: Couleur([214, 223, 238, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([15, 24, 39, 255]),
+                        oreille: Couleur([10, 17, 28, 255]),
+                        bord: Couleur([164, 138, 84, 255]),
+                        accent: Couleur([114, 234, 178, 255]),
+                        entete: Couleur([21, 32, 50, 255]),
+                    }
+                }
+            }
+            RackFxId::Tonalite => {
+                if clair {
+                    PaletteRackStudio {
+                        facade: Couleur([221, 229, 241, 255]),
+                        oreille: Couleur([203, 213, 229, 255]),
+                        bord: Couleur([172, 140, 74, 255]),
+                        accent: Couleur([184, 132, 42, 255]),
+                        entete: Couleur([211, 221, 237, 255]),
+                    }
+                } else {
+                    PaletteRackStudio {
+                        facade: Couleur([14, 23, 37, 255]),
+                        oreille: Couleur([9, 16, 27, 255]),
+                        bord: Couleur([172, 142, 82, 255]),
+                        accent: Couleur([248, 212, 118, 255]),
+                        entete: Couleur([20, 30, 48, 255]),
+                    }
+                }
+            }
+        };
+    }
     if theme.style == StyleTheme::Hifi {
         return match id {
             RackFxId::Egaliseur => {
@@ -761,9 +841,24 @@ fn peindre_panneau_vide_plus(
     geo.bouton_ajouter = zb;
 
     let surv = survol.is_some_and(|[px, py]| zb.contient(px, py));
-    let encre = if matches!(theme.style, StyleTheme::Hifi | StyleTheme::GoldenHifi) {
+    let encre = if theme.style == StyleTheme::Hifi {
         peindre_corps_bouton_hifi(img, rep, theme, zb, false, surv, false);
         if surv { theme.accent } else { theme.texte }
+    } else if theme.style == StyleTheme::GoldenHifi {
+        let clair = theme.mode == ModeTheme::Clair;
+        let fond = if surv {
+            theme.bouton_survol
+        } else if clair {
+            Couleur([224, 232, 244, 255])
+        } else {
+            Couleur([20, 30, 48, 255])
+        };
+        let bord = if surv { theme.bord_fort } else { theme.bord };
+        if surv {
+            lueur_rect(img, rep, theme, zb, theme.accent, 0.85);
+        }
+        cadre_theme(img, rep, theme, zb, fond, bord, if surv { 1.6 } else { 1.2 }, 6.0);
+        if surv { theme.bouton_texte_survol } else { theme.texte }
     } else {
         let fond = if surv {
             theme.bouton_survol
@@ -1031,6 +1126,12 @@ fn peindre_bandeau_actifs(
             (theme.bouton_survol, pal.accent, theme.bouton_texte_survol)
         } else if en_vue {
             (pal.entete, pal.bord, theme.texte)
+        } else if theme.style == StyleTheme::GoldenHifi {
+            if theme.mode == ModeTheme::Clair {
+                (Couleur([216, 224, 238, 255]), theme.bord, theme.texte_secondaire)
+            } else {
+                (Couleur([14, 21, 34, 255]), theme.bord, theme.texte_secondaire)
+            }
         } else {
             (theme.surface_ecran, theme.bord, theme.texte_secondaire)
         };
@@ -1241,6 +1342,32 @@ fn peindre_rack_complet(
             pal.bord,
             1.0,
         );
+    } else if theme.style == StyleTheme::GoldenHifi {
+        rect(img, rep, z_ent, pal.entete);
+        ligne(
+            img,
+            rep,
+            z_ent.x + 4.0,
+            z_ent.bas() - 1.0,
+            z_ent.droite() - 4.0,
+            z_ent.bas() - 1.0,
+            pal.bord,
+            1.0,
+        );
+        ligne(
+            img,
+            rep,
+            z_ent.x + 4.0,
+            z_ent.bas(),
+            z_ent.droite() - 4.0,
+            z_ent.bas(),
+            if clair {
+                Couleur([255, 250, 232, 160])
+            } else {
+                Couleur([6, 10, 18, 225])
+            },
+            0.85,
+        );
     } else {
         rect(img, rep, z_ent, pal.entete);
         ligne(img, rep, z_ent.x, z_ent.bas(), z_ent.droite(), z_ent.bas(), pal.bord, 1.0);
@@ -1251,6 +1378,19 @@ fn peindre_rack_complet(
     if theme.style == StyleTheme::Papier {
         let c_led = if actif { pal.accent } else { theme.texte_discret.alpha(0.45) };
         img.disque(Disque::plein(led.centre(), 3.4, c_led, rep), Melange::Normal);
+    } else if theme.style == StyleTheme::GoldenHifi {
+        let c_led = if actif { pal.accent } else { theme.texte_discret.alpha(0.45) };
+        if actif {
+            img.disque(
+                Disque::plein(led.centre(), 5.0, pal.accent.alpha(0.32), rep),
+                Melange::Normal,
+            );
+        }
+        img.disque(
+            Disque::plein(led.centre(), 2.6, c_led, rep)
+                .lisere(Couleur([42, 30, 12, 180]), 0.55, 0.0, 0.0, 0.0),
+            Melange::Normal,
+        );
     } else if actif {
         lueur_rect(img, rep, theme, led, pal.accent, 0.85);
         rect(img, rep, led, pal.accent);
@@ -1317,10 +1457,13 @@ fn peindre_rack_complet(
         rx -= 6.0;
     }
 
-    // Titre de la machine sérigraphié (sans crochets en thème Papier et Kinétik)
+    // Titre de la machine sérigraphié (sans crochets en thème Papier, Kinétik et Golden Hi-Fi)
     let nom_rack = id.titre_rack(eq.mode_bandes.nb_bandes());
-    let (titre, fam_t, taille_t) = if theme.style == StyleTheme::Papier || theme.style == StyleTheme::Kinetik {
-        (nom_rack, theme.police_mono.as_str(), 9.4)
+    let (titre, fam_t, taille_t) = if matches!(
+        theme.style,
+        StyleTheme::Papier | StyleTheme::Kinetik | StyleTheme::GoldenHifi
+    ) {
+        (nom_rack, theme.police_mono.as_str(), 9.2)
     } else {
         (format!("[ {nom_rack} ]"), theme.police_mono.as_str(), 9.0)
     };
@@ -1357,12 +1500,13 @@ fn peindre_rack_complet(
     }
 
     // Corps interne du rack
-    let marge_corps = if theme.style == StyleTheme::Hifi { 2.0 } else { 6.0 };
+    let serre_pbr = matches!(theme.style, StyleTheme::Hifi | StyleTheme::GoldenHifi);
+    let marge_corps = if serre_pbr { 2.0 } else { 6.0 };
     let z_corps = Zone::new(
         z_facade.x + marge_corps,
-        z_ent.bas() + if theme.style == StyleTheme::Hifi { 2.0 } else { 5.0 },
+        z_ent.bas() + if serre_pbr { 2.0 } else { 5.0 },
         (z_facade.l - 2.0 * marge_corps).max(0.0),
-        (z_facade.bas() - z_ent.bas() - if theme.style == StyleTheme::Hifi { 4.0 } else { 10.0 }).max(0.0),
+        (z_facade.bas() - z_ent.bas() - if serre_pbr { 4.0 } else { 10.0 }).max(0.0),
     );
     match id {
         RackFxId::Egaliseur => {

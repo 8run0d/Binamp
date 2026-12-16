@@ -683,6 +683,7 @@ pub enum DispositionCompresseur {
     #[default]
     Standard,
     Studio1176,
+    GoldenHifi,
 }
 
 /// Habillage du rack Imagerie Stéréo.
@@ -691,6 +692,7 @@ pub enum DispositionStereo {
     #[default]
     Standard,
     Rack500,
+    GoldenHifi,
 }
 
 /// Habillage du rack Tonalité.
@@ -699,6 +701,7 @@ pub enum DispositionTonalite {
     #[default]
     Standard,
     Rack500,
+    GoldenHifi,
 }
 
 /// Habillage du cadre de Visualisation.
@@ -707,6 +710,7 @@ pub enum DispositionVisu {
     #[default]
     Standard,
     TeleUhd,
+    GoldenHifi,
 }
 
 /// Déclaration par module des éléments couverts par un thème `.binamptheme`.
@@ -741,10 +745,10 @@ impl ModulesTheme {
                 transport: Some(DispositionTransportPerso::golden_hifi()),
                 playlist: Some(DispositionPlaylist::GoldenHifi),
                 egaliseur: Some(DispositionEq::GoldenHifi),
-                compresseur: Some(DispositionCompresseur::Studio1176),
-                stereo: Some(DispositionStereo::Rack500),
-                tonalite: Some(DispositionTonalite::Rack500),
-                visualisation: Some(DispositionVisu::TeleUhd),
+                compresseur: Some(DispositionCompresseur::GoldenHifi),
+                stereo: Some(DispositionStereo::GoldenHifi),
+                tonalite: Some(DispositionTonalite::GoldenHifi),
+                visualisation: Some(DispositionVisu::GoldenHifi),
             },
             StyleTheme::Kinetik => Self {
                 transport: Some(DispositionTransportPerso::kinetik_picasso()),

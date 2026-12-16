@@ -5,7 +5,7 @@
 //! - écrans verre noir OLED/Marantz et cadre téléviseur Ultra HD contemporain.
 
 use crate::dessin::{cadre, cadre_arrondi, ligne, rect, rect_arrondi, Zone};
-use crate::hifi_pbr::{mettre_a_jour_sprites_hifi, JeuSpritesHifi, SourceJaquette};
+use crate::hifi_pbr::{mettre_a_jour_sprites_hifi, peindre_sprite_teinte, JeuSpritesHifi, SourceJaquette};
 use crate::theme::{melanger, ModeTheme, ThemeBinamp};
 use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile, Vignette};
 
@@ -849,4 +849,189 @@ pub fn finaliser_cadre_tele_uhd(
         Melange::Normal,
     );
     img.disque(Disque::plein([cx, cy], 1.5, c_led, rep), Melange::Normal);
+}
+
+/// Cadre d'écran haute couture du thème **Golden Hi-Fi** :
+/// châssis en or champagne brossé (Sombre) ou chrome poli aux filets d'or (Clair), double chanfrein
+/// doré, verre biseauté noir profond et menton inférieur prêt pour la barre LED dorée centrée.
+/// Retourne la zone écran intérieure où peindre le visualiseur.
+pub fn preparer_cadre_visu_golden_hifi(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z_dispo: Zone,
+    sprites_hifi: Option<&JeuSpritesHifi>,
+) -> Zone {
+    let clair = theme.mode == ModeTheme::Clair;
+    let marge_lat = if z_dispo.l >= 220.0 { 7.0 } else { 4.0 };
+    let marge_haut = 5.0;
+    let marge_bas = if z_dispo.h >= 120.0 { 7.0 } else { 4.0 };
+    let z_cadre = Zone::new(
+        z_dispo.x + marge_lat,
+        z_dispo.y + marge_haut,
+        (z_dispo.l - 2.0 * marge_lat).max(48.0),
+        (z_dispo.h - marge_haut - marge_bas).max(40.0),
+    );
+
+    // 1. Ombre portée douce derrière le châssis métallique
+    rect_arrondi(
+        img,
+        rep,
+        Zone::new(z_cadre.x + 2.5, z_cadre.y + 4.5, z_cadre.l, z_cadre.h),
+        Couleur([2, 4, 10, if clair { 44 } else { 135 }]),
+        7.0,
+    );
+    rect_arrondi(
+        img,
+        rep,
+        Zone::new(z_cadre.x + 1.0, z_cadre.y + 2.0, z_cadre.l, z_cadre.h),
+        Couleur([2, 4, 10, if clair { 66 } else { 175 }]),
+        6.0,
+    );
+
+    // 2. Châssis métallique en or champagne brossé (Sombre) ou chrome poli (Clair)
+    if let Some(tex) = sprites_hifi.and_then(|s| s.golden).map(|g| g.plaque_champagne) {
+        peindre_sprite_teinte(img, rep, tex, z_cadre, Couleur([255, 255, 255, 255]));
+    } else {
+        rect_arrondi(
+            img,
+            rep,
+            z_cadre,
+            if clair {
+                Couleur([204, 214, 232, 255])
+            } else {
+                Couleur([192, 172, 134, 255])
+            },
+            5.5,
+        );
+    }
+
+    // 3. Double chanfrein doré haute finition
+    let c_or_ext = if clair {
+        Couleur([184, 144, 68, 245])
+    } else {
+        Couleur([242, 216, 158, 242])
+    };
+    let c_or_int = if clair {
+        Couleur([255, 248, 228, 175])
+    } else {
+        Couleur([112, 86, 44, 200])
+    };
+    cadre_arrondi(img, rep, z_cadre, Couleur::TRANSPARENT, c_or_ext, 1.8, 5.5);
+    cadre_arrondi(img, rep, z_cadre.retrait(2.2), Couleur::TRANSPARENT, c_or_int, 0.9, 4.0);
+    // Arête supérieure spéculaire brillante
+    ligne(
+        img,
+        rep,
+        z_cadre.x + 7.0,
+        z_cadre.y + 1.1,
+        z_cadre.droite() - 7.0,
+        z_cadre.y + 1.1,
+        Couleur([255, 250, 232, if clair { 190 } else { 150 }]),
+        1.1,
+    );
+
+    // 4. Encastrement verre biseauté noir profond + menton inférieur raffiné
+    let ep_bord = if z_cadre.l >= 220.0 { 8.5 } else { 6.0 };
+    let h_menton = if z_cadre.h >= 104.0 { 15.0 } else { 10.5 };
+    let z_gorge = Zone::new(
+        z_cadre.x + ep_bord - 2.0,
+        z_cadre.y + ep_bord - 2.0,
+        (z_cadre.l - 2.0 * (ep_bord - 2.0)).max(32.0),
+        (z_cadre.h - (ep_bord - 2.0) - h_menton).max(28.0),
+    );
+    // Biseau sombre creusé autour du verre
+    cadre_arrondi(
+        img,
+        rep,
+        z_gorge,
+        Couleur([6, 8, 12, 255]),
+        if clair {
+            Couleur([164, 130, 62, 235])
+        } else {
+            Couleur([218, 184, 112, 235])
+        },
+        1.5,
+        3.5,
+    );
+    let z_ecran = z_gorge.retrait(2.0);
+    cadre(
+        img,
+        rep,
+        z_ecran.retrait(-0.8),
+        Couleur([4, 5, 8, 255]),
+        Couleur([88, 72, 42, 165]),
+        0.9,
+    );
+    z_ecran
+}
+
+/// Termine l'habillage du cadre Visualisation **Golden Hi-Fi** par-dessus la scène :
+/// reflets vitreux anti-reflet discrets, filet interne doré et petite barre LED d'état dorée
+/// centrée dans le menton inférieur.
+pub fn finaliser_cadre_visu_golden_hifi(
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    z_ecran: Zone,
+) {
+    // Discret reflet diagonal de dalle verre biseautée en haut-gauche
+    ligne(
+        img,
+        rep,
+        z_ecran.x + 28.0,
+        z_ecran.y + 1.5,
+        z_ecran.x + 2.0,
+        z_ecran.y + 30.0,
+        Couleur([255, 248, 230, 18]),
+        4.2,
+    );
+    ligne(
+        img,
+        rep,
+        z_ecran.x + 44.0,
+        z_ecran.y + 1.5,
+        z_ecran.x + 2.0,
+        z_ecran.y + 52.0,
+        Couleur([255, 248, 230, 10]),
+        2.8,
+    );
+    ligne(
+        img,
+        rep,
+        z_ecran.x + 3.0,
+        z_ecran.y + 0.8,
+        z_ecran.droite() - 3.0,
+        z_ecran.y + 0.8,
+        Couleur([255, 246, 222, 34]),
+        0.9,
+    );
+
+    // Petite barre LED d'état dorée centrée en pied (dans le menton champagne/chrome)
+    let cx = z_ecran.x + z_ecran.l * 0.5;
+    let cy = z_ecran.bas() + 8.5;
+    let w_cart = (z_ecran.l * 0.14).clamp(32.0, 62.0);
+    let z_cart = Zone::new(cx - w_cart * 0.5, cy - 3.2, w_cart, 6.4);
+    cadre_arrondi(
+        img,
+        rep,
+        z_cart,
+        Couleur([14, 12, 10, 245]),
+        Couleur([178, 146, 84, 220]),
+        0.9,
+        2.5,
+    );
+    let w_led = (w_cart - 12.0).max(12.0);
+    let z_led = Zone::new(cx - w_led * 0.5, cy - 1.0, w_led, 2.0);
+    let c_led = melanger(Couleur([255, 232, 162, 255]), theme.accent, 0.40);
+    if theme.glow_accent > 0.08 {
+        rect_arrondi(
+            img,
+            rep,
+            Zone::new(z_led.x - 3.0, z_led.y - 1.8, z_led.l + 6.0, z_led.h + 3.6),
+            theme.accent.alpha(0.32 * theme.glow_accent),
+            2.2,
+        );
+    }
+    rect_arrondi(img, rep, z_led, c_led, 1.0);
 }
