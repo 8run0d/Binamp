@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "depot": "8run0d/Binamp",
+  "branche": "main",
+  "genere_le": "16/12/2026",
+  "modules": [
+    {
+      "categorie": "theme",
+      "nom": "Atelier Mascotte",
+      "fichier": "atelier-mascotte.binamptheme",
+      "chemin": "themes/atelier-mascotte.binamptheme",
+      "auteur": "Atelier Binamp",
+      "version": "1.1",
+      "description": "Exemple de paquet .binamptheme v3 (ZIP) : fond illustré, cadre 9-slice et mascotte animée réactive au beat.",
+      "format": "zip",
+      "taille_octets": 42885,
+      "sha256": "c41d24a03133ceba7f73ce655f937f75a6bda787218c4308f8ef7f43f803d813",
+      "date": "07/12/2026",
+      "etiquettes": [
+        "mascotte",
+        "zip-v3",
+        "animé",
+        "illustré"
+      ]
+    },
+    {
+      "categorie": "theme",
+      "nom": "Binamp Classique",
+      "fichier": "binamp-classique.binamptheme",
+      "chemin": "themes/binamp-classique.binamptheme",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Minimalisme technique à angles droits, châssis biseautés, disque rotatif et lueur d'accent.",
+      "format": "json",
+      "taille_octets": 2338,
+      "sha256": "57d78922e3850eebb8e984555987bb6701402cac27da2b1ff48f0cd2355e223f",
+      "date": "01/12/2026",
+      "etiquettes": [
+        "minimalisme",
+        "sombre",
+        "technique",
+        "disque"
+      ]
+    },
+    {
+      "categorie": "theme",
+      "nom": "Golden Hi-Fi",
+      "fichier": "golden-hifi.binamptheme",
+      "chemin": "themes/golden-hifi.binamptheme",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Façade or champagne cannelé et brossé (Sombre) ou chrome poli aux filets d'or (Clair), grand knob 24 LED, spectre chaud et faders dorés.",
+      "format": "json",
+      "taille_octets": 2494,
+      "sha256": "24fd998d5b37746a849ab55f684b7bf9b01e5fd213042cddd079a346995d5449",
+      "date": "16/12/2026",
+      "etiquettes": [
+        "golden",
+        "hi-fi",
+        "or",
+        "chrome",
+        "champagne"
+      ]
+    },
+    {
+      "categorie": "theme",
+      "nom": "Hi-Fi",
+      "fichier": "hifi.binamptheme",
+      "chemin": "themes/hifi.binamptheme",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Photoréalisme matériel : façade Marantz CD 70 (ailes guillochées, gros knob volume PM6007, écran OLED pixel LED), moniteur CRT, égaliseur BRIK, compresseur 1176LN et modules série 500.",
+      "format": "json",
+      "taille_octets": 2420,
+      "sha256": "31c2181fff82e7b2f6caccb1c6bd732dfc133bb7fc8f361697269d60608d8cd7",
+      "date": "05/12/2026",
+      "etiquettes": [
+        "hi-fi",
+        "studio",
+        "métal",
+        "oled"
+      ]
+    },
+    {
+      "categorie": "theme",
+      "nom": "Kinétik",
+      "fichier": "kinetik.binamptheme",
+      "chemin": "themes/kinetik.binamptheme",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Collage géométrique animé inspiré d'Okazz et du cubisme : œil-Play central, constellation asymétrique, volume vertical et 3 palettes pop.",
+      "format": "json",
+      "taille_octets": 2488,
+      "sha256": "193d4a1e9930361e30aabcf6c78ef2415faba0fc8a7ac7415f1da4daf70c1b00",
+      "date": "07/12/2026",
+      "etiquettes": [
+        "cinétique",
+        "cubiste",
+        "pop",
+        "animé"
+      ]
+    },
+    {
+      "categorie": "theme",
+      "nom": "Nothing",
+      "fichier": "nothing.binamptheme",
+      "chemin": "themes/nothing.binamptheme",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Design industriel Nothing OS en mode portrait : lecteur circulaire rouge tournant, police NDot et matrice de points LED.",
+      "format": "json",
+      "taille_octets": 2441,
+      "sha256": "c9e4d36be72c330121934e16dd398b4624c4414d0655a6ce2f677603884ff750",
+      "date": "10/12/2026",
+      "etiquettes": [
+        "nothing",
+        "portrait",
+        "pixel",
+        "industriel",
+        "rouge"
+      ]
+    },
+    {
+      "categorie": "theme",
+      "nom": "Papier",
+      "fichier": "papier.binamptheme",
+      "chemin": "themes/papier.binamptheme",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Univers papier coton gaufré, très grande rondeur organique, palette 70s et cassette audio à 2 bobines.",
+      "format": "json",
+      "taille_octets": 2412,
+      "sha256": "12785722f90c5d5318a09f7fcd27abf254d9aa1dbf8f83c2d30fd5dcc4a458f2",
+      "date": "03/12/2026",
+      "etiquettes": [
+        "papier",
+        "éditorial",
+        "cassette",
+        "organique"
+      ]
+    },
+    {
+      "categorie": "deco",
+      "nom": "Cassette Studio Métal",
+      "fichier": "cassette-studio-metal.binampdeco",
+      "chemin": "decos/cassette-studio-metal.binampdeco",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Cassette Type IV anthracite studio avec accent champagne doré.",
+      "format": "json",
+      "taille_octets": 340,
+      "sha256": "eb4428d4a996b52b4ccc0d4772765e60902468abded95b7addbbf3b411333cd0"
+    },
+    {
+      "categorie": "deco",
+      "nom": "Platine Alu Hi-Fi",
+      "fichier": "platine-alu-hifi.binampdeco",
+      "chemin": "decos/platine-alu-hifi.binampdeco",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Lecteur CD vertical usiné en aluminium satiné avec LED champagne.",
+      "format": "json",
+      "taille_octets": 341,
+      "sha256": "47378f0aef917cba57f02491509832e4e653d6985e736a86899daca0fc177ece"
+    },
+    {
+      "categorie": "deco",
+      "nom": "Vinyle Or",
+      "fichier": "vinyle-or.binampdeco",
+      "chemin": "decos/vinyle-or.binampdeco",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Plateau vinyle noir avec liseré champagne doré et halo actif.",
+      "format": "json",
+      "taille_octets": 268,
+      "sha256": "cd9d14c39d5473548f6aa7662c7d8ce6cb4a2e3f0f2a3e4415fd0862e4c295e1"
+    },
+    {
+      "categorie": "visu",
+      "nom": "Encre Papier Constellation",
+      "fichier": "encre-papier-constellation.binampvisu",
+      "chemin": "visus/encre-papier-constellation.binampvisu",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Constellation délicate encre ardoise et vermillon sur papier crème.",
+      "format": "json",
+      "taille_octets": 452,
+      "sha256": "e570c92562bb056a0ae1f8a91d885edc11f7e7a9e277546359946db39991d0e5"
+    },
+    {
+      "categorie": "visu",
+      "nom": "OLED Hi-Fi Grille",
+      "fichier": "oled-hifi-grille.binampvisu",
+      "chemin": "visus/oled-hifi-grille.binampvisu",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Grille perspective 3D champagne & bleu VU-mètre sur dalle noire OLED.",
+      "format": "json",
+      "taille_octets": 449,
+      "sha256": "45e234d1b6a109e9037071770d0ceaa753390e46719ebd1b234f5b8754079145"
+    },
+    {
+      "categorie": "visu",
+      "nom": "Spectro Studio Ambre",
+      "fichier": "spectro-studio-ambre.binampvisu",
+      "chemin": "visus/spectro-studio-ambre.binampvisu",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Spectrogramme haute précision ambre chaud sur ébène.",
+      "format": "json",
+      "taille_octets": 435,
+      "sha256": "3d7026fd2673649d8820047d89d63c0a06edd44618c3514460fd8755a29fb721"
+    },
+    {
+      "categorie": "fx",
+      "nom": "Clarté Voix",
+      "fichier": "clarte-voix.binampfx",
+      "chemin": "fx/clarte-voix.binampfx",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Présence vocale nette et bas-médiums maîtrisés pour podcasts, chœurs et voix acoustiques.",
+      "format": "json",
+      "taille_octets": 715,
+      "sha256": "60ec0d0c39f6131073643be5dd0aa9b9cc23f1031cb546ec87eba64ef4aff5f2"
+    },
+    {
+      "categorie": "fx",
+      "nom": "Studio Master",
+      "fichier": "studio-master.binampfx",
+      "chemin": "fx/studio-master.binampfx",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Chaîne de mastering légère : égaliseur 10 bandes équilibré et bus compresseur doux.",
+      "format": "json",
+      "taille_octets": 706,
+      "sha256": "ed302943ba8eedf5d53b5bd1e9b6dd029c7ea38256a884396c02431b01eb3ebd"
+    },
+    {
+      "categorie": "fx",
+      "nom": "Warm Vulf",
+      "fichier": "warm-vulf.binampfx",
+      "chemin": "fx/warm-vulf.binampfx",
+      "auteur": "Binamp",
+      "version": "1.0",
+      "description": "Compression analogique chaleureuse et basses rondes inspirées du mix funk studio.",
+      "format": "json",
+      "taille_octets": 703,
+      "sha256": "a06ac508e3892201f67426261eb32a7bd764440a5c87a9f6ddd05cb6325e1e0f"
+    }
+  ]
+}

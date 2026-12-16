@@ -191,7 +191,7 @@ pub fn parser_release_github(
     }))
 }
 
-fn commande_curl() -> Command {
+pub(crate) fn commande_curl() -> Command {
     #[cfg(windows)]
     let prog = {
         let sys = Path::new(r"C:\Windows\System32\curl.exe");
@@ -580,6 +580,12 @@ impl Sha256 {
         }
         out
     }
+}
+
+pub fn sha256_octets_hex(octets: &[u8]) -> String {
+    let mut hasher = Sha256::nouveau();
+    hasher.alimenter(octets);
+    hasher.finaliser_hex()
 }
 
 pub fn sha256_fichier_hex(chemin: &Path) -> Result<String, String> {

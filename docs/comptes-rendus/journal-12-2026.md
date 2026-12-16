@@ -3,6 +3,17 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 16/12/2026 (soir) — Vitrine épurée et Catalogue en ligne GitHub configurable
+
+- **Vitrine GitHub épurée** (`49e7181`, `public` `87eab5c`) : allègement de `LisezMoi.md` et `README.md` (11 visuels sans doublon, suppression des descriptions d'interface redondantes).
+- **Catalogue en ligne de modules GitHub** (`crates/binamp/src/catalogue_en_ligne.rs`, `catalogue.json`, `outils/generer-catalogue.py`) :
+  - index officiel `catalogue.json` (16 modules : Thèmes, Décos, Visus, FX) avec tailles et empreintes SHA-256 ;
+  - fenêtre dédiée `catalogue-en-ligne` accessible depuis `Paramètres › Système` et via le bouton `EN LIGNE` dans les catalogues Thèmes / Décos, strictement à la demande (zéro requête au démarrage, désactivé en mode Hors-ligne) ;
+  - dépôt GitHub configurable (`8run0d/Binamp` par défaut, ou tout `utilisateur/depot`, `utilisateur/depot@branche`, URL GitHub) : lecture prioritaire de `catalogue.json` puis repli automatique sur l'arbre GitHub (`git/trees?recursive=1`) pour les dépôts tiers sans index ;
+  - téléchargement plafonné à 16 Mo, contrôle SHA-256 si fourni, validation JSON/ZIP v3 avant écriture dans le dossier utilisateur et bouton `APPLIQUER` immédiat ;
+  - documentation du fonctionnement, des dépôts tiers et de la soumission par Pull Request (auteur crédité, sélection à la discrétion du mainteneur) dans `LisezMoi.md`, `README.md` et `docs/packs-v3.md`.
+- **Vérifications** : `cargo test --workspace` vert (81 sur 81 tests, 0 avertissement), captures hors écran contrôlées.
+
 ## 16/12/2026 — Version `0.2.4` et thème complet *Golden Hi-Fi*
 
 - **Nouveau thème *Golden Hi-Fi*** (`37da1d2`, `55a9002`, `themes/golden-hifi.binamptheme`, `crates/binamp-visuel/src/golden_hifi.rs`) :

@@ -101,6 +101,14 @@ Ouverture sur le lecteur seul, redimensionnement automatique sans zone vide, pan
 
 ---
 
+## Catalogue en ligne & contributions
+
+- **Installer depuis l'application** : ouvrez **Paramètres › Système › Catalogue en ligne** (ou le bouton `EN LIGNE` dans les catalogues Thèmes / Décos) pour parcourir et installer en un clic les nouveaux thèmes (`.binamptheme`), décorations (`.binampdeco`), visualisations (`.binampvisu`) et packs FX (`.binampfx`) publiés sur ce dépôt, sans attendre de nouvelle release ni passer par un navigateur. Strictement à la demande (zéro requête au démarrage, bloqué en mode `Hors-ligne`).
+- **Utiliser un autre dépôt GitHub** : saisissez n'importe quel dépôt (`utilisateur/depot`, `utilisateur/depot@branche` ou URL GitHub) dans **Paramètres › Système** ou en haut du Catalogue en ligne pour héberger et partager vos propres modules. Binamp lit [`catalogue.json`](./catalogue.json) en priorité (générable avec [`outils/generer-catalogue.py`](./outils/generer-catalogue.py)) et, s'il est absent, scanne automatiquement les packs `.binamp*` présents dans le dépôt.
+- **Soumettre un module sur ce dépôt (Pull Request)** : vous pouvez proposer un thème, une décoration, une visualisation ou un pack FX via une **Pull Request** (fichier ajouté dans `themes/`, `decos/`, `visus/` ou `fx/` avec votre nom dans `auteur`, puis `python3 outils/generer-catalogue.py` ; spécification dans [`docs/packs-v3.md`](./docs/packs-v3.md)). Tout module retenu est publié en créditant son auteur dans le catalogue et dans l'application ; le mainteneur se réserve le droit d'accepter ou de refuser chaque proposition.
+
+---
+
 ## Fonctionnalités
 
 - **Lecture audio & vidéo** : `FLAC`, `MP3`, `WAV`, `OGG`, `OPUS`, `M4A/AAC`, `AIFF`, `ALAC`, `WMA`, `MKA` et pistes audio des vidéos (`MP4`, `MKV`, `MOV`, `AVI`, `WebM`, `TS`…) avec miniatures ; choix du décodeur (Symphonia, Media Foundation, `ffmpeg`).

@@ -8,6 +8,10 @@
 //!    & Décodage, Réseau & Mises à jour.
 
 use crate::assignations::{ActionRaccourci, CibleApprentissage, CibleContinueMidi};
+use crate::catalogue_en_ligne::{
+    CategorieModule, EtatCatalogueEnLigne, FiltreCatalogueEnLigne, ModuleInstalle,
+    DEPOT_MODULES_OFFICIEL,
+};
 use crate::maj::{EtatMiseAJour, VERSION_COURANTE};
 use crate::midi::EtatMidi;
 use crate::reglages::{
@@ -19,9 +23,10 @@ use binamp_visuel::{
     bouton_texte, cadre, cadre_arrondi, cadre_theme, entete_modale, ligne, lueur_rect,
     ombre_portee_theme,
     peindre_corps_bouton_hifi, rect, rect_theme, texte, texte_centre, tronquer, BudgetGraphique,
-    FichierDeco, FichierVisu, ModeTheme, PaletteKinetik, StyleCassette, StyleDisque,
+    FichierDeco, FichierFx, FichierVisu, ModeTheme, PaletteKinetik, StyleCassette, StyleDisque,
     StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
 use toile::{Couleur, Disque, Image, Melange, Toile};
 
@@ -54,6 +59,17 @@ pub struct EtatUiParametres {
     pub defilement_modale_decos: f32,
     /// Indique si la fenêtre dédiée « Catalogue des décorations » est ouverte.
     pub modale_decos_ouverte: bool,
+    /// Indique si la fenêtre dédiée « Catalogue en ligne (GitHub) » est ouverte.
+    pub modale_en_ligne_ouverte: bool,
+    pub defilement_modale_en_ligne: f32,
+    pub filtre_en_ligne: FiltreCatalogueEnLigne,
+    pub champ_depot_texte: String,
+    pub champ_depot_actif_systeme: bool,
+    pub champ_depot_actif_fenetre: bool,
+    pub etat_catalogue_en_ligne: EtatCatalogueEnLigne,
+    pub install_en_cours_chemin: Option<String>,
+    pub modules_installes_session: HashMap<String, ModuleInstalle>,
+    pub message_en_ligne: Option<(String, bool)>,
     pub defilement_controles: f32,
     pub defilement_systeme: f32,
     pub codecs_deplies: bool,
@@ -62,6 +78,22 @@ pub struct EtatUiParametres {
     pub catalogue_decos: Vec<EntreeDecoInstalle>,
     pub decos_utilisateur: Vec<(PathBuf, FichierDeco)>,
     pub visus_utilisateur: Vec<(PathBuf, FichierVisu)>,
+    pub fx_utilisateur: Vec<(PathBuf, FichierFx)>,
+}
+
+/// Géométrie interactive de la fenêtre dédiée « Catalogue en ligne (GitHub) ».
+#[derive(Clone, Debug, Default)]
+pub struct GeometrieModaleEnLigne {
+    pub bouton_fermer: Zone,
+    pub bouton_fermer_bas: Zone,
+    pub champ_depot: Zone,
+    pub bouton_scanner: Zone,
+    pub bouton_officiel: Zone,
+    pub boutons_filtre: [(Zone, FiltreCatalogueEnLigne); 5],
+    pub zone_liste: Zone,
+    pub hauteur_totale: f32,
+    pub lignes_installer: Vec<(Zone, usize)>,
+    pub lignes_appliquer: Vec<(Zone, usize)>,
 }
 
 /// Géométrie interactive de la fenêtre dédiée « Catalogue des décorations ».
@@ -71,6 +103,7 @@ pub struct GeometrieModaleDecos {
     pub bouton_fermer_bas: Zone,
     pub bouton_importer: Zone,
     pub bouton_exporter: Zone,
+    pub bouton_en_ligne: Zone,
     pub bouton_actualiser: Zone,
     pub boutons_style_cassette: [(Zone, StyleCassette); 3],
     pub boutons_style_lecteur: [(Zone, StyleLecteurVertical); 3],
@@ -90,6 +123,7 @@ pub struct GeometrieModaleThemes {
     pub bouton_fermer: Zone,
     pub bouton_fermer_bas: Zone,
     pub bouton_importer: Zone,
+    pub bouton_en_ligne: Zone,
     pub bouton_actualiser: Zone,
     pub zone_liste: Zone,
     pub hauteur_totale: f32,
@@ -122,6 +156,7 @@ pub struct GeometrieParametres {
     pub carrousel_points: Vec<(Zone, usize)>,
     pub bouton_info_theme_centre: Option<(Zone, usize)>,
     pub bouton_importer_theme: Zone,
+    pub bouton_en_ligne_themes: Zone,
     pub bouton_gerer_themes: Zone,
     pub boutons_mode: [(Zone, ModeTheme); 2],
     pub barre_budget: Zone,
@@ -169,6 +204,9 @@ pub struct GeometrieParametres {
     pub bouton_ignorer_maj: Zone,
     pub bouton_verifier_maj: Zone,
     pub bouton_installer_maj: Zone,
+    pub champ_depot_modules: Zone,
+    pub bouton_depot_officiel: Zone,
+    pub bouton_catalogue_en_ligne: Zone,
     pub bouton_raz_panneaux: Zone,
 }
 
@@ -1069,10 +1107,12 @@ pub fn peindre_fenetre_catalogue_themes(
         densite,
     );
 
-    let w_act = 96.0;
-    let w_imp = 176.0_f32.min((inner.l * 0.40).max(120.0));
+    let w_act = 88.0;
+    let w_enl = 92.0;
+    let w_imp = 114.0;
     geo.bouton_actualiser = Zone::new(inner.droite() - w_act, cy + 2.0, w_act, 28.0);
-    geo.bouton_importer = Zone::new(geo.bouton_actualiser.x - 8.0 - w_imp, cy + 2.0, w_imp, 28.0);
+    geo.bouton_en_ligne = Zone::new(geo.bouton_actualiser.x - 6.0 - w_enl, cy + 2.0, w_enl, 28.0);
+    geo.bouton_importer = Zone::new(geo.bouton_en_ligne.x - 6.0 - w_imp, cy + 2.0, w_imp, 28.0);
     bouton_icone_sobre(
         toile,
         img,
@@ -1080,11 +1120,25 @@ pub fn peindre_fenetre_catalogue_themes(
         theme,
         geo.bouton_importer,
         IconeParam::Importer,
-        "IMPORTER .BINAMPTHEME",
+        "IMPORTER",
         false,
         sur(geo.bouton_importer),
         true,
-        8.0,
+        7.8,
+        densite,
+    );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_en_ligne,
+        IconeParam::Reseau,
+        "EN LIGNE",
+        ui.modale_en_ligne_ouverte,
+        sur(geo.bouton_en_ligne),
+        reglages.reseau_autorise,
+        7.8,
         densite,
     );
     bouton_texte(
@@ -1097,7 +1151,7 @@ pub fn peindre_fenetre_catalogue_themes(
         false,
         sur(geo.bouton_actualiser),
         true,
-        8.0,
+        7.8,
         densite,
     );
     cy += 38.0;
@@ -1702,12 +1756,14 @@ pub fn peindre_fenetre_catalogue_decos(
         densite,
     );
 
-    let w_act = 86.0;
-    let w_exp = 86.0;
-    let w_imp = 112.0;
+    let w_act = 82.0;
+    let w_exp = 78.0;
+    let w_enl = 86.0;
+    let w_imp = 92.0;
     geo.bouton_actualiser = Zone::new(inner.droite() - w_act, cy + 2.0, w_act, 28.0);
-    geo.bouton_exporter = Zone::new(geo.bouton_actualiser.x - 6.0 - w_exp, cy + 2.0, w_exp, 28.0);
-    geo.bouton_importer = Zone::new(geo.bouton_exporter.x - 6.0 - w_imp, cy + 2.0, w_imp, 28.0);
+    geo.bouton_exporter = Zone::new(geo.bouton_actualiser.x - 5.0 - w_exp, cy + 2.0, w_exp, 28.0);
+    geo.bouton_en_ligne = Zone::new(geo.bouton_exporter.x - 5.0 - w_enl, cy + 2.0, w_enl, 28.0);
+    geo.bouton_importer = Zone::new(geo.bouton_en_ligne.x - 5.0 - w_imp, cy + 2.0, w_imp, 28.0);
     bouton_icone_sobre(
         toile,
         img,
@@ -1719,7 +1775,21 @@ pub fn peindre_fenetre_catalogue_decos(
         false,
         sur(geo.bouton_importer),
         true,
-        7.8,
+        7.6,
+        densite,
+    );
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_en_ligne,
+        IconeParam::Reseau,
+        "EN LIGNE",
+        ui.modale_en_ligne_ouverte,
+        sur(geo.bouton_en_ligne),
+        reglages.reseau_autorise,
+        7.6,
         densite,
     );
     bouton_icone_sobre(
@@ -2134,6 +2204,619 @@ pub fn peindre_fenetre_catalogue_decos(
         inner.x,
         y_pied + 6.0,
         theme.texte_discret,
+        densite,
+    );
+    geo.bouton_fermer_bas = Zone::new(inner.droite() - 88.0, y_pied, 88.0, 26.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_fermer_bas,
+        "FERMER",
+        false,
+        sur(geo.bouton_fermer_bas),
+        true,
+        8.2,
+        densite,
+    );
+
+    geo
+}
+
+fn formater_taille_pack(octets: u64) -> String {
+    if octets == 0 {
+        return String::new();
+    }
+    if octets < 1024 {
+        format!("{octets} o")
+    } else if octets < 1024 * 1024 {
+        format!("{:.1} Ko", octets as f64 / 1024.0)
+    } else {
+        format!("{:.2} Mo", octets as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn module_deja_installe(
+    ui: &EtatUiParametres,
+    cat: CategorieModule,
+    nom: &str,
+    fichier: &str,
+) -> bool {
+    let nom_min = nom.trim().to_lowercase();
+    let fic_min = fichier.trim().to_lowercase();
+    match cat {
+        CategorieModule::Theme => ui.catalogue_themes.iter().any(|e| {
+            e.fichier.nom.trim().to_lowercase() == nom_min
+                || e.chemin
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.to_lowercase() == fic_min)
+        }),
+        CategorieModule::Deco => ui.catalogue_decos.iter().any(|e| {
+            e.fichier.nom.trim().to_lowercase() == nom_min
+                || e.chemin
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.to_lowercase() == fic_min)
+        }),
+        CategorieModule::Visu => ui.visus_utilisateur.iter().any(|(p, v)| {
+            v.nom.trim().to_lowercase() == nom_min
+                || p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.to_lowercase() == fic_min)
+        }),
+        CategorieModule::Fx => ui.fx_utilisateur.iter().any(|(p, f)| {
+            f.nom.trim().to_lowercase() == nom_min
+                || p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.to_lowercase() == fic_min)
+        }),
+    }
+}
+
+/// Peint la fenêtre dédiée « Catalogue en ligne (GitHub) » pour parcourir et installer
+/// thèmes, décorations, visualisations et packs FX depuis le dépôt officiel ou un dépôt tiers.
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_fenetre_catalogue_en_ligne(
+    toile: &mut Toile,
+    img: &mut Image,
+    rep: u32,
+    theme: &ThemeBinamp,
+    zone: Zone,
+    reglages: &ReglagesBinamp,
+    ui: &mut EtatUiParametres,
+    survol: Option<[f32; 2]>,
+    densite: f32,
+) -> GeometrieModaleEnLigne {
+    let mut geo = GeometrieModaleEnLigne::default();
+    let inner = zone.retrait(14.0);
+    if inner.l < 240.0 || inner.h < 200.0 {
+        return geo;
+    }
+    let sur = |z: Zone| survol.is_some_and(|[px, py]| z.contient(px, py));
+    let mut cy = inner.y;
+
+    // 1. Titre & source GitHub éditable
+    texte(
+        toile,
+        img,
+        rep,
+        "CATALOGUE EN LIGNE · MODULES GITHUB",
+        &theme.police_mono,
+        9.4,
+        700.0,
+        inner.x,
+        cy + 2.0,
+        theme.accent,
+        densite,
+    );
+    texte(
+        toile,
+        img,
+        rep,
+        "Saisissez « utilisateur/depot » ou une URL GitHub (catalogue.json ou scan auto des packs).",
+        &theme.police_sans,
+        8.8,
+        400.0,
+        inner.x,
+        cy + 17.0,
+        theme.texte_secondaire,
+        densite,
+    );
+    cy += 34.0;
+
+    let en_cours = ui.etat_catalogue_en_ligne.est_en_cours();
+    let est_officiel = ui.champ_depot_texte.trim().is_empty()
+        || ui
+            .champ_depot_texte
+            .trim()
+            .eq_ignore_ascii_case(DEPOT_MODULES_OFFICIEL);
+    let w_scan = 96.0;
+    let w_off = if est_officiel { 0.0 } else { 82.0 };
+    let gap_src = 6.0;
+    let w_champ = (inner.l - w_scan - if w_off > 0.0 { w_off + gap_src } else { 0.0 } - gap_src)
+        .max(120.0);
+
+    geo.champ_depot = Zone::new(inner.x, cy, w_champ, 28.0);
+    let bord_champ = if ui.champ_depot_actif_fenetre {
+        theme.accent
+    } else if sur(geo.champ_depot) {
+        theme.bord_fort
+    } else {
+        theme.bord
+    };
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        geo.champ_depot,
+        theme.surface_ecran,
+        bord_champ,
+        if ui.champ_depot_actif_fenetre { 1.4 } else { 1.0 },
+        theme.rayon_bouton,
+    );
+    let max_chars = ((w_champ - 18.0) / 6.4).floor().max(12.0) as usize;
+    let aff_depot = if ui.champ_depot_texte.is_empty() {
+        if ui.champ_depot_actif_fenetre {
+            "|".to_string()
+        } else {
+            DEPOT_MODULES_OFFICIEL.to_string()
+        }
+    } else if ui.champ_depot_actif_fenetre {
+        format!("{}|", tronquer(&ui.champ_depot_texte, max_chars.saturating_sub(1)))
+    } else {
+        tronquer(&ui.champ_depot_texte, max_chars)
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        &aff_depot,
+        &theme.police_mono,
+        9.2,
+        500.0,
+        geo.champ_depot.x + 8.0,
+        geo.champ_depot.y + 8.0,
+        if ui.champ_depot_texte.is_empty() && !ui.champ_depot_actif_fenetre {
+            theme.texte_discret
+        } else {
+            theme.texte
+        },
+        densite,
+    );
+
+    let mut rx = geo.champ_depot.droite() + gap_src;
+    if w_off > 0.0 {
+        geo.bouton_officiel = Zone::new(rx, cy, w_off, 28.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_officiel,
+            "OFFICIEL",
+            false,
+            sur(geo.bouton_officiel),
+            !en_cours,
+            7.8,
+            densite,
+        );
+        rx = geo.bouton_officiel.droite() + gap_src;
+    }
+
+    geo.bouton_scanner = Zone::new(rx, cy, w_scan, 28.0);
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_scanner,
+        IconeParam::Verifier,
+        if en_cours { "SCAN…" } else { "SCANNER" },
+        false,
+        sur(geo.bouton_scanner),
+        reglages.reseau_autorise && !en_cours,
+        8.0,
+        densite,
+    );
+    cy += 36.0;
+
+    // 2. Barre de filtres par catégorie avec compteurs
+    let modules_ref = ui
+        .etat_catalogue_en_ligne
+        .resultat()
+        .map(|r| r.modules.as_slice())
+        .unwrap_or(&[]);
+    let gap_f = 5.0;
+    let w_f = (inner.l - 4.0 * gap_f) / 5.0;
+    for (i, filtre) in FiltreCatalogueEnLigne::TOUS.into_iter().enumerate() {
+        let zf = Zone::new(inner.x + i as f32 * (w_f + gap_f), cy, w_f, 24.0);
+        let nb = modules_ref.iter().filter(|m| filtre.correspond(m.categorie)).count();
+        let lbl = if modules_ref.is_empty() {
+            filtre.libelle().to_string()
+        } else {
+            format!("{} ({nb})", filtre.libelle())
+        };
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            zf,
+            &lbl,
+            ui.filtre_en_ligne == filtre,
+            sur(zf),
+            true,
+            7.6,
+            densite,
+        );
+        geo.boutons_filtre[i] = (zf, filtre);
+    }
+    cy += 32.0;
+
+    // 3. Liste scrollable des modules
+    let h_pied = 30.0;
+    let z_liste = Zone::new(
+        inner.x,
+        cy,
+        inner.l,
+        (inner.bas() - cy - h_pied - 8.0).max(120.0),
+    );
+    geo.zone_liste = z_liste;
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        z_liste,
+        theme.surface_ecran,
+        theme.bord,
+        1.0,
+        theme.rayon_bouton,
+    );
+
+    let z_int = z_liste.retrait(8.0);
+    if !reglages.reseau_autorise {
+        texte_centre(
+            toile,
+            img,
+            rep,
+            "Mode Hors-ligne actif : autorisez le réseau dans Paramètres › Système pour scanner GitHub.",
+            &theme.police_sans,
+            9.5,
+            500.0,
+            z_int,
+            theme.texte_secondaire,
+            densite,
+        );
+    } else {
+        match &ui.etat_catalogue_en_ligne {
+            EtatCatalogueEnLigne::Inactif => {
+                texte_centre(
+                    toile,
+                    img,
+                    rep,
+                    "Cliquez sur SCANNER pour charger les modules du dépôt GitHub.",
+                    &theme.police_sans,
+                    9.5,
+                    500.0,
+                    z_int,
+                    theme.texte_secondaire,
+                    densite,
+                );
+            }
+            EtatCatalogueEnLigne::ScanEnCours(src) => {
+                texte_centre(
+                    toile,
+                    img,
+                    rep,
+                    &format!("Scan de github.com/{src} en cours…"),
+                    &theme.police_sans,
+                    9.6,
+                    500.0,
+                    z_int,
+                    theme.accent,
+                    densite,
+                );
+            }
+            EtatCatalogueEnLigne::Erreur(err) => {
+                texte_centre(
+                    toile,
+                    img,
+                    rep,
+                    &tronquer(err, 90),
+                    &theme.police_sans,
+                    9.5,
+                    600.0,
+                    z_int,
+                    Couleur([232, 92, 92, 255]),
+                    densite,
+                );
+            }
+            EtatCatalogueEnLigne::Pret(res) => {
+                let visibles: Vec<usize> = res
+                    .modules
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| ui.filtre_en_ligne.correspond(m.categorie))
+                    .map(|(idx, _)| idx)
+                    .collect();
+
+                if visibles.is_empty() {
+                    texte_centre(
+                        toile,
+                        img,
+                        rep,
+                        "Aucun module trouvé dans cette catégorie sur ce dépôt.",
+                        &theme.police_sans,
+                        9.5,
+                        500.0,
+                        z_int,
+                        theme.texte_secondaire,
+                        densite,
+                    );
+                } else {
+                    let h_carte = 68.0;
+                    let ecart = 7.0;
+                    let total_h = visibles.len() as f32 * (h_carte + ecart) - ecart;
+                    geo.hauteur_totale = total_h;
+                    let max_defil = (total_h - z_int.h).max(0.0);
+                    ui.defilement_modale_en_ligne =
+                        ui.defilement_modale_en_ligne.clamp(0.0, max_defil);
+
+                    decouper_zone(img, z_int, densite);
+                    let w_carte = z_int.l - if max_defil > 1.0 { 10.0 } else { 0.0 };
+                    for (rang, &idx_mod) in visibles.iter().enumerate() {
+                        let m = &res.modules[idx_mod];
+                        let yl = z_int.y + rang as f32 * (h_carte + ecart)
+                            - ui.defilement_modale_en_ligne;
+                        if yl + h_carte < z_int.y - 4.0 || yl > z_int.bas() + 4.0 {
+                            continue;
+                        }
+                        let zc = Zone::new(z_int.x, yl, w_carte, h_carte);
+                        let installe = module_deja_installe(ui, m.categorie, &m.nom, &m.fichier);
+                        let installe_session = ui.modules_installes_session.contains_key(&m.chemin);
+                        let en_dl = ui
+                            .install_en_cours_chemin
+                            .as_deref()
+                            .is_some_and(|c| c == m.chemin);
+                        let surv_c = survol
+                            .is_some_and(|[px, py]| z_int.contient(px, py) && zc.contient(px, py));
+
+                        cadre_theme(
+                            img,
+                            rep,
+                            theme,
+                            zc,
+                            if surv_c {
+                                theme.surface_haute
+                            } else {
+                                theme.surface
+                            },
+                            if installe_session {
+                                theme.accent
+                            } else if surv_c {
+                                theme.bord_fort
+                            } else {
+                                theme.bord
+                            },
+                            1.0,
+                            theme.rayon_bouton,
+                        );
+
+                        // Badge catégorie + nom + format/statut
+                        let z_cat = Zone::new(zc.x + 10.0, zc.y + 9.0, 50.0, 16.0);
+                        cadre_theme(
+                            img,
+                            rep,
+                            theme,
+                            z_cat,
+                            theme.surface_ecran,
+                            theme.accent,
+                            1.0,
+                            4.0,
+                        );
+                        texte_centre(
+                            toile,
+                            img,
+                            rep,
+                            m.categorie.badge(),
+                            &theme.police_mono,
+                            7.0,
+                            700.0,
+                            z_cat,
+                            theme.accent,
+                            densite,
+                        );
+
+                        let w_actions = if installe_session { 184.0 } else { 104.0 };
+                        let max_titre_chars =
+                            ((w_carte - 76.0 - w_actions) / 7.2).floor().max(14.0) as usize;
+                        texte(
+                            toile,
+                            img,
+                            rep,
+                            &tronquer(&m.nom, max_titre_chars),
+                            &theme.police_sans,
+                            11.0,
+                            700.0,
+                            z_cat.droite() + 8.0,
+                            zc.y + 8.0,
+                            theme.texte,
+                            densite,
+                        );
+
+                        let mut meta = format!("@{} · v{}", m.auteur, m.version);
+                        let taille_txt = formater_taille_pack(m.taille_octets);
+                        if !taille_txt.is_empty() {
+                            meta.push_str(&format!(" · {taille_txt}"));
+                        }
+                        if m.format_zip {
+                            meta.push_str(" · ZIP v3");
+                        }
+                        if installe {
+                            meta.push_str(" · INSTALLÉ");
+                        }
+                        let max_meta_chars =
+                            ((w_carte - 24.0 - w_actions) / 5.7).floor().max(20.0) as usize;
+                        texte(
+                            toile,
+                            img,
+                            rep,
+                            &tronquer(&meta, max_meta_chars),
+                            &theme.police_mono,
+                            7.6,
+                            500.0,
+                            zc.x + 10.0,
+                            zc.y + 30.0,
+                            if installe {
+                                theme.accent
+                            } else {
+                                theme.texte_discret
+                            },
+                            densite,
+                        );
+
+                        if !m.description.is_empty() {
+                            let max_desc_chars =
+                                ((w_carte - 24.0 - w_actions) / 5.5).floor().max(22.0) as usize;
+                            texte(
+                                toile,
+                                img,
+                                rep,
+                                &tronquer(&m.description, max_desc_chars),
+                                &theme.police_sans,
+                                8.6,
+                                400.0,
+                                zc.x + 10.0,
+                                zc.y + 45.0,
+                                theme.texte_secondaire,
+                                densite,
+                            );
+                        }
+
+                        // Boutons d'action à droite
+                        let w_inst = 90.0;
+                        let z_inst =
+                            Zone::new(zc.droite() - w_inst - 10.0, zc.y + 20.0, w_inst, 28.0);
+                        let lbl_inst = if en_dl {
+                            "…"
+                        } else if installe {
+                            "MÀJ"
+                        } else {
+                            "INSTALLER"
+                        };
+                        bouton_icone_sobre(
+                            toile,
+                            img,
+                            rep,
+                            theme,
+                            z_inst,
+                            IconeParam::Telecharger,
+                            lbl_inst,
+                            false,
+                            survol.is_some_and(|[px, py]| {
+                                z_int.contient(px, py) && z_inst.contient(px, py)
+                            }),
+                            ui.install_en_cours_chemin.is_none(),
+                            7.6,
+                            densite,
+                        );
+                        geo.lignes_installer.push((z_inst, idx_mod));
+
+                        if installe_session {
+                            let w_app = 78.0;
+                            let z_app = Zone::new(z_inst.x - 6.0 - w_app, zc.y + 20.0, w_app, 28.0);
+                            bouton_texte(
+                                toile,
+                                img,
+                                rep,
+                                theme,
+                                z_app,
+                                "APPLIQUER",
+                                true,
+                                survol.is_some_and(|[px, py]| {
+                                    z_int.contient(px, py) && z_app.contient(px, py)
+                                }),
+                                true,
+                                7.6,
+                                densite,
+                            );
+                            geo.lignes_appliquer.push((z_app, idx_mod));
+                        }
+                    }
+
+                    if max_defil > 1.0 {
+                        let x_sb = z_int.droite() - 4.0;
+                        let ratio_h = (z_int.h / total_h).clamp(0.16, 1.0);
+                        let h_sb = (z_int.h * ratio_h).max(24.0);
+                        let t_sb = ui.defilement_modale_en_ligne / max_defil;
+                        let y_sb = z_int.y + t_sb * (z_int.h - h_sb);
+                        rect_theme(
+                            img,
+                            rep,
+                            theme,
+                            Zone::new(x_sb, z_int.y, 4.0, z_int.h),
+                            theme.bord,
+                            2.0,
+                        );
+                        rect_theme(
+                            img,
+                            rep,
+                            theme,
+                            Zone::new(x_sb, y_sb, 4.0, h_sb),
+                            theme.accent,
+                            2.0,
+                        );
+                    }
+                    img.decouper(None);
+                }
+            }
+        }
+    }
+
+    // 4. Pied : statut source + Fermer
+    let y_pied = inner.bas() - 26.0;
+    let (pied_txt, pied_coul) = if let Some((ref msg, est_err)) = ui.message_en_ligne {
+        (
+            msg.clone(),
+            if est_err {
+                Couleur([232, 92, 92, 255])
+            } else {
+                theme.accent
+            },
+        )
+    } else if let Some(res) = ui.etat_catalogue_en_ligne.resultat() {
+        (
+            format!(
+                "Source : github.com/{} ({}) · {} · {} module(s)",
+                res.source.identifiant(),
+                res.branche_effective,
+                res.mode.libelle(),
+                res.modules.len()
+            ),
+            theme.texte_discret,
+        )
+    } else {
+        (
+            "Hors-ligne par défaut : aucune requête tant que vous ne cliquez pas sur SCANNER.".into(),
+            theme.texte_discret,
+        )
+    };
+    let max_pied = ((inner.l - 102.0) / 5.5).floor().max(24.0) as usize;
+    texte(
+        toile,
+        img,
+        rep,
+        &tronquer(&pied_txt, max_pied),
+        &theme.police_sans,
+        8.6,
+        500.0,
+        inner.x,
+        y_pied + 6.0,
+        pied_coul,
         densite,
     );
     geo.bouton_fermer_bas = Zone::new(inner.droite() - 88.0, y_pied, 88.0, 26.0);
@@ -2928,11 +3611,28 @@ fn peindre_onglet_apparence(
         densite,
     );
 
-    let w_gerer = 138.0;
-    let w_imp = 96.0;
+    let w_gerer = 132.0;
+    let w_imp = 88.0;
+    let w_enl = 86.0;
     geo.bouton_gerer_themes = Zone::new(inner.droite() - w_gerer, cy, w_gerer, 22.0);
-    geo.bouton_importer_theme = Zone::new(geo.bouton_gerer_themes.x - 6.0 - w_imp, cy, w_imp, 22.0);
+    geo.bouton_importer_theme = Zone::new(geo.bouton_gerer_themes.x - 5.0 - w_imp, cy, w_imp, 22.0);
+    geo.bouton_en_ligne_themes =
+        Zone::new(geo.bouton_importer_theme.x - 5.0 - w_enl, cy, w_enl, 22.0);
 
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_en_ligne_themes,
+        IconeParam::Reseau,
+        "EN LIGNE",
+        ui.modale_en_ligne_ouverte,
+        sur(geo.bouton_en_ligne_themes),
+        reglages.reseau_autorise,
+        7.6,
+        densite,
+    );
     bouton_icone_sobre(
         toile,
         img,
@@ -2944,7 +3644,7 @@ fn peindre_onglet_apparence(
         false,
         sur(geo.bouton_importer_theme),
         true,
-        7.8,
+        7.6,
         densite,
     );
     bouton_icone_sobre(
@@ -2958,7 +3658,7 @@ fn peindre_onglet_apparence(
         ui.modale_themes_ouverte,
         sur(geo.bouton_gerer_themes),
         true,
-        7.6,
+        7.5,
         densite,
     );
     cy += 28.0;
@@ -5076,6 +5776,140 @@ fn peindre_onglet_systeme(
         }
     }
     cy += 28.0;
+
+    ligne(img, rep, inner.x, cy, inner.droite(), cy, theme.bord, 1.0);
+    cy += 10.0;
+
+    // 4. Modules & Catalogue GitHub (thèmes, décos, visus, FX)
+    texte(
+        toile,
+        img,
+        rep,
+        "MODULES & CATALOGUE GITHUB (THÈMES · DÉCOS · VISUS · FX)",
+        &theme.police_mono,
+        9.0,
+        700.0,
+        inner.x,
+        cy,
+        theme.accent,
+        densite,
+    );
+    cy += 16.0;
+
+    let est_officiel = ui.champ_depot_texte.trim().is_empty()
+        || ui
+            .champ_depot_texte
+            .trim()
+            .eq_ignore_ascii_case(DEPOT_MODULES_OFFICIEL);
+    let w_cat = 138.0;
+    let w_off = if est_officiel { 0.0 } else { 74.0 };
+    let gap_m = 6.0;
+    let w_dep =
+        (inner.l - w_cat - if w_off > 0.0 { w_off + gap_m } else { 0.0 } - gap_m).max(110.0);
+
+    geo.champ_depot_modules = Zone::new(inner.x, cy, w_dep, 26.0);
+    let bord_dep = if ui.champ_depot_actif_systeme {
+        theme.accent
+    } else if sur(geo.champ_depot_modules) {
+        theme.bord_fort
+    } else {
+        theme.bord
+    };
+    cadre_theme(
+        img,
+        rep,
+        theme,
+        geo.champ_depot_modules,
+        theme.surface_ecran,
+        bord_dep,
+        if ui.champ_depot_actif_systeme { 1.4 } else { 1.0 },
+        theme.rayon_bouton,
+    );
+    let max_c_dep = ((w_dep - 16.0) / 6.2).floor().max(12.0) as usize;
+    let txt_dep = if ui.champ_depot_texte.is_empty() {
+        if ui.champ_depot_actif_systeme {
+            "|".to_string()
+        } else {
+            DEPOT_MODULES_OFFICIEL.to_string()
+        }
+    } else if ui.champ_depot_actif_systeme {
+        format!("{}|", tronquer(&ui.champ_depot_texte, max_c_dep.saturating_sub(1)))
+    } else {
+        tronquer(&ui.champ_depot_texte, max_c_dep)
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        &txt_dep,
+        &theme.police_mono,
+        8.8,
+        500.0,
+        geo.champ_depot_modules.x + 8.0,
+        geo.champ_depot_modules.y + 7.0,
+        if ui.champ_depot_texte.is_empty() && !ui.champ_depot_actif_systeme {
+            theme.texte_discret
+        } else {
+            theme.texte
+        },
+        densite,
+    );
+
+    let mut xm = geo.champ_depot_modules.droite() + gap_m;
+    if w_off > 0.0 {
+        geo.bouton_depot_officiel = Zone::new(xm, cy, w_off, 26.0);
+        bouton_texte(
+            toile,
+            img,
+            rep,
+            theme,
+            geo.bouton_depot_officiel,
+            "OFFICIEL",
+            false,
+            sur(geo.bouton_depot_officiel),
+            true,
+            7.6,
+            densite,
+        );
+        xm = geo.bouton_depot_officiel.droite() + gap_m;
+    }
+
+    geo.bouton_catalogue_en_ligne = Zone::new(xm, cy, w_cat, 26.0);
+    bouton_icone_sobre(
+        toile,
+        img,
+        rep,
+        theme,
+        geo.bouton_catalogue_en_ligne,
+        IconeParam::Reseau,
+        "CATALOGUE EN LIGNE",
+        ui.modale_en_ligne_ouverte,
+        sur(geo.bouton_catalogue_en_ligne),
+        reglages.reseau_autorise,
+        7.8,
+        densite,
+    );
+    cy += 32.0;
+
+    let aide_dep = if !reglages.reseau_autorise {
+        "Activez le réseau ci-dessus pour parcourir et installer des modules depuis GitHub."
+    } else {
+        "Dépôt GitHub (utilisateur/depot ou URL). Aucun scan automatique : ouvert uniquement à la demande."
+    };
+    texte(
+        toile,
+        img,
+        rep,
+        aide_dep,
+        &theme.police_sans,
+        9.0,
+        400.0,
+        inner.x,
+        cy,
+        theme.texte_discret,
+        densite,
+    );
+    cy += 20.0;
 
     geo.hauteur_totale_systeme = (cy - y_depart).max(0.0);
     let max_reel = (geo.hauteur_totale_systeme - inner.h).max(0.0);

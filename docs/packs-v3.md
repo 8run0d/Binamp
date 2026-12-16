@@ -86,3 +86,14 @@ Dans **Paramètres › Apparence**, un carrousel avec aperçu central recense sa
 - la sous-modale **Gestion des thèmes installés** (liste stylisée, importation, actualisation, application et retrait des thèmes importés par l'utilisateur).
 
 La création, l'édition visuelle et l'exportation de paquets `.binamptheme` seront assurées par **Binamp Ardoise**, un module complémentaire optionnel proposé à l'installation afin de garder le lecteur principal léger.
+
+## 5. Catalogue en ligne, dépôts GitHub tiers et Pull Requests
+Binamp intègre une fenêtre **Catalogue en ligne (GitHub)** accessible depuis **Paramètres › Système** et depuis les catalogues Thèmes / Décos (`EN LIGNE`), strictement à la demande (aucune requête au démarrage, bloqué si le mode Hors-ligne est actif) :
+
+- **Source configurable** : par défaut `8run0d/Binamp`, modifiable vers n'importe quel dépôt GitHub (`utilisateur/depot`, `utilisateur/depot@branche` ou URL `https://github.com/...`).
+- **Index `catalogue.json` + scan automatique** :
+  - si `catalogue.json` existe à la racine du dépôt, Binamp lit ses métadonnées (`categorie`, `nom`, `fichier`, `chemin`, `auteur`, `version`, `description`, `format`, `taille_octets`, `sha256`) en une requête `raw.githubusercontent.com` et vérifie l'empreinte SHA-256 au téléchargement ;
+  - sinon, Binamp interroge l'arbre GitHub (`git/trees?recursive=1`) pour repérer automatiquement tous les fichiers `.binamptheme`, `.binampdeco`, `.binampvisu` et `.binampfx`.
+- **Génération de l'index** : `python3 outils/generer-catalogue.py` (option `--depot utilisateur/depot --branche main`) reconstruit `catalogue.json` avec les tailles et empreintes SHA-256 à jour.
+- **Validation stricte** : chaque paquet téléchargé est plafonné à 16 Mo, validé par les parseurs JSON / ZIP v3 de Binamp (zéro code exécutable, zéro traversée de dossier) puis écrit dans le dossier utilisateur (`~/.config/binamp/` ou `%APPDATA%\binamp\`).
+- **Soumettre un module par Pull Request** : ajouter le fichier dans `themes/`, `decos/`, `visus/` ou `fx/` en renseignant le champ `auteur` dans son manifeste, exécuter `python3 outils/generer-catalogue.py`, puis ouvrir une Pull Request. Les modules retenus sont crédités à leur auteur ; le mainteneur se réserve le droit d'accepter ou de refuser chaque proposition.

@@ -9,6 +9,11 @@ use crate::assignations::{
     canonique_nommee, canonique_texte, ActionRaccourci, BoutonSourisAssign, CibleApprentissage,
     CibleContinueMidi, Declencheur, SourceContinueMidi,
 };
+use crate::catalogue_en_ligne::{
+    installer_module_en_ligne_sync, normaliser_depot_github, scanner_depot_github_sync,
+    EtatCatalogueEnLigne, FiltreCatalogueEnLigne, ModuleEnLigne, ModuleInstalle,
+    ResultatScanCatalogue, DEPOT_MODULES_OFFICIEL,
+};
 use crate::decorations::{CleMod, RegleDecorations};
 use crate::ipc::{self, MessageIpc};
 use crate::maj::{
@@ -33,19 +38,20 @@ use crate::modale_tags::{
 };
 use crate::mpris::{self, CommandeMpris, EtatMpris};
 use crate::panneau_parametres::{
-    budget_depuis_x, peindre_fenetre_catalogue_decos, peindre_fenetre_catalogue_themes,
-    peindre_modale_info_theme, peindre_parametres, EtatUiParametres, GeometrieModaleDecos,
-    GeometrieModaleInfoTheme, GeometrieModaleThemes, GeometrieParametres, OngletParametres,
+    budget_depuis_x, peindre_fenetre_catalogue_decos, peindre_fenetre_catalogue_en_ligne,
+    peindre_fenetre_catalogue_themes, peindre_modale_info_theme, peindre_parametres,
+    EtatUiParametres, GeometrieModaleDecos, GeometrieModaleEnLigne, GeometrieModaleInfoTheme,
+    GeometrieModaleThemes, GeometrieParametres, OngletParametres,
 };
 use crate::panneau_playlist::{peindre_playlist, EtatPlaylistUi, GeometriePlaylist};
 use crate::reglages::{
     charger_ressources_paquet, dossier_decos, dossier_themes, dossier_visus, exporter_fichier_deco,
     exporter_fichier_theme, exporter_fichier_visu, importer_fichier_deco, importer_fichier_fx,
     importer_fichier_theme, importer_fichier_visu, lister_catalogue_decos, lister_catalogue_themes,
-    lister_decos_utilisateur, lister_visus_utilisateur, retirer_deco_utilisateur,
-    retirer_theme_utilisateur, EntreeDecoInstalle, EntreeThemeInstalle, EtatPanneau,
-    PanneauContenu, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee, SourceDeco,
-    SourceTheme, ZoneAncrage,
+    lister_decos_utilisateur, lister_fx_utilisateur, lister_visus_utilisateur,
+    retirer_deco_utilisateur, retirer_theme_utilisateur, EntreeDecoInstalle, EntreeThemeInstalle,
+    EtatPanneau, PanneauContenu, PanneauId, PresetEqPerso, ReglagesBinamp, SauvegardeDifferee,
+    SourceDeco, SourceTheme, ZoneAncrage,
 };
 use binamp_audio::{
     appliquer_config_codecs, est_conteneur_video, exporter_piste_detaille,
@@ -99,6 +105,7 @@ use toile::{Couleur, Disque, FormatTexture, Image, Melange, Texture, Toile};
 
 const ID_FENETRE_THEMES: &str = "catalogue-themes";
 const ID_FENETRE_DECOS: &str = "catalogue-decos";
+const ID_FENETRE_EN_LIGNE: &str = "catalogue-en-ligne";
 const ID_FENETRE_EXPORT: &str = "enregistrer-sous";
 const ID_FENETRE_APROPOS: &str = "a-propos";
 
@@ -159,6 +166,7 @@ pub struct OptionsApp {
     pub ouvrir_modale_themes: bool,
     pub mode_catalogue_themes_seul: bool,
     pub mode_catalogue_decos_seul: bool,
+    pub mode_catalogue_en_ligne_seul: bool,
     pub mode_export_seul: bool,
     pub mode_apropos_seul: bool,
     pub ouvrir_menu_app: bool,
@@ -399,12 +407,16 @@ pub struct BinampApp {
     geo_params: GeometrieParametres,
     geo_modale_themes: GeometrieModaleThemes,
     geo_modale_decos: GeometrieModaleDecos,
+    geo_modale_en_ligne: GeometrieModaleEnLigne,
     geo_modale_info_theme: GeometrieModaleInfoTheme,
     fenetre_themes_info: Option<usize>,
     mode_catalogue_themes_seul: bool,
     mode_catalogue_decos_seul: bool,
+    mode_catalogue_en_ligne_seul: bool,
     mode_export_seul: bool,
     mode_apropos_seul: bool,
+    rx_scan_catalogue: Option<Receiver<Result<ResultatScanCatalogue, String>>>,
+    rx_install_module: Option<Receiver<(String, Result<ModuleInstalle, String>)>>,
     params_ui: EtatUiParametres,
     geo_boite_params: Zone,
     geo_entete_params: Zone,
@@ -735,6 +747,7 @@ impl BinampApp {
         let deco_cfg_init = reglages.decorations;
         appliquer_config_codecs(reglages.codecs);
 
+        let depot_modules_init = reglages.depot_modules_github.clone();
         let cle_taille_auto = CleTailleAuto::depuis(&reglages, modale_tags.ouverte);
         let taille_init = reglages.taille_fenetre_ideale(
             ReglagesBinamp::LARGEUR_1COL_DEFAUT,
@@ -828,12 +841,16 @@ impl BinampApp {
             geo_params: GeometrieParametres::default(),
             geo_modale_themes: GeometrieModaleThemes::default(),
             geo_modale_decos: GeometrieModaleDecos::default(),
+            geo_modale_en_ligne: GeometrieModaleEnLigne::default(),
             geo_modale_info_theme: GeometrieModaleInfoTheme::default(),
             fenetre_themes_info: None,
             mode_catalogue_themes_seul: opts.mode_catalogue_themes_seul,
             mode_catalogue_decos_seul: opts.mode_catalogue_decos_seul,
+            mode_catalogue_en_ligne_seul: opts.mode_catalogue_en_ligne_seul,
             mode_export_seul: opts.mode_export_seul,
             mode_apropos_seul: opts.mode_apropos_seul,
+            rx_scan_catalogue: None,
+            rx_install_module: None,
             params_ui: EtatUiParametres {
                 onglet: match opts.onglet_params_initial {
                     1 => OngletParametres::ControlesMidi,
@@ -842,6 +859,7 @@ impl BinampApp {
                 },
                 modale_themes_ouverte: opts.ouvrir_modale_themes,
                 info_theme_ouvert: opts.ouvrir_info_theme,
+                champ_depot_texte: depot_modules_init,
                 codecs_deplies: opts.ouvrir_codecs,
                 catalogue_themes: lister_catalogue_themes(),
                 catalogue_decos: lister_catalogue_decos(),
@@ -854,6 +872,11 @@ impl BinampApp {
                     Vec::new()
                 } else {
                     lister_visus_utilisateur()
+                },
+                fx_utilisateur: if opts.sans_services {
+                    Vec::new()
+                } else {
+                    lister_fx_utilisateur()
                 },
                 ..Default::default()
             },
@@ -3687,6 +3710,15 @@ impl BinampApp {
             self.params_ui.info_theme_ouvert = None;
             return true;
         }
+        if self.params_ui.modale_en_ligne_ouverte {
+            self.params_ui.modale_en_ligne_ouverte = false;
+            self.params_ui.champ_depot_actif_fenetre = false;
+            return true;
+        }
+        if self.params_ui.champ_depot_actif_systeme {
+            self.params_ui.champ_depot_actif_systeme = false;
+            return true;
+        }
         if self.reglages.panneaux.parametres != EtatPanneau::Masque {
             self.reglages.panneaux.parametres = EtatPanneau::Masque;
             if !self.sans_services {
@@ -4121,6 +4153,7 @@ impl BinampApp {
         if matches!(self.etat_maj_courant(), EtatMiseAJour::RelanceEnCours(_)) {
             self.quitter = true;
         }
+        self.traiter_retours_catalogue_en_ligne();
 
         // Enchaînement automatique en fin de piste
         if etat.pistes_terminees != self.dernier_compte_fin {
@@ -4902,6 +4935,10 @@ impl BinampApp {
             self.ouvrir_selecteur_exporter_deco();
             return;
         }
+        if geo.bouton_en_ligne.l > 0.0 && geo.bouton_en_ligne.contient(x, y) {
+            self.ouvrir_catalogue_en_ligne(FiltreCatalogueEnLigne::Deco);
+            return;
+        }
         if geo.bouton_actualiser.l > 0.0 && geo.bouton_actualiser.contient(x, y) {
             self.params_ui.catalogue_decos = lister_catalogue_decos();
             self.params_ui.decos_utilisateur = lister_decos_utilisateur();
@@ -5073,6 +5110,403 @@ impl BinampApp {
         );
     }
 
+    fn ouvrir_catalogue_en_ligne(&mut self, filtre: FiltreCatalogueEnLigne) {
+        if !self.reglages.reseau_autorise {
+            self.notifier_statut("MODE HORS-LIGNE : ACTIVEZ LE RÉSEAU DANS PARAMÈTRES › SYSTÈME");
+            return;
+        }
+        if self.params_ui.champ_depot_texte.trim().is_empty() {
+            self.params_ui.champ_depot_texte = self.reglages.depot_modules_github.clone();
+        }
+        self.params_ui.filtre_en_ligne = filtre;
+        self.params_ui.defilement_modale_en_ligne = 0.0;
+        self.params_ui.modale_en_ligne_ouverte = true;
+        self.params_ui.champ_depot_actif_systeme = false;
+        self.rafraichir_catalogues_locaux();
+        if matches!(self.params_ui.etat_catalogue_en_ligne, EtatCatalogueEnLigne::Inactif) {
+            self.lancer_scan_catalogue_en_ligne();
+        }
+    }
+
+    fn rafraichir_catalogues_locaux(&mut self) {
+        self.params_ui.catalogue_themes = lister_catalogue_themes();
+        self.params_ui.catalogue_decos = lister_catalogue_decos();
+        if !self.sans_services {
+            self.params_ui.decos_utilisateur = lister_decos_utilisateur();
+            self.params_ui.visus_utilisateur = lister_visus_utilisateur();
+            self.params_ui.fx_utilisateur = lister_fx_utilisateur();
+        }
+    }
+
+    fn lancer_scan_catalogue_en_ligne(&mut self) {
+        if !self.reglages.reseau_autorise {
+            self.params_ui.etat_catalogue_en_ligne =
+                EtatCatalogueEnLigne::Erreur("Mode Hors-ligne actif.".into());
+            return;
+        }
+        if self.params_ui.etat_catalogue_en_ligne.est_en_cours() {
+            return;
+        }
+        let source = match normaliser_depot_github(&self.params_ui.champ_depot_texte) {
+            Ok(s) => s,
+            Err(err) => {
+                self.params_ui.etat_catalogue_en_ligne = EtatCatalogueEnLigne::Erreur(err.clone());
+                self.params_ui.message_en_ligne = Some((err, true));
+                return;
+            }
+        };
+        let libelle = source.libelle_complet();
+        self.params_ui.champ_depot_texte = libelle.clone();
+        if self.reglages.depot_modules_github != libelle {
+            self.reglages.depot_modules_github = libelle.clone();
+            self.planifier_sauvegarde(false);
+        }
+        self.params_ui.message_en_ligne = None;
+        self.params_ui.defilement_modale_en_ligne = 0.0;
+        self.params_ui.etat_catalogue_en_ligne = EtatCatalogueEnLigne::ScanEnCours(libelle);
+
+        let (tx, rx) = mpsc::channel();
+        self.rx_scan_catalogue = Some(rx);
+        thread::spawn(move || {
+            let res = scanner_depot_github_sync(&source);
+            let _ = tx.send(res);
+        });
+    }
+
+    fn lancer_install_module_en_ligne(&mut self, module: ModuleEnLigne) {
+        if !self.reglages.reseau_autorise || self.params_ui.install_en_cours_chemin.is_some() {
+            return;
+        }
+        let chemin_cle = module.chemin.clone();
+        self.params_ui.install_en_cours_chemin = Some(chemin_cle.clone());
+        self.params_ui.message_en_ligne =
+            Some((format!("Téléchargement de « {} »…", module.nom), false));
+
+        let (tx, rx) = mpsc::channel();
+        self.rx_install_module = Some(rx);
+        thread::spawn(move || {
+            let res = installer_module_en_ligne_sync(&module);
+            let _ = tx.send((chemin_cle, res));
+        });
+    }
+
+    fn appliquer_module_installe(&mut self, inst: &ModuleInstalle) {
+        match inst {
+            ModuleInstalle::Theme { chemin, theme } => {
+                let nom = theme.nom.clone();
+                self.reglages
+                    .appliquer_fichier_theme_depuis(Some(chemin.clone()), theme.clone());
+                self.rafraichir_theme();
+                self.notifier_statut(format!("THÈME APPLIQUÉ : {nom}"));
+            }
+            ModuleInstalle::Deco { chemin, deco } => {
+                let nom = deco.nom.clone();
+                self.reglages
+                    .appliquer_fichier_deco_depuis(Some(chemin.clone()), deco.clone());
+                self.rafraichir_theme();
+                self.notifier_statut(format!("DÉCORATION APPLIQUÉE : {nom}"));
+            }
+            ModuleInstalle::Visu { chemin, visu } => {
+                let nom = visu.nom.clone();
+                self.reglages
+                    .appliquer_fichier_visu_depuis(Some(chemin.clone()), visu.clone());
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("VISUALISATION APPLIQUÉE : {nom}"));
+            }
+            ModuleInstalle::Fx { chemin, fx } => {
+                let nom = fx.nom.clone();
+                self.reglages
+                    .appliquer_fichier_fx_depuis(Some(chemin.clone()), fx.clone());
+                self.moteur.regler_eq(self.reglages.eq.clone());
+                self.moteur.regler_effets(self.reglages.effets.clone());
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("PACK FX APPLIQUÉ : {nom}"));
+            }
+        }
+    }
+
+    fn traiter_retours_catalogue_en_ligne(&mut self) {
+        if let Some(ref rx) = self.rx_scan_catalogue {
+            if let Ok(res) = rx.try_recv() {
+                self.rx_scan_catalogue = None;
+                match res {
+                    Ok(cat) => {
+                        let nb = cat.modules.len();
+                        let src = cat.source.identifiant();
+                        self.params_ui.etat_catalogue_en_ligne = EtatCatalogueEnLigne::Pret(cat);
+                        self.params_ui.message_en_ligne = None;
+                        self.notifier_statut(format!("CATALOGUE GITHUB : {nb} MODULE(S) ({src})"));
+                    }
+                    Err(err) => {
+                        self.params_ui.etat_catalogue_en_ligne =
+                            EtatCatalogueEnLigne::Erreur(err.clone());
+                        self.params_ui.message_en_ligne = Some((err, true));
+                    }
+                }
+            }
+        }
+        if let Some(ref rx) = self.rx_install_module {
+            if let Ok((chemin_cle, res)) = rx.try_recv() {
+                self.rx_install_module = None;
+                self.params_ui.install_en_cours_chemin = None;
+                match res {
+                    Ok(inst) => {
+                        let nom = inst.nom().to_string();
+                        let badge = inst.categorie().badge();
+                        self.params_ui
+                            .modules_installes_session
+                            .insert(chemin_cle, inst);
+                        self.rafraichir_catalogues_locaux();
+                        let msg = format!("{badge} « {nom} » installé — cliquez sur APPLIQUER pour l'essayer.");
+                        self.params_ui.message_en_ligne = Some((msg, false));
+                        self.notifier_statut(format!("{badge} INSTALLÉ : {nom}"));
+                    }
+                    Err(err) => {
+                        self.params_ui.message_en_ligne = Some((err.clone(), true));
+                        self.notifier_statut(format!("INSTALLATION MODULE : {err}"));
+                    }
+                }
+            }
+        }
+    }
+
+    fn gerer_clavier_champ_depot(
+        &mut self,
+        nommee: Option<Nommee>,
+        texte: Option<&str>,
+        mods: Modificateurs,
+        dans_fenetre_en_ligne: bool,
+    ) -> bool {
+        let actif = if dans_fenetre_en_ligne {
+            self.params_ui.champ_depot_actif_fenetre
+        } else {
+            self.params_ui.champ_depot_actif_systeme
+        };
+        if !actif {
+            return false;
+        }
+        if nommee == Some(Nommee::Echap) {
+            if dans_fenetre_en_ligne {
+                self.params_ui.champ_depot_actif_fenetre = false;
+            } else {
+                self.params_ui.champ_depot_actif_systeme = false;
+            }
+            return true;
+        }
+        if nommee == Some(Nommee::Entree) {
+            if dans_fenetre_en_ligne {
+                self.params_ui.champ_depot_actif_fenetre = false;
+                self.lancer_scan_catalogue_en_ligne();
+            } else {
+                self.params_ui.champ_depot_actif_systeme = false;
+                if let Ok(src) = normaliser_depot_github(&self.params_ui.champ_depot_texte) {
+                    let lib = src.libelle_complet();
+                    self.params_ui.champ_depot_texte = lib.clone();
+                    self.reglages.depot_modules_github = lib;
+                    self.planifier_sauvegarde(false);
+                }
+            }
+            return true;
+        }
+        if nommee == Some(Nommee::Retour) {
+            self.params_ui.champ_depot_texte.pop();
+            return true;
+        }
+        if mods.ctrl && !mods.alt {
+            if let Some(t) = texte {
+                match t.to_ascii_lowercase().as_str() {
+                    "a" => {
+                        self.params_ui.champ_depot_texte.clear();
+                        return true;
+                    }
+                    "c" => {
+                        if let Some(ref mut pp) = self.presse_papiers {
+                            pp.ecrire(&self.params_ui.champ_depot_texte);
+                        }
+                        return true;
+                    }
+                    "v" => {
+                        if let Some(ref mut pp) = self.presse_papiers {
+                            if let Some(colle) = pp.lire() {
+                                let propre: String = colle
+                                    .lines()
+                                    .next()
+                                    .unwrap_or("")
+                                    .trim()
+                                    .chars()
+                                    .take(140)
+                                    .collect();
+                                if !propre.is_empty() {
+                                    self.params_ui.champ_depot_texte = propre;
+                                }
+                            }
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            return true;
+        }
+        if !mods.ctrl && !mods.alt {
+            if let Some(t) = texte {
+                for ch in t.chars() {
+                    if !ch.is_control()
+                        && !ch.is_whitespace()
+                        && self.params_ui.champ_depot_texte.chars().count() < 140
+                    {
+                        self.params_ui.champ_depot_texte.push(ch);
+                    }
+                }
+                return true;
+            }
+        }
+        true
+    }
+
+    fn traiter_clic_fenetre_catalogue_en_ligne(
+        &mut self,
+        geo: &GeometrieModaleEnLigne,
+        x: f32,
+        y: f32,
+    ) {
+        if geo.bouton_fermer.contient(x, y) || geo.bouton_fermer_bas.contient(x, y) {
+            self.params_ui.modale_en_ligne_ouverte = false;
+            self.params_ui.champ_depot_actif_fenetre = false;
+            return;
+        }
+        if geo.champ_depot.l > 0.0 && geo.champ_depot.contient(x, y) {
+            self.params_ui.champ_depot_actif_fenetre = true;
+            return;
+        }
+        self.params_ui.champ_depot_actif_fenetre = false;
+
+        if geo.bouton_officiel.l > 0.0 && geo.bouton_officiel.contient(x, y) {
+            self.params_ui.champ_depot_texte = DEPOT_MODULES_OFFICIEL.to_string();
+            self.reglages.depot_modules_github = DEPOT_MODULES_OFFICIEL.to_string();
+            self.planifier_sauvegarde(false);
+            self.lancer_scan_catalogue_en_ligne();
+            return;
+        }
+        if geo.bouton_scanner.l > 0.0 && geo.bouton_scanner.contient(x, y) {
+            self.lancer_scan_catalogue_en_ligne();
+            return;
+        }
+        for (zf, filtre) in geo.boutons_filtre {
+            if zf.l > 0.0 && zf.contient(x, y) {
+                self.params_ui.filtre_en_ligne = filtre;
+                self.params_ui.defilement_modale_en_ligne = 0.0;
+                return;
+            }
+        }
+        for &(za, idx) in &geo.lignes_appliquer {
+            if za.contient(x, y) {
+                let cle = self
+                    .params_ui
+                    .etat_catalogue_en_ligne
+                    .resultat()
+                    .and_then(|r| r.modules.get(idx))
+                    .map(|m| m.chemin.clone());
+                if let Some(cle) = cle {
+                    if let Some(inst) = self.params_ui.modules_installes_session.get(&cle).cloned() {
+                        self.appliquer_module_installe(&inst);
+                    }
+                }
+                return;
+            }
+        }
+        for &(zi, idx) in &geo.lignes_installer {
+            if zi.contient(x, y) {
+                let module = self
+                    .params_ui
+                    .etat_catalogue_en_ligne
+                    .resultat()
+                    .and_then(|r| r.modules.get(idx))
+                    .cloned();
+                if let Some(m) = module {
+                    self.lancer_install_module_en_ligne(m);
+                }
+                return;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn peindre_contenu_fenetre_en_ligne(
+        &mut self,
+        toile: &mut Toile,
+        image: &mut Image,
+        rep: u32,
+        w: f32,
+        h: f32,
+        d: f32,
+        survol: Option<[f32; 2]>,
+        afficher_entete: bool,
+    ) {
+        let z_ecran = Zone::new(0.0, 0.0, w, h);
+        rect(image, rep, z_ecran, self.theme.fond);
+        if self.theme.full_theme_actif() {
+            peindre_fond_jaquette_full_theme(
+                image,
+                rep,
+                z_ecran,
+                if self.a_pochette_courante {
+                    self.texture_pochette_carree
+                } else {
+                    None
+                },
+                &self.theme,
+            );
+        } else {
+            cadre_materiel(image, rep, &self.theme, z_ecran, self.theme.surface);
+        }
+        let jeu_fille = self.synchroniser_textures_papier(toile);
+        if let Some(jeu) = jeu_fille {
+            peindre_pate_papier_alpha(
+                image,
+                rep,
+                z_ecran,
+                jeu,
+                if self.theme.full_theme_actif() { 0.14 } else { 1.0 },
+                d,
+            );
+        }
+        let corps = if afficher_entete {
+            let z_ent = Zone::new(0.0, 0.0, w, 28.0);
+            let z_fermer = entete_modale(
+                toile,
+                image,
+                rep,
+                &self.theme,
+                z_ent,
+                "05G",
+                "[ CATALOGUE EN LIGNE · GITHUB ]",
+                survol,
+                d,
+            );
+            self.geo_fille_entete.insert(
+                ID_FENETRE_EN_LIGNE.to_string(),
+                (z_ent, Zone::default(), Zone::default(), z_fermer),
+            );
+            Zone::new(0.0, 28.0, w, (h - 28.0).max(40.0))
+        } else {
+            self.geo_fille_entete.remove(ID_FENETRE_EN_LIGNE);
+            z_ecran
+        };
+
+        self.geo_modale_en_ligne = peindre_fenetre_catalogue_en_ligne(
+            toile,
+            image,
+            rep,
+            &self.theme,
+            corps,
+            &self.reglages,
+            &mut self.params_ui,
+            survol,
+            d,
+        );
+    }
+
     /// Ajuste automatiquement la taille de la fenêtre mère dès qu'une vue est ajoutée, retirée,
     /// détachée, réancrée ou qu'une modale interne / le mode léger bascule, sans jamais combattre
     /// un redimensionnement manuel ni toucher une fenêtre maximisée ou plein écran.
@@ -5201,6 +5635,10 @@ impl BinampApp {
         }
         if geo.bouton_importer.l > 0.0 && geo.bouton_importer.contient(x, y) {
             self.ouvrir_selecteur_importer_theme();
+            return;
+        }
+        if geo.bouton_en_ligne.l > 0.0 && geo.bouton_en_ligne.contient(x, y) {
+            self.ouvrir_catalogue_en_ligne(FiltreCatalogueEnLigne::Theme);
             return;
         }
         if geo.bouton_actualiser.l > 0.0 && geo.bouton_actualiser.contient(x, y) {
@@ -5566,6 +6004,19 @@ impl BinampApp {
     }
 
     fn traiter_clic_parametres(&mut self, geo: &GeometrieParametres, x: f32, y: f32) -> bool {
+        if !(geo.champ_depot_modules.l > 0.0 && geo.champ_depot_modules.contient(x, y)) {
+            if self.params_ui.champ_depot_actif_systeme {
+                self.params_ui.champ_depot_actif_systeme = false;
+                if let Ok(src) = normaliser_depot_github(&self.params_ui.champ_depot_texte) {
+                    let lib = src.libelle_complet();
+                    self.params_ui.champ_depot_texte = lib.clone();
+                    if self.reglages.depot_modules_github != lib {
+                        self.reglages.depot_modules_github = lib;
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+            }
+        }
         for (zo, ong) in geo.onglets {
             if zo.contient(x, y) {
                 self.params_ui.onglet = ong;
@@ -5580,6 +6031,10 @@ impl BinampApp {
                 }
                 return true;
             }
+        }
+        if geo.bouton_en_ligne_themes.l > 0.0 && geo.bouton_en_ligne_themes.contient(x, y) {
+            self.ouvrir_catalogue_en_ligne(FiltreCatalogueEnLigne::Theme);
+            return true;
         }
         if geo.bouton_importer_theme.l > 0.0 && geo.bouton_importer_theme.contient(x, y) {
             self.ouvrir_selecteur_importer_theme();
@@ -5982,6 +6437,31 @@ impl BinampApp {
         }
         if geo.bouton_installer_maj.l > 0.0 && geo.bouton_installer_maj.contient(x, y) {
             self.lancer_installation_maj();
+            return true;
+        }
+        if geo.champ_depot_modules.l > 0.0 && geo.champ_depot_modules.contient(x, y) {
+            self.params_ui.champ_depot_actif_systeme = true;
+            return true;
+        }
+        if geo.bouton_depot_officiel.l > 0.0 && geo.bouton_depot_officiel.contient(x, y) {
+            self.params_ui.champ_depot_texte = DEPOT_MODULES_OFFICIEL.to_string();
+            self.reglages.depot_modules_github = DEPOT_MODULES_OFFICIEL.to_string();
+            self.params_ui.etat_catalogue_en_ligne = EtatCatalogueEnLigne::Inactif;
+            self.planifier_sauvegarde(false);
+            self.notifier_statut("DÉPÔT MODULES RÉINITIALISÉ (8run0d/Binamp)");
+            return true;
+        }
+        if geo.bouton_catalogue_en_ligne.l > 0.0 && geo.bouton_catalogue_en_ligne.contient(x, y) {
+            if let Ok(src) = normaliser_depot_github(&self.params_ui.champ_depot_texte) {
+                let lib = src.libelle_complet();
+                if self.reglages.depot_modules_github != lib {
+                    self.reglages.depot_modules_github = lib.clone();
+                    self.params_ui.champ_depot_texte = lib;
+                    self.params_ui.etat_catalogue_en_ligne = EtatCatalogueEnLigne::Inactif;
+                    self.planifier_sauvegarde(false);
+                }
+            }
+            self.ouvrir_catalogue_en_ligne(FiltreCatalogueEnLigne::Tous);
             return true;
         }
         if geo.bouton_raz_panneaux.contient(x, y) {
@@ -6436,6 +6916,11 @@ impl Application for BinampApp {
         if self.mode_catalogue_decos_seul {
             self.peindre_contenu_fenetre_decos(toile, image, rep, w, h, d, self.survol, true);
             return false;
+        }
+        if self.mode_catalogue_en_ligne_seul {
+            self.peindre_contenu_fenetre_en_ligne(toile, image, rep, w, h, d, self.survol, true);
+            return self.params_ui.etat_catalogue_en_ligne.est_en_cours()
+                || self.params_ui.install_en_cours_chemin.is_some();
         }
         if self.mode_export_seul {
             self.peindre_contenu_fenetre_export(toile, image, rep, w, h, d, self.survol, true);
@@ -8674,6 +9159,13 @@ impl Application for BinampApp {
                     return;
                 }
 
+                // Saisie du dépôt GitHub dans Paramètres › Système
+                if self.params_ui.champ_depot_actif_systeme {
+                    if self.gerer_clavier_champ_depot(*nommee, texte.as_deref(), *mods, false) {
+                        return;
+                    }
+                }
+
                 // Échap ferme toujours la modale active en priorité (règle : toujours pouvoir fermer)
                 if *nommee == Some(Nommee::Echap) && self.fermer_modale_active() {
                     return;
@@ -8964,6 +9456,18 @@ impl Application for BinampApp {
                 decorations,
             });
         }
+        if self.params_ui.modale_en_ligne_ouverte {
+            liste.push(FilleDeclaree {
+                id: ID_FENETRE_EN_LIGNE.into(),
+                titre: "Binamp — Catalogue en ligne (GitHub)".into(),
+                taille: self
+                    .reglages
+                    .taille_fille_memorisee(ID_FENETRE_EN_LIGNE, [680.0, 560.0]),
+                position: self.reglages.position_fille_memorisee(ID_FENETRE_EN_LIGNE),
+                premier_plan: false,
+                decorations,
+            });
+        }
         if self.modale_export.ouverte {
             liste.push(FilleDeclaree {
                 id: ID_FENETRE_EXPORT.into(),
@@ -9005,6 +9509,25 @@ impl Application for BinampApp {
             let afficher_entete = !self.decorations.est_masque_auto();
             self.peindre_contenu_fenetre_decos(toile, image, rep, w, h, d, survol, afficher_entete);
             return false;
+        }
+        if id == ID_FENETRE_EN_LIGNE {
+            let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
+            self.taille_filles.insert(id.to_string(), [w, h]);
+            let rep = image.repere(orthographic(0.0, w, h, 0.0, -1.0, 1.0));
+            let survol = self.survol_fille.get(id).copied();
+            let afficher_entete = !self.decorations.est_masque_auto();
+            self.peindre_contenu_fenetre_en_ligne(
+                toile,
+                image,
+                rep,
+                w,
+                h,
+                d,
+                survol,
+                afficher_entete,
+            );
+            return self.params_ui.etat_catalogue_en_ligne.est_en_cours()
+                || self.params_ui.install_en_cours_chemin.is_some();
         }
         if id == ID_FENETRE_EXPORT {
             let (w, h, d) = (taille.largeur, taille.hauteur, taille.densite);
@@ -9669,6 +10192,64 @@ impl Application for BinampApp {
             }
             return;
         }
+        if id == ID_FENETRE_EN_LIGNE {
+            match e {
+                Evenement::Taille(t) => {
+                    self.taille_filles
+                        .insert(id.to_string(), [t.largeur, t.hauteur]);
+                    if self.reglages.memoriser_taille_fille(id, t.largeur, t.hauteur) {
+                        self.planifier_sauvegarde(false);
+                    }
+                }
+                Evenement::Pointeur { x, y } => {
+                    self.survol_fille.insert(id.to_string(), [*x, *y]);
+                }
+                Evenement::Quitte => {
+                    self.survol_fille.remove(id);
+                }
+                Evenement::Molette { dy, x, y, .. } => {
+                    if self.geo_modale_en_ligne.zone_liste.contient(*x, *y) {
+                        self.params_ui.defilement_modale_en_ligne += *dy;
+                    }
+                }
+                Evenement::Appui {
+                    bouton: Bouton::Gauche,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let (x, y) = (*x, *y);
+                    if let Some(&(_, _, _, z_fermer)) = self.geo_fille_entete.get(id) {
+                        if z_fermer.contient(x, y) {
+                            self.params_ui.modale_en_ligne_ouverte = false;
+                            self.params_ui.champ_depot_actif_fenetre = false;
+                            return;
+                        }
+                    }
+                    let geo_cat = self.geo_modale_en_ligne.clone();
+                    self.traiter_clic_fenetre_catalogue_en_ligne(&geo_cat, x, y);
+                }
+                Evenement::Touche {
+                    nommee,
+                    texte,
+                    mods,
+                    ..
+                } => {
+                    if self.params_ui.champ_depot_actif_fenetre {
+                        let _ = self.gerer_clavier_champ_depot(
+                            *nommee,
+                            texte.as_deref(),
+                            *mods,
+                            true,
+                        );
+                    } else if *nommee == Some(Nommee::Echap) {
+                        self.params_ui.modale_en_ligne_ouverte = false;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(pid) = PanneauId::depuis_id_fille(id) else {
             return;
         };
@@ -10129,6 +10710,8 @@ impl Application for BinampApp {
             [680.0, 560.0]
         } else if id == ID_FENETRE_DECOS {
             [660.0, 560.0]
+        } else if id == ID_FENETRE_EN_LIGNE {
+            [680.0, 560.0]
         } else if id == ID_FENETRE_EXPORT {
             [560.0, 440.0]
         } else if id == ID_FENETRE_APROPOS {
@@ -10154,6 +10737,11 @@ impl Application for BinampApp {
         }
         if id == ID_FENETRE_DECOS {
             self.params_ui.modale_decos_ouverte = false;
+            return;
+        }
+        if id == ID_FENETRE_EN_LIGNE {
+            self.params_ui.modale_en_ligne_ouverte = false;
+            self.params_ui.champ_depot_actif_fenetre = false;
             return;
         }
         if id == ID_FENETRE_EXPORT {
@@ -10628,6 +11216,48 @@ mod tests {
         app.fermer_fille(ID_FENETRE_DECOS);
         assert!(!app.params_ui.modale_decos_ouverte);
         assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_DECOS));
+    }
+
+    #[test]
+    fn fenetre_catalogue_en_ligne_et_champ_depot_github() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_EN_LIGNE));
+        assert_eq!(app.reglages.depot_modules_github, DEPOT_MODULES_OFFICIEL);
+
+        // En mode hors-ligne, l'ouverture est refusée et aucune requête n'est lancée
+        app.reglages.reseau_autorise = false;
+        app.ouvrir_catalogue_en_ligne(FiltreCatalogueEnLigne::Theme);
+        assert!(!app.params_ui.modale_en_ligne_ouverte);
+
+        // Avec le réseau autorisé, la fenêtre fille se déclare et se ferme proprement
+        app.reglages.reseau_autorise = true;
+        app.params_ui.modale_en_ligne_ouverte = true;
+        assert!(app.filles().iter().any(|f| f.id == ID_FENETRE_EN_LIGNE));
+
+        // Édition du dépôt GitHub dans Paramètres › Système
+        app.params_ui.champ_depot_actif_systeme = true;
+        assert!(app.gerer_clavier_champ_depot(None, Some("a"), Modificateurs::CTRL, false));
+        assert!(app.params_ui.champ_depot_texte.is_empty());
+        assert!(app.gerer_clavier_champ_depot(
+            None,
+            Some("alice/packs-binamp"),
+            Modificateurs::default(),
+            false
+        ));
+        assert!(app.gerer_clavier_champ_depot(
+            Some(Nommee::Entree),
+            None,
+            Modificateurs::default(),
+            false
+        ));
+        assert_eq!(app.reglages.depot_modules_github, "alice/packs-binamp");
+        assert!(!app.params_ui.champ_depot_actif_systeme);
+
+        app.fermer_fille(ID_FENETRE_EN_LIGNE);
+        assert!(!app.params_ui.modale_en_ligne_ouverte);
+        assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_EN_LIGNE));
     }
 
     #[test]

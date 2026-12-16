@@ -732,6 +732,13 @@ pub struct ReglagesBinamp {
     /// Dernier dossier utilisé pour ouvrir ou importer un fichier / dossier.
     #[serde(default)]
     pub dernier_dossier_ouvert: Option<PathBuf>,
+    /// Dépôt GitHub scanné pour le catalogue en ligne de modules (défaut : `8run0d/Binamp`).
+    #[serde(default = "depot_modules_defaut")]
+    pub depot_modules_github: String,
+}
+
+fn depot_modules_defaut() -> String {
+    crate::catalogue_en_ligne::DEPOT_MODULES_OFFICIEL.to_string()
 }
 
 impl Default for ReglagesBinamp {
@@ -786,6 +793,7 @@ impl Default for ReglagesBinamp {
             codecs: ConfigCodecs::default(),
             geometrie_filles: HashMap::new(),
             dernier_dossier_ouvert: None,
+            depot_modules_github: depot_modules_defaut(),
         }
     }
 }
@@ -1789,21 +1797,26 @@ pub fn lister_themes_utilisateur() -> Vec<(PathBuf, FichierTheme)> {
     out
 }
 
-/// Importe et valide un fichier `.binamptheme` (JSON ou paquet ZIP v3), le copie dans le dossier thèmes utilisateur.
-pub fn importer_fichier_theme(source: &Path) -> Result<(PathBuf, FichierTheme), String> {
-    let octets = fs::read(source)
-        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
-    let (theme, _) = FichierTheme::depuis_octets(&octets)?;
+/// Valide et installe un paquet `.binamptheme` (JSON ou ZIP v3) depuis ses octets dans le dossier thèmes utilisateur.
+pub fn importer_octets_theme(octets: &[u8]) -> Result<(PathBuf, FichierTheme), String> {
+    let (theme, _) = FichierTheme::depuis_octets(octets)?;
     let dir = dossier_themes().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| format!("Création dossier thèmes impossible : {e}"))?;
     let dest = dir.join(slug_nom_pack(&theme.nom, "theme", EXTENSION_THEME));
-    if est_archive_zip(&octets) {
-        fs::write(&dest, &octets).map_err(|e| format!("Écriture paquet thème impossible : {e}"))?;
+    if est_archive_zip(octets) {
+        fs::write(&dest, octets).map_err(|e| format!("Écriture paquet thème impossible : {e}"))?;
     } else {
         let json = theme.vers_json()?;
         fs::write(&dest, json).map_err(|e| format!("Écriture thème impossible : {e}"))?;
     }
     Ok((dest, theme))
+}
+
+/// Importe et valide un fichier `.binamptheme` (JSON ou paquet ZIP v3), le copie dans le dossier thèmes utilisateur.
+pub fn importer_fichier_theme(source: &Path) -> Result<(PathBuf, FichierTheme), String> {
+    let octets = fs::read(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    importer_octets_theme(&octets)
 }
 
 /// Exporte un thème au format `.binamptheme` vers le chemin choisi.
@@ -1995,22 +2008,27 @@ pub fn lister_decos_utilisateur() -> Vec<(PathBuf, FichierDeco)> {
     out
 }
 
-/// Importe et valide un fichier `.binampdeco` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
-pub fn importer_fichier_deco(source: &Path) -> Result<(PathBuf, FichierDeco), String> {
-    let octets = fs::read(source)
-        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
-    let (deco, _) = FichierDeco::depuis_octets(&octets)?;
+/// Valide et installe un paquet `.binampdeco` (JSON ou ZIP v3) depuis ses octets dans le dossier utilisateur.
+pub fn importer_octets_deco(octets: &[u8]) -> Result<(PathBuf, FichierDeco), String> {
+    let (deco, _) = FichierDeco::depuis_octets(octets)?;
     let dir = dossier_decos().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| format!("Création dossier décos impossible : {e}"))?;
     let dest = dir.join(slug_nom_pack(&deco.nom, "deco", EXTENSION_DECO));
-    if est_archive_zip(&octets) {
-        fs::write(&dest, &octets)
+    if est_archive_zip(octets) {
+        fs::write(&dest, octets)
             .map_err(|e| format!("Écriture paquet décoration impossible : {e}"))?;
     } else {
         let json = deco.vers_json()?;
         fs::write(&dest, json).map_err(|e| format!("Écriture décoration impossible : {e}"))?;
     }
     Ok((dest, deco))
+}
+
+/// Importe et valide un fichier `.binampdeco` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
+pub fn importer_fichier_deco(source: &Path) -> Result<(PathBuf, FichierDeco), String> {
+    let octets = fs::read(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    importer_octets_deco(&octets)
 }
 
 /// Exporte une décoration au format `.binampdeco` vers le chemin choisi.
@@ -2065,22 +2083,27 @@ pub fn lister_visus_utilisateur() -> Vec<(PathBuf, FichierVisu)> {
     out
 }
 
-/// Importe et valide un fichier `.binampvisu` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
-pub fn importer_fichier_visu(source: &Path) -> Result<(PathBuf, FichierVisu), String> {
-    let octets = fs::read(source)
-        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
-    let (visu, _) = FichierVisu::depuis_octets(&octets)?;
+/// Valide et installe un paquet `.binampvisu` (JSON ou ZIP v3) depuis ses octets dans le dossier utilisateur.
+pub fn importer_octets_visu(octets: &[u8]) -> Result<(PathBuf, FichierVisu), String> {
+    let (visu, _) = FichierVisu::depuis_octets(octets)?;
     let dir = dossier_visus().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| format!("Création dossier visus impossible : {e}"))?;
     let dest = dir.join(slug_nom_pack(&visu.nom, "visu", EXTENSION_VISU));
-    if est_archive_zip(&octets) {
-        fs::write(&dest, &octets)
+    if est_archive_zip(octets) {
+        fs::write(&dest, octets)
             .map_err(|e| format!("Écriture paquet visualisation impossible : {e}"))?;
     } else {
         let json = visu.vers_json()?;
         fs::write(&dest, json).map_err(|e| format!("Écriture visualisation impossible : {e}"))?;
     }
     Ok((dest, visu))
+}
+
+/// Importe et valide un fichier `.binampvisu` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
+pub fn importer_fichier_visu(source: &Path) -> Result<(PathBuf, FichierVisu), String> {
+    let octets = fs::read(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    importer_octets_visu(&octets)
 }
 
 /// Exporte une visualisation au format `.binampvisu` vers le chemin choisi.
@@ -2136,21 +2159,26 @@ pub fn lister_fx_utilisateur() -> Vec<(PathBuf, FichierFx)> {
     out
 }
 
-/// Importe et valide un fichier `.binampfx` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
-pub fn importer_fichier_fx(source: &Path) -> Result<(PathBuf, FichierFx), String> {
-    let octets = fs::read(source)
-        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
-    let (fx, _) = FichierFx::depuis_octets(&octets)?;
+/// Valide et installe un paquet `.binampfx` (JSON ou ZIP v3) depuis ses octets dans le dossier utilisateur.
+pub fn importer_octets_fx(octets: &[u8]) -> Result<(PathBuf, FichierFx), String> {
+    let (fx, _) = FichierFx::depuis_octets(octets)?;
     let dir = dossier_fx().ok_or_else(|| "Dossier de configuration introuvable.".to_string())?;
     fs::create_dir_all(&dir).map_err(|e| format!("Création dossier FX impossible : {e}"))?;
     let dest = dir.join(slug_nom_pack(&fx.nom, "fx", EXTENSION_FX));
-    if est_archive_zip(&octets) {
-        fs::write(&dest, &octets).map_err(|e| format!("Écriture paquet FX impossible : {e}"))?;
+    if est_archive_zip(octets) {
+        fs::write(&dest, octets).map_err(|e| format!("Écriture paquet FX impossible : {e}"))?;
     } else {
         let json = fx.vers_json()?;
         fs::write(&dest, json).map_err(|e| format!("Écriture pack FX impossible : {e}"))?;
     }
     Ok((dest, fx))
+}
+
+/// Importe et valide un fichier `.binampfx` (JSON ou paquet ZIP v3), le copie dans le dossier utilisateur.
+pub fn importer_fichier_fx(source: &Path) -> Result<(PathBuf, FichierFx), String> {
+    let octets = fs::read(source)
+        .map_err(|e| format!("Lecture impossible de {} : {e}", source.display()))?;
+    importer_octets_fx(&octets)
 }
 
 /// Convertit une teinte TSL (H en degrés, S et L en 0..1) vers RVB 8 bits.

@@ -5,6 +5,7 @@
 mod acces;
 mod app;
 mod assignations;
+mod catalogue_en_ligne;
 mod decorations;
 mod ipc;
 mod maj;
@@ -156,6 +157,9 @@ fn main() {
             }
             "--catalogue-decos" => {
                 opts.mode_catalogue_decos_seul = true;
+            }
+            "--catalogue-en-ligne" => {
+                opts.mode_catalogue_en_ligne_seul = true;
             }
             "--fenetre-export" => {
                 opts.ouvrir_export = true;
