@@ -13,6 +13,7 @@ Les entrées les plus récentes sont en tête. La présentation vitrine et l'ét
   - téléchargement plafonné à 16 Mo, contrôle SHA-256 si fourni, validation JSON/ZIP v3 avant écriture dans le dossier utilisateur et bouton `APPLIQUER` immédiat ;
   - documentation du fonctionnement, des dépôts tiers et de la soumission par Pull Request (auteur crédité, sélection à la discrétion du mainteneur) dans `LisezMoi.md`, `README.md` et `docs/packs-v3.md`.
 - **Vérifications** : `cargo test --workspace` vert (81 sur 81 tests, 0 avertissement), captures hors écran contrôlées.
+- **Version `0.2.5` préparée pour la Release GitHub (17/12/2026)** : `Cargo.toml`, `Cargo.lock` et `AGENTS.md` alignés en `0.2.5`, tag `v0.2.5` poussé sur `github/main`, installeur Windows `Binamp-Setup.exe` (`0.2.5`) compilé sur `br0` et rangé dans `.archives/release-v0.2.5/`.
 
 ## 16/12/2026 — Version `0.2.4` et thème complet *Golden Hi-Fi*
 
