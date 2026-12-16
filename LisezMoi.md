@@ -26,9 +26,27 @@ Double-cliquez sur un morceau, la lecture démarre instantanément. Pas de compt
 
 ---
 
-## Cinq univers visuels & réglages propres à chaque thème
+## Six univers visuels & réglages propres à chaque thème
 
-Binamp embarque cinq esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture, palette ou lueur, platine choisie).
+Binamp embarque six esthétiques radicalement distinctes — et conserve les **réglages d'apparence indépendamment pour chaque thème** (mode sombre/clair, couleur d'accent, texture, palette ou lueur, platine choisie).
+
+### Thème *Golden Hi-Fi* : or champagne cannelé & chrome poli aux filets d'or
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/medias/theme-golden-hifi-sombre.png" alt="Thème Golden Hi-Fi Sombre — façade or champagne cannelé, spectre LED chaud, visualisations et racks FX dorés" />
+      <br /><strong>Golden Hi-Fi · Or Champagne (Sombre)</strong><br /><sub>Aile gauche cannelée, façade or champagne brossé, bleu-nuit profond et racks FX studio entièrement dorés</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/medias/theme-golden-hifi-clair.png" alt="Thème Golden Hi-Fi Clair — façade chrome poli aux filets d'or, barre de volume dorée et racks FX assortis" />
+      <br /><strong>Golden Hi-Fi · Chrome &amp; Or (Clair)</strong><br /><sub>Façade chrome brossé aux filets dorés, curseur de volume or et racks Compresseur, EQ, Stéréo &amp; Tonalité harmonisés</sub>
+    </td>
+  </tr>
+</table>
+
+- **Façade haute couture & finitions métalliques** : aluminium champagne brossé avec aile cannelée verticale, double filet doré et gros potentiomètre de volume en mode Sombre ; chrome poli aux filets d'or et barre de volume horizontale dorée en mode Clair.
+- **Tous les racks FX et la visualisation habillés en Golden Hi-Fi** : Égaliseur 3D doré, Compresseur à potentiomètres or, poussoirs `RATIO` LED ambre et VU-mètre GR rétroéclairé, Imagerie Stéréo à goniomètre or/menthe et corrélateur LED, Tonalité sur afficheur verre noir biseauté avec accordeur et chromagramme 12 demi-tons, Playlist en verre fumé et cadre de visualisation à double chanfrein doré.
 
 ### Thème *Nothing* : design industriel en mode portrait (lecteur rouge tournant, police NDot & matrice LED)
 

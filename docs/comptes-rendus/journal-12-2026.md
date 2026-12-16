@@ -3,6 +3,14 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 16/12/2026 — Version `0.2.4` et thème complet *Golden Hi-Fi*
+
+- **Nouveau thème *Golden Hi-Fi*** (`37da1d2`, `55a9002`, `themes/golden-hifi.binamptheme`, `crates/binamp-visuel/src/golden_hifi.rs`) :
+  - 6ᵉ univers visuel haute couture : façade aluminium or champagne brossé avec aile gauche cannelée, double filet doré et gros potentiomètre volume en mode Sombre ; chrome poli aux filets d'or et curseur de volume doré en mode Clair ;
+  - habillage complet de toutes les vues et racks FX : Égaliseur 3D doré, Compresseur (2 gros knobs or, 4 petits moletés, colonne `RATIO` LED ambre, VU-mètre GR rétroéclairé), Imagerie Stéréo (goniomètre or/menthe, corrélateur 15 segments), Tonalité (afficheur verre noir biseauté, bouton `RAZ`, accordeur LED 15 segments, chromagramme 12 demi-tons), Playlist en verre fumé, cadre Visualisation à double chanfrein doré, barre légère et aperçus Paramètres ;
+  - captures vitrine ajoutées (`docs/medias/theme-golden-hifi-sombre.png` et `theme-golden-hifi-clair.png`) dans `LisezMoi.md` et `README.md`.
+- **Version `0.2.4` préparée pour la Release GitHub** : `Cargo.toml`, `Cargo.lock` et `AGENTS.md` alignés en `0.2.4`, 77 sur 77 tests workspace verts, installation Linux release et reconstruction de l'installeur Windows `Binamp-Setup.exe` (`0.2.4`) sur `br0` (pack `golden-hifi.binamptheme` inclus + init DX12 accélérée `BVue 0.4.0`).
+
 ## 10/12/2026 (matin) — Découplage pré-volume, catalogue des décorations, taille auto et thème *Nothing* en portrait
 
 - **Visualisations et formes d'onde indépendantes du volume d'écoute** (`a3a6ed8`) :
