@@ -25,7 +25,10 @@ use crate::kinetik::{
 };
 use crate::lecteur_vertical::peindre_lecteur_vertical;
 use crate::metal::{peindre_corps_bouton_hifi, peindre_ecran_verre_hifi};
-use crate::papier::{peindre_papier_millimetre, peindre_postit_photo, JeuTexturesPapier};
+use crate::papier::{
+    peindre_papier_millimetre, peindre_postit_photo, peindre_relief_papier, JeuTexturesPapier,
+    NiveauPapier,
+};
 use crate::theme::{
     melanger, BudgetGraphique, CommandeTransport, DispositionTransport, DispositionTransportPerso,
     ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
@@ -332,6 +335,22 @@ pub fn peindre_transport(
                 let h_cp = (tout.h - 2.0).clamp(112.0, 174.0);
                 let w_cp = (h_cp * 0.96).clamp(108.0, 176.0);
                 let z_cp = Zone::new(tout.x + 2.0, tout.y + (tout.h - h_cp) * 0.5, w_cp, h_cp);
+                if theme.style == StyleTheme::Papier {
+                    let z_socle = z_cp.retrait(-2.0);
+                    cadre(img, rep, z_socle, theme.surface_ecran, theme.bord, 1.0);
+                    if let Some(jeu_p) = d.textures_papier {
+                        peindre_relief_papier(
+                            img,
+                            rep,
+                            z_socle,
+                            0.0,
+                            jeu_p,
+                            NiveauPapier::Panneau,
+                            0.92,
+                            densite,
+                        );
+                    }
+                }
                 let prog = if d.duree_sec > 0.01 {
                     (d.position_sec / d.duree_sec) as f32
                 } else {
@@ -736,6 +755,18 @@ pub fn peindre_transport(
     );
     if theme.style == StyleTheme::Papier {
         peindre_papier_millimetre(img, rep, geo.forme_onde, theme);
+        if let Some(jeu_p) = d.textures_papier {
+            peindre_relief_papier(
+                img,
+                rep,
+                geo.forme_onde,
+                0.0,
+                jeu_p,
+                NiveauPapier::Ecran,
+                0.92,
+                densite,
+            );
+        }
         cadre(img, rep, geo.forme_onde, Couleur::TRANSPARENT, theme.bord_fort.alpha(0.65), 1.0);
     }
 
@@ -954,10 +985,34 @@ pub fn peindre_transport(
 
         geo.barre_volume = Zone::new(x_vol, y_cmd, w_vol, bh);
         peindre_jauge_volume(toile, img, rep, theme, geo.barre_volume, d.volume, d.muet, sur(geo.barre_volume), densite);
+        if let (true, Some(jeu_p)) = (theme.style == StyleTheme::Papier, d.textures_papier) {
+            peindre_relief_papier(
+                img,
+                rep,
+                geo.barre_volume,
+                0.0,
+                jeu_p,
+                NiveauPapier::Ecran,
+                0.90,
+                densite,
+            );
+        }
 
         if w_bal > 0.0 {
             geo.barre_balance = Zone::new(geo.barre_volume.droite() + 6.0, y_cmd, w_bal, bh);
             peindre_jauge_balance(toile, img, rep, theme, geo.barre_balance, d.balance, sur(geo.barre_balance), densite);
+            if let (true, Some(jeu_p)) = (theme.style == StyleTheme::Papier, d.textures_papier) {
+                peindre_relief_papier(
+                    img,
+                    rep,
+                    geo.barre_balance,
+                    0.0,
+                    jeu_p,
+                    NiveauPapier::Ecran,
+                    0.90,
+                    densite,
+                );
+            }
         }
     }
 

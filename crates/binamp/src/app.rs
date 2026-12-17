@@ -3424,6 +3424,21 @@ impl BinampApp {
                     );
                 }
                 let sprites_hifi = self.textures_metal.as_ref().map(|j| &j.sprites);
+                if self.theme.style == StyleTheme::Papier {
+                    if let Some(jeu) = self.textures_papier {
+                        // Passe-partout (marge de 7 px autour de l'écran visu) en papier toilé
+                        peindre_relief_papier(
+                            image,
+                            rep,
+                            z_corps,
+                            0.0,
+                            jeu,
+                            NiveauPapier::Panneau,
+                            self.reglages.grain_papier,
+                            d,
+                        );
+                    }
+                }
                 self.geo_visu = peindre_module_visu(
                     toile,
                     image,
@@ -3503,6 +3518,21 @@ impl BinampApp {
                         en_lecture_visu,
                         Some(trame),
                     );
+                }
+                if self.theme.style == StyleTheme::Papier {
+                    if let Some(jeu) = self.textures_papier {
+                        // Fond du Rack FX en papier toilé gaufré posé sous le Post-it photo
+                        peindre_relief_papier(
+                            image,
+                            rep,
+                            z_corps,
+                            0.0,
+                            jeu,
+                            NiveauPapier::Panneau,
+                            self.reglages.grain_papier,
+                            d,
+                        );
+                    }
                 }
                 self.geo_fx = peindre_panneau_fx(
                     toile,
@@ -3645,33 +3675,78 @@ impl BinampApp {
             }
         };
 
-        // En thème Papier : relief toilé + grain d'écriture (crayon sur la playlist calepin, encre ailleurs)
+        // En thème Papier : chaque fond de couleur différente reçoit sa propre matière de papier :
+        // - en-tête : bristol vergé vertical (`Section`)
+        // - passe-partout / Rack FX : toilé gaufré lin (`Panneau`)
+        // - écran de visualisation : papier aquarelle grain torchon (`Visu`)
+        // - calepin Playlist : papier cahier satiné (`Calepin`) + champ filtre en recyclé moucheté (`Ecran`)
         if self.theme.style == StyleTheme::Papier {
             if let Some(jeu) = self.textures_papier {
-                peindre_relief_papier(
-                    image,
-                    rep,
-                    z_pan,
-                    0.0,
-                    jeu,
-                    NiveauPapier::Panneau,
-                    self.reglages.grain_papier,
-                    d,
-                );
-                let style_ecr = if pid == PanneauContenu::Playlist {
-                    TextureEcriture::CrayonPapier
-                } else {
-                    TextureEcriture::EncreImprimerie
-                };
+                let g = self.reglages.grain_papier;
+                peindre_relief_papier(image, rep, z_ent, 0.0, jeu, NiveauPapier::Section, g, d);
                 peindre_grain_ecriture_papier(
                     image,
                     rep,
-                    z_pan,
+                    z_ent,
                     jeu,
-                    self.reglages.grain_papier,
-                    style_ecr,
+                    g,
+                    TextureEcriture::EncreImprimerie,
                     d,
                 );
+                match pid {
+                    PanneauContenu::Visu => {
+                        let z_v = if self.geo_visu.zone_ecran.l > 8.0 && self.geo_visu.zone_ecran.h > 8.0 {
+                            self.geo_visu.zone_ecran
+                        } else {
+                            z_corps
+                        };
+                        peindre_relief_papier(image, rep, z_v, 0.0, jeu, NiveauPapier::Visu, g, d);
+                        peindre_grain_ecriture_papier(
+                            image,
+                            rep,
+                            z_v,
+                            jeu,
+                            g,
+                            TextureEcriture::EncreImprimerie,
+                            d,
+                        );
+                    }
+                    PanneauContenu::Fx => {
+                        peindre_grain_ecriture_papier(
+                            image,
+                            rep,
+                            z_corps,
+                            jeu,
+                            g,
+                            TextureEcriture::EncreImprimerie,
+                            d,
+                        );
+                    }
+                    PanneauContenu::Playlist => {
+                        peindre_relief_papier(image, rep, z_corps, 0.0, jeu, NiveauPapier::Calepin, g, d);
+                        if self.geo_playlist.champ_filtre.l > 8.0 && self.geo_playlist.champ_filtre.h > 8.0 {
+                            peindre_relief_papier(
+                                image,
+                                rep,
+                                self.geo_playlist.champ_filtre,
+                                0.0,
+                                jeu,
+                                NiveauPapier::Ecran,
+                                g,
+                                d,
+                            );
+                        }
+                        peindre_grain_ecriture_papier(
+                            image,
+                            rep,
+                            z_corps,
+                            jeu,
+                            g,
+                            TextureEcriture::CrayonPapier,
+                            d,
+                        );
+                    }
+                }
             }
         } else if self.theme.style == StyleTheme::Hifi {
             if let Some(jeu_m) = self.textures_metal {
@@ -6966,6 +7041,22 @@ impl Application for BinampApp {
                 if self.theme.full_theme_actif() { 0.14 } else { 1.0 },
                 d,
             );
+            // Marges et fond de sous-main de la fenêtre : carton kraft fibreux à grosses vergeures
+            let g_marge = if self.theme.full_theme_actif() {
+                self.reglages.grain_papier * 0.25
+            } else {
+                self.reglages.grain_papier
+            };
+            peindre_relief_papier(
+                image,
+                rep,
+                z_ecran_fond,
+                0.0,
+                jeu,
+                NiveauPapier::Marge,
+                g_marge,
+                d,
+            );
         }
         let jeu_metal = self.synchroniser_textures_metal(toile);
         if let Some(jeu_m) = jeu_metal {
@@ -7095,6 +7186,18 @@ impl Application for BinampApp {
                 d,
                 None,
             );
+            if let Some(jeu) = jeu_papier {
+                peindre_relief_papier(
+                    image,
+                    rep,
+                    z_ecran,
+                    0.0,
+                    jeu,
+                    NiveauPapier::Visu,
+                    self.reglages.grain_papier,
+                    d,
+                );
+            }
             self.geo_params = GeometrieParametres::default();
             self.geo_modale_themes = GeometrieModaleThemes::default();
             self.geo_modale_info_theme = GeometrieModaleInfoTheme::default();
@@ -7159,6 +7262,27 @@ impl Application for BinampApp {
                     d,
                 )
             };
+            if let Some(jeu) = jeu_papier {
+                peindre_relief_papier(
+                    image,
+                    rep,
+                    z_barre,
+                    0.0,
+                    jeu,
+                    NiveauPapier::Section,
+                    self.reglages.grain_papier,
+                    d,
+                );
+                peindre_grain_ecriture_papier(
+                    image,
+                    rep,
+                    z_barre,
+                    jeu,
+                    self.reglages.grain_papier,
+                    TextureEcriture::EncreImprimerie,
+                    d,
+                );
+            }
             self.geo_transport = GeometrieTransport::default();
             if self.menu_ctx.est_ouvert() {
                 let z_ecran = Zone::new(0.0, 0.0, w, h);
@@ -7341,10 +7465,22 @@ impl Application for BinampApp {
                 .min((w_dispo - 180.0 - marge).max(220.0))
         };
 
-        // Bloc Transport + CD directement posé sur le fond de page (plaque alu en Hi-Fi)
+        // Bloc Transport + décoration (feuille vélin coupée net en Papier, plaque alu en Hi-Fi)
         let z_transport = Zone::new(marge, y0, w_gauche, h_transport);
         let sprites_hifi = jeu_metal.as_ref().map(|j| &j.sprites);
-        if let Some(jeu_m) = jeu_metal {
+        if let Some(jeu) = jeu_papier {
+            cadre_materiel(image, rep, &self.theme, z_transport, self.theme.surface_haute);
+            peindre_relief_papier(
+                image,
+                rep,
+                z_transport,
+                0.0,
+                jeu,
+                NiveauPapier::Page,
+                self.reglages.grain_papier,
+                d,
+            );
+        } else if let Some(jeu_m) = jeu_metal {
             if !matches!(
                 self.theme.disposition_transport().mode,
                 binamp_visuel::DispositionTransport::MarantzCd70
@@ -7376,7 +7512,7 @@ impl Application for BinampApp {
             sprites_hifi,
         );
         // Fin filet séparateur entre commandes et panneaux (uniquement si panneaux empilés dessous)
-        if a_des_panneaux && !portrait_cote_a_cote {
+        if a_des_panneaux && !portrait_cote_a_cote && jeu_papier.is_none() {
             ligne(
                 image,
                 rep,
@@ -7388,19 +7524,8 @@ impl Application for BinampApp {
                 1.0,
             );
         }
-        // En thème Papier : relief vélin + grain d'encre d'imprimerie sur le fond et la zone Transport
+        // En thème Papier : grain d'encre d'imprimerie par-dessus les textes du Transport
         if let Some(jeu) = jeu_papier {
-            let z_corps_p = Zone::new(0.0, 34.0, w, (h - 34.0 - h_pied).max(40.0));
-            peindre_relief_papier(
-                image,
-                rep,
-                z_corps_p,
-                0.0,
-                jeu,
-                NiveauPapier::Page,
-                self.reglages.grain_papier,
-                d,
-            );
             peindre_grain_ecriture_papier(
                 image,
                 rep,
@@ -7638,6 +7763,15 @@ impl Application for BinampApp {
                 jeu,
                 NiveauPapier::Section,
                 self.reglages.grain_papier,
+                d,
+            );
+            peindre_grain_ecriture_papier(
+                image,
+                rep,
+                z_pied,
+                jeu,
+                self.reglages.grain_papier,
+                TextureEcriture::EncreImprimerie,
                 d,
             );
         }
@@ -9952,14 +10086,33 @@ impl Application for BinampApp {
         }
 
         if let Some(jeu) = jeu_fille {
+            let niveau_fille = match pid {
+                PanneauId::Visu => NiveauPapier::Visu,
+                PanneauId::Playlist => NiveauPapier::Calepin,
+                PanneauId::Parametres => NiveauPapier::Section,
+                _ => NiveauPapier::Panneau,
+            };
             peindre_relief_papier(
                 image,
                 rep,
                 Zone::new(0.0, 0.0, w, h),
                 0.0,
                 jeu,
-                NiveauPapier::Panneau,
+                niveau_fille,
                 self.reglages.grain_papier,
+                d,
+            );
+            peindre_grain_ecriture_papier(
+                image,
+                rep,
+                Zone::new(0.0, 0.0, w, h),
+                jeu,
+                self.reglages.grain_papier,
+                if pid == PanneauId::Playlist {
+                    TextureEcriture::CrayonPapier
+                } else {
+                    TextureEcriture::EncreImprimerie
+                },
                 d,
             );
             peindre_lumiere_papier(
