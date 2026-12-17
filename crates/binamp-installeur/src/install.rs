@@ -87,7 +87,123 @@ impl OptionsInstallation {
     }
 }
 
-/// Décompresse un blob pack zlib et écrit les fichiers dans `dossier_dest`.
+/// Normalise un dossier saisi ou lu depuis le registre (retire guillemets, caractères de contrôle
+/// et séparateurs finaux redondants qui peuvent déclencher `ERROR_BAD_PATHNAME` sous Windows).
+pub fn normaliser_dossier_cible(dossier: &Path) -> PathBuf {
+    let brut = dossier.to_string_lossy();
+    let propre: String = brut
+        .trim()
+        .trim_matches('"')
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let propre = propre.trim();
+    // Conserver une éventuelle racine `C:\`, sinon retirer les séparateurs finaux parasites
+    let sans_fin = if propre.len() > 3 {
+        propre.trim_end_matches(['\\', '/'])
+    } else {
+        propre
+    };
+    if sans_fin.is_empty() {
+        dossier_installation_defaut()
+    } else {
+        PathBuf::from(sans_fin)
+    }
+}
+
+/// Crée un dossier de manière sûre sous Windows : retire un éventuel fichier bloquant au même nom,
+/// crée niveau par niveau et réessaie brièvement en cas d'erreur transitoire d'un scan antivirus
+/// (`os error 5`, `32`, `161`, `183`).
+fn creer_dossier_sur(dossier: &Path) -> Result<(), String> {
+    if dossier.is_dir() {
+        return Ok(());
+    }
+    if dossier.exists() && !dossier.is_dir() {
+        autoriser_ecriture(dossier);
+        let _ = fs::remove_file(dossier);
+    }
+
+    // Construire progressivement les ancêtres manquants
+    let mut a_creer = Vec::new();
+    let mut cur = dossier;
+    while !cur.as_os_str().is_empty() && !cur.is_dir() {
+        a_creer.push(cur.to_path_buf());
+        match cur.parent() {
+            Some(p) if p != cur => cur = p,
+            _ => break,
+        }
+    }
+    a_creer.reverse();
+
+    for niveau in &a_creer {
+        if niveau.is_dir() {
+            continue;
+        }
+        if niveau.exists() && !niveau.is_dir() {
+            autoriser_ecriture(niveau);
+            let _ = fs::remove_file(niveau);
+        }
+        let mut dernier_err: Option<io::Error> = None;
+        for _ in 0..8 {
+            if niveau.is_dir() {
+                dernier_err = None;
+                break;
+            }
+            match fs::create_dir(niveau) {
+                Ok(()) => {
+                    dernier_err = None;
+                    break;
+                }
+                Err(e) if niveau.is_dir() => {
+                    let _ = e;
+                    dernier_err = None;
+                    break;
+                }
+                Err(e) => {
+                    dernier_err = Some(e);
+                    std::thread::sleep(std::time::Duration::from_millis(160));
+                }
+            }
+        }
+        if let Some(e) = dernier_err {
+            let code = e.raw_os_error().unwrap_or(0);
+            let aide = if matches!(code, 5 | 32 | 161) {
+                "\n\nCause fréquente : votre antivirus ou Sécurité Windows bloque l'écriture de \
+                 l'installeur dans ce dossier. Essayez d'autoriser Binamp-Setup.exe dans votre \
+                 antivirus, choisissez un autre dossier (ex. C:\\Binamp), ou utilisez l'archive \
+                 portable Binamp-windows-x86_64-portable.zip (sans installation)."
+            } else {
+                ""
+            };
+            return Err(format!(
+                "Création de {} impossible : {e}{aide}",
+                niveau.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Écrit un fichier de manière tolérante aux verrous transitoires d'un scan antivirus.
+fn ecrire_fichier_tolerant(cible: &Path, donnees: &[u8]) -> Result<(), String> {
+    let mut dernier_err = String::new();
+    for _ in 0..6 {
+        if cible.exists() {
+            autoriser_ecriture(cible);
+        }
+        match fs::write(cible, donnees) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                dernier_err = format!("Écriture de {} impossible : {e}", cible.display());
+                std::thread::sleep(std::time::Duration::from_millis(140));
+            }
+        }
+    }
+    Err(dernier_err)
+}
+
+/// Décompresse un blob pack zlib et écrit les fichiers dans `dossier_dest` sans supprimer/recréer
+/// brutalement le dossier parent (évite les blocages NTFS `DELETE_PENDING` et antivirus).
 pub fn extraire_pack_categorie(blob_zlib: &[u8], dossier_dest: &Path) -> Result<(usize, u64), String> {
     if blob_zlib.is_empty() {
         return Ok((0, 0));
@@ -103,11 +219,11 @@ pub fn extraire_pack_categorie(blob_zlib: &[u8], dossier_dest: &Path) -> Result<
     if nb == 0 {
         return Ok((0, 0));
     }
-    fs::create_dir_all(dossier_dest)
-        .map_err(|e| format!("Création de {} impossible : {e}", dossier_dest.display()))?;
+    creer_dossier_sur(dossier_dest)?;
     let mut cur = 4usize;
     let mut ecrits = 0usize;
     let mut total_octets = 0u64;
+    let mut noms_attendus: Vec<String> = Vec::with_capacity(nb);
     for _ in 0..nb {
         if cur + 4 > brut.len() {
             return Err("Archive de pack tronquée (longueur nom).".into());
@@ -131,17 +247,37 @@ pub fn extraire_pack_categorie(blob_zlib: &[u8], dossier_dest: &Path) -> Result<
             return Err(format!("Nom de fichier interdit dans le pack : {nom}"));
         }
         let cible = dossier_dest.join(nom);
-        fs::write(&cible, &brut[cur..cur + len_data])
-            .map_err(|e| format!("Écriture de {} impossible : {e}", cible.display()))?;
+        ecrire_fichier_tolerant(&cible, &brut[cur..cur + len_data])?;
+        noms_attendus.push(nom.to_ascii_lowercase());
         cur += len_data;
         ecrits += 1;
         total_octets += len_data as u64;
     }
+
+    // Ménage incrémental : retirer uniquement les anciens fichiers obsolètes de cette catégorie
+    if let Ok(entrees) = fs::read_dir(dossier_dest) {
+        for e in entrees.flatten() {
+            let p = e.path();
+            if p.is_file() {
+                let nom_min = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if !noms_attendus.iter().any(|n| n == &nom_min) {
+                    autoriser_ecriture(&p);
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
+
     Ok((ecrits, total_octets))
 }
 
-/// Retire l'attribut lecture seule sur un fichier ou un dossier (fréquent sous Windows).
+/// Retire les attributs lecture seule / caché / système sur un fichier ou un dossier
+/// via l'API Win32 native (`SetFileAttributesW`) sous Windows, sans aucun outil externe.
 fn autoriser_ecriture(chemin: &Path) {
+    #[cfg(windows)]
+    {
+        windows_impl::lever_attributs_natifs(chemin);
+    }
     if let Ok(meta) = fs::metadata(chemin) {
         let mut perms = meta.permissions();
         if perms.readonly() {
@@ -197,12 +333,22 @@ fn supprimer_dossier_tolerant(dir: &Path) {
 }
 
 /// Extrait les catégories de packs cochées dans `<dossier>/packs/{themes,decos,visus,fx}/`
-/// après avoir remis au propre le dossier `packs/` existant (vrai ménage de réinstallation).
+/// et retire proprement les catégories décochées sans jamais détruire puis recréer `packs/`
+/// dans la même milliseconde (évite les blocages NTFS `DELETE_PENDING` et antivirus).
 pub fn installer_packs_selectionnes(opts: &OptionsInstallation) -> Result<(usize, u64), String> {
     let racine_packs = opts.dossier.join("packs");
-    if racine_packs.is_dir() {
-        supprimer_dossier_tolerant(&racine_packs);
+    let aucun_pack = !opts.installer_themes
+        && !opts.installer_decos
+        && !opts.installer_visus
+        && !opts.installer_fx;
+    if aucun_pack {
+        if racine_packs.exists() {
+            supprimer_dossier_tolerant(&racine_packs);
+        }
+        return Ok((0, 0));
     }
+
+    creer_dossier_sur(&racine_packs)?;
     let mut nb_total = 0usize;
     let mut octets_total = 0u64;
     let categories: [(bool, &[u8], &str); 4] = [
@@ -212,10 +358,13 @@ pub fn installer_packs_selectionnes(opts: &OptionsInstallation) -> Result<(usize
         (opts.installer_fx, PACK_FX_ZLIB, "fx"),
     ];
     for (actif, blob, sous) in categories {
+        let cible = racine_packs.join(sous);
         if actif {
-            let (n, o) = extraire_pack_categorie(blob, &racine_packs.join(sous))?;
+            let (n, o) = extraire_pack_categorie(blob, &cible)?;
             nb_total += n;
             octets_total += o;
+        } else if cible.exists() {
+            supprimer_dossier_tolerant(&cible);
         }
     }
     Ok((nb_total, octets_total))
@@ -336,15 +485,12 @@ pub fn formater_args_windows(args: &[String]) -> String {
 }
 
 /// Exécute le nettoyage élevé (appelé par le sous-processus `Binamp-Setup.exe --nettoyer-admin`).
+/// Utilise exclusivement des API fichiers natives (zéro `taskkill`, `takeown`, `icacls` ou `cmd.exe`).
 pub fn executer_nettoyage_admin_cibles(
     cibles: &[PathBuf],
     rapport: Option<&Path>,
 ) -> Result<(), String> {
     let mut erreurs: Vec<String> = Vec::new();
-    #[cfg(windows)]
-    {
-        windows_impl::fermer_binamp_en_cours();
-    }
     for cible in cibles {
         if !chemin_autorise_nettoyage_admin(cible) {
             erreurs.push(format!(
@@ -356,14 +502,7 @@ pub fn executer_nettoyage_admin_cibles(
         if !cible.exists() {
             continue;
         }
-        #[cfg(windows)]
-        {
-            windows_impl::forcer_nettoyage_dossier_windows(cible);
-        }
-        #[cfg(not(windows))]
-        {
-            supprimer_dossier_tolerant(cible);
-        }
+        supprimer_dossier_tolerant(cible);
         if cible.exists() {
             // Vérifie s'il reste réellement un fichier dedans
             let encore_plein = fs::read_dir(cible)
@@ -559,37 +698,37 @@ where
 {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut avertissements: Vec<String> = Vec::new();
-
-    #[cfg(windows)]
-    {
-        progres(3, "Fermeture d'une éventuelle instance de Binamp…");
-        windows_impl::fermer_binamp_en_cours();
-    }
+    let dossier = normaliser_dossier_cible(&opts.dossier);
+    let mut opts_norm = opts.clone();
+    opts_norm.dossier = dossier.clone();
 
     progres(5, "Préparation du dossier d'installation…");
-    verifier_dossier_inscriptible(&opts.dossier)?;
-    nettoyer_residus_installation(&opts.dossier);
+    verifier_dossier_inscriptible(&dossier)?;
+    nettoyer_residus_installation(&dossier);
 
-    if opts.reinitialiser_reglages {
+    if opts_norm.reinitialiser_reglages {
         progres(12, "Nettoyage des anciens réglages utilisateur…");
         nettoyer_reglages_utilisateur()?;
     }
 
-    let chemin_exe = opts.dossier.join("binamp.exe");
-    let chemin_ico = opts.dossier.join("binamp.ico");
-    let chemin_desinst = opts.dossier.join("desinstaller.exe");
+    let chemin_exe = dossier.join("binamp.exe");
+    let chemin_ico = dossier.join("binamp.ico");
+    let chemin_desinst = dossier.join("desinstaller.exe");
 
     progres(20, "Extraction de Binamp…");
     let octets = extraire_binamp(&chemin_exe)?;
 
-    progres(55, "Installation de l'icône et du désinstalleur…");
-    fs::write(&chemin_ico, ICONE_ICO)
-        .map_err(|e| format!("Écriture de {} impossible : {e}", chemin_ico.display()))?;
+    progres(50, "Installation des packs sélectionnés…");
+    let (_, octets_packs) = installer_packs_selectionnes(&opts_norm)?;
+    let octets = octets.saturating_add(octets_packs);
+
+    progres(68, "Installation de l'icône et du désinstalleur…");
+    ecrire_fichier_tolerant(&chemin_ico, ICONE_ICO)?;
 
     if let Ok(courant) = std::env::current_exe() {
         // Ne pas tenter de s'écraser soi-même si lancé depuis le dossier cible
         if !courant.eq_ignore_ascii_case_path(&chemin_desinst) {
-            let tmp_desinst = opts.dossier.join("desinstaller.exe.nouveau");
+            let tmp_desinst = dossier.join("desinstaller.exe.nouveau");
             if fs::copy(&courant, &tmp_desinst).is_ok() {
                 let _ = fs::remove_file(&chemin_desinst);
                 if fs::rename(&tmp_desinst, &chemin_desinst).is_err() {
@@ -599,32 +738,28 @@ where
         }
     }
 
-    progres(62, "Installation des packs sélectionnés…");
-    let (_, octets_packs) = installer_packs_selectionnes(opts)?;
-    let octets = octets.saturating_add(octets_packs);
-
     #[cfg(windows)]
     {
-        progres(70, "Nettoyage et création des raccourcis…");
+        progres(76, "Nettoyage et création des raccourcis…");
         windows_impl::supprimer_raccourcis();
-        let av_racc = windows_impl::creer_raccourcis(opts, &chemin_exe, &chemin_ico, &chemin_desinst)?;
+        let av_racc = windows_impl::creer_raccourcis(&opts_norm, &chemin_exe, &chemin_ico, &chemin_desinst)?;
         avertissements.extend(av_racc);
 
-        if opts.associer_fichiers {
+        if opts_norm.associer_fichiers {
             progres(85, "Association des fichiers audio…");
             windows_impl::enregistrer_associations(&chemin_exe, &chemin_ico)?;
         }
 
-        if opts.inscrire_desinstallation || opts.associer_fichiers {
+        if opts_norm.inscrire_desinstallation || opts_norm.associer_fichiers {
             progres(89, "Ajout au menu contextuel Windows…");
             windows_impl::enregistrer_menu_contextuel(&chemin_exe, &chemin_ico);
         }
 
-        if opts.inscrire_desinstallation {
+        if opts_norm.inscrire_desinstallation {
             progres(93, "Inscription dans les applications Windows…");
             let taille_ko = (octets / 1024).max(1) as u32;
             windows_impl::enregistrer_desinstallation(
-                &opts.dossier,
+                &dossier,
                 &chemin_ico,
                 &chemin_desinst,
                 taille_ko,
@@ -807,7 +942,6 @@ pub mod windows_impl {
     use super::*;
     use std::ffi::{c_void, OsStr, OsString};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::ptr::{null, null_mut};
     use windows_sys::core::{GUID, HRESULT, PCWSTR, PWSTR};
@@ -816,6 +950,9 @@ pub mod windows_impl {
     };
     use windows_sys::Win32::Security::{
         GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, SetFileAttributesW, FILE_ATTRIBUTE_NORMAL, MOVEFILE_DELAY_UNTIL_REBOOT,
     };
     use windows_sys::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -836,7 +973,6 @@ pub mod windows_impl {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CLSID_SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
     const IID_ISHELL_LINK_W: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
     const IID_IPERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
@@ -1403,26 +1539,37 @@ pub mod windows_impl {
         }
     }
 
+    /// Retire les attributs lecture seule / caché / système par l'API Win32 native.
+    pub fn lever_attributs_natifs(chemin: &Path) {
+        let w = vers_utf16(&chemin.to_string_lossy());
+        unsafe {
+            let _ = SetFileAttributesW(w.as_ptr(), FILE_ATTRIBUTE_NORMAL);
+        }
+    }
+
     pub fn planifier_nettoyage_dossier(dossier: &Path) {
-        // Sécurité : ne jamais exécuter rmdir /S sur une racine disque ou un dossier utilisateur entier
-        let composants = dossier.components().count();
-        if composants < 3 {
+        // Sécurité : ne jamais nettoyer une racine disque ou un dossier utilisateur entier
+        if !chemin_autorise_nettoyage_admin(dossier) {
             return;
         }
+        // 1. Tentative immédiate (réussit si lancé hors du dossier installé)
+        let _ = fs::remove_dir_all(dossier);
+        if !dossier.exists() {
+            return;
+        }
+        // 2. Si `desinstaller.exe` est en cours d'exécution depuis ce dossier, planifier sa
+        //    suppression et celle du dossier au redémarrage via l'API Win32 officielle (zéro cmd.exe).
         let desinst = dossier.join("desinstaller.exe");
-        let cmd = format!(
-            "/C \"ping 127.0.0.1 -n 3 > nul & del /F /Q \"{}\" > nul 2>&1 & rmdir /S /Q \"{}\" > nul 2>&1\"",
-            desinst.display(),
-            dossier.display()
-        );
-        let _ = Command::new("cmd.exe")
-            .current_dir(std::env::temp_dir())
-            .raw_arg(cmd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        if desinst.exists() {
+            let desinst_w = vers_utf16(&desinst.to_string_lossy());
+            unsafe {
+                let _ = MoveFileExW(desinst_w.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT);
+            }
+        }
+        let dir_w = vers_utf16(&dossier.to_string_lossy());
+        unsafe {
+            let _ = MoveFileExW(dir_w.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
     }
 
     pub fn lancer_binamp(exe: &Path) {
@@ -1452,93 +1599,6 @@ pub mod windows_impl {
             );
             CloseHandle(token);
             ok != 0 && elev.TokenIsElevated != 0
-        }
-    }
-
-    /// Ferme proprement toute instance de `binamp.exe` encore active avant d'écraser ou nettoyer.
-    pub fn fermer_binamp_en_cours() {
-        let _ = Command::new("taskkill.exe")
-            .args(["/F", "/IM", "binamp.exe"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-    }
-
-    /// Supprime un dossier avec reprise de propriété NTFS (`takeown`), ACL (`icacls`),
-    /// levée d'attributs système/caché/lecture seule (`attrib`) et `rmdir /S /Q`.
-    pub fn forcer_nettoyage_dossier_windows(dir: &Path) {
-        supprimer_dossier_tolerant(dir);
-        if !dir.exists() {
-            return;
-        }
-        let dir_s = dir.to_string_lossy().into_owned();
-        let glob_s = format!(r"{dir_s}\*");
-
-        // 1. Lever les attributs lecture seule / caché / système
-        let _ = Command::new("attrib.exe")
-            .args(["-R", "-S", "-H", &dir_s])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-        let _ = Command::new("attrib.exe")
-            .args(["-R", "-S", "-H", &glob_s, "/S", "/D"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-
-        // 2. Reprendre la propriété NTFS (/D Y sur Windows EN, repli /D O sur Windows FR)
-        let st_en = Command::new("takeown.exe")
-            .args(["/F", &dir_s, "/A", "/R", "/D", "Y"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-        if !st_en.is_ok_and(|s| s.success()) {
-            let _ = Command::new("takeown.exe")
-                .args(["/F", &dir_s, "/A", "/R", "/D", "O"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-        }
-
-        // 3. Donner le contrôle total aux Administrateurs (*S-1-5-32-544) et Tout le monde (*S-1-1-0)
-        //    pour que le processus utilisateur normal puisse ensuite réinstaller proprement.
-        let _ = Command::new("icacls.exe")
-            .args([&dir_s, "/grant", "*S-1-5-32-544:F", "/T", "/C", "/Q"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-        let _ = Command::new("icacls.exe")
-            .args([&dir_s, "/grant", "*S-1-1-0:F", "/T", "/C", "/Q"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-
-        // 4. Suppression directe + repli cmd rmdir
-        supprimer_dossier_tolerant(dir);
-        if dir.exists() {
-            let cmd = format!("/C \"rmdir /S /Q \"{}\" > nul 2>&1\"", dir.display());
-            let _ = Command::new("cmd.exe")
-                .current_dir(std::env::temp_dir())
-                .raw_arg(cmd)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
         }
     }
 
@@ -1757,5 +1817,44 @@ mod tests {
         assert!(executer_nettoyage_admin_cibles(&[interdit], None).is_err());
         let piege = PathBuf::from("/tmp/dossier-non-binamp");
         assert!(executer_nettoyage_admin_cibles(&[piege], None).is_err());
+    }
+
+    #[test]
+    fn normalisation_dossier_retire_guillemets_et_controle() {
+        let brut = Path::new("  \"C:\\Users\\Pabulu Idane\\AppData\\Local\\Programs\\Binamp\\\r\n\"  ");
+        assert_eq!(
+            normaliser_dossier_cible(brut),
+            PathBuf::from(r"C:\Users\Pabulu Idane\AppData\Local\Programs\Binamp")
+        );
+    }
+
+    #[test]
+    fn reinstallation_packs_nettoie_obsoletes_et_remplace_fichier_bloquant() {
+        let base = std::env::temp_dir().join(format!("binamp-packs-incr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        // Cas piège : un fichier nommé `packs` au lieu d'un dossier
+        fs::write(base.join("packs"), b"corrompu").unwrap();
+
+        let opts = OptionsInstallation {
+            dossier: base.clone(),
+            installer_themes: true,
+            installer_decos: false,
+            installer_visus: false,
+            installer_fx: false,
+            ..Default::default()
+        };
+        let (n, _) = installer_packs_selectionnes(&opts).expect("remplacement fichier packs");
+        assert_eq!(n, NB_PACK_THEMES);
+
+        // Ajouter un fichier obsolète dans packs/themes : la réinstallation doit le retirer
+        let obsolete = base.join("packs/themes/ancien-obsolete.binamptheme");
+        fs::write(&obsolete, b"{}").unwrap();
+        let (n2, _) = installer_packs_selectionnes(&opts).expect("ménage incrémental");
+        assert_eq!(n2, NB_PACK_THEMES);
+        assert!(!obsolete.exists());
+        assert!(base.join("packs/themes/golden-hifi.binamptheme").is_file());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

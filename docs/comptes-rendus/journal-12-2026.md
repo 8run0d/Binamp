@@ -3,6 +3,16 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 17/12/2026 — Version `0.2.8` : installeur 100 % Win32 natif anti-faux-positifs + archive portable Windows
+
+- **Diagnostic des échecs Windows sur poste tiers** :
+  - `os error 161` (`ERROR_BAD_PATHNAME`) sur `packs\themes` et blocage ultérieur de `Binamp-Setup.exe` dans `Downloads` (« Windows ne parvient pas à accéder au périphérique, au chemin d'accès ou au fichier spécifié ») déclenchés par l'enchaînement heuristique antivirus (spawn de `taskkill`/`takeown`/`icacls`/`attrib`/`cmd.exe`, auto-copie de l'installeur avant extraction des packs, et suppression suivie immédiatement de recréation du dossier `packs/`).
+- **Correctifs dans `crates/binamp-installeur/`** :
+  - suppression totale de tous les utilitaires shell externes (`0` `cmd.exe`, `0` `powershell.exe`, `0` `taskkill.exe`, `0` `takeown.exe`, `0` `icacls.exe`, `0` `attrib.exe`) : tout passe désormais par les API Win32 natives (`SetFileAttributesW`, `MoveFileExW` `MOVEFILE_DELAY_UNTIL_REBOOT`, `IShellLinkW`, `ShellExecuteExW`) ;
+  - création des dossiers `packs/` niveau par niveau avec retries tolérants (`creer_dossier_sur`), normalisation stricte du chemin cible (`normaliser_dossier_cible`), ménage incrémental des fichiers obsolètes sans jamais supprimer puis recréer `packs/`, et extraction des packs avant la copie de `desinstaller.exe` ;
+  - messages d'erreur actionnables en cas de blocage antivirus (`os error 5/32/161`) ;
+  - livraison conjointe d'une **archive portable Windows sans installeur** (`Binamp-v0.2.8-windows-x86_64-portable.zip` : `binamp.exe` + `packs/`).
+
 ## 17/12/2026 — Version `0.2.7` : Paramètres flottants, mode réduit et élévation UAC à la demande
 
 - **Ergonomie (`c996de7` / GitHub `e87e55b`)** :
