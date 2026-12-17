@@ -197,12 +197,12 @@ fn pixels_relief_famille(mode: ModeTheme, grain: f32, famille: FamilleRelief) ->
                     strie_v + onde_douce + feutre * 0.38
                 }
                 FamilleRelief::AquarelleTorchon => {
-                    // Papier aquarelle pressé à froid : alvéoles organiques fines type Canson torchon
-                    let alveole1 = bruit(u, v, 32, 61);
-                    let alveole2 = bruit(u, v, 64, 62);
-                    let grain_canson = bruit(u, v, 128, 63);
-                    let cuvette = (alveole1 * 0.55 + alveole2 * 0.45).abs();
-                    cuvette * 1.15 + grain_canson * 0.58 + feutre * 0.34
+                    // Papier dessin Canson grain fin : micro-alvéoles serrées et régulières (sans grosses bosses)
+                    let grain_fin1 = bruit(u, v, 128, 61);
+                    let grain_fin2 = bruit(u, v, 192, 62);
+                    let micro_mineral = bruit(u, v, 256, 63);
+                    let cuvette = (grain_fin1 * 0.55 + grain_fin2 * 0.45).abs();
+                    cuvette * 0.72 + micro_mineral * 0.58 + feutre * 0.25
                 }
                 FamilleRelief::CalepinSatine => {
                     // Papier cahier satiné : grain fin très doux et homogène + trame horizontale légère (pas 4 px)
@@ -211,10 +211,12 @@ fn pixels_relief_famille(mode: ModeTheme, grain: f32, famille: FamilleRelief) ->
                     verge_fine + grain_doux * 0.62
                 }
                 FamilleRelief::RecycleMouchete => {
-                    // Papier recyclé pressé : micro-grain serré diagonal + rugosité nerveuse
-                    let diag = (2.0 * PI * ((x + y) as f32 + 0.5) / 6.0).sin() * 0.22;
-                    let nerf = 0.62 * bruit(u, v, 192, 81) + 0.38 * bruit(u, v, 128, 82);
-                    diag + nerf * 0.95
+                    // Papier technique pressé fin : micro-grain serré haute fréquence + très fine trame croisée discrète
+                    let trame_fine = ((2.0 * PI * (x as f32 + 0.5) / 4.0).sin()
+                        * (2.0 * PI * (y as f32 + 0.5) / 4.0).sin())
+                        * 0.18;
+                    let micro = 0.65 * bruit(u, v, 256, 81) + 0.35 * bruit(u, v, 192, 82);
+                    trame_fine + micro * 0.72
                 }
             };
         }
@@ -239,12 +241,12 @@ fn pixels_relief_famille(mode: ModeTheme, grain: f32, famille: FamilleRelief) ->
         (FamilleRelief::Toile, ModeTheme::Sombre) => 0.13,
         (FamilleRelief::BristolVertical, ModeTheme::Clair) => 0.14,
         (FamilleRelief::BristolVertical, ModeTheme::Sombre) => 0.12,
-        (FamilleRelief::AquarelleTorchon, ModeTheme::Clair) => 0.165,
-        (FamilleRelief::AquarelleTorchon, ModeTheme::Sombre) => 0.105,
+        (FamilleRelief::AquarelleTorchon, ModeTheme::Clair) => 0.11,
+        (FamilleRelief::AquarelleTorchon, ModeTheme::Sombre) => 0.075,
         (FamilleRelief::CalepinSatine, ModeTheme::Clair) => 0.088,
         (FamilleRelief::CalepinSatine, ModeTheme::Sombre) => 0.082,
-        (FamilleRelief::RecycleMouchete, ModeTheme::Clair) => 0.15,
-        (FamilleRelief::RecycleMouchete, ModeTheme::Sombre) => 0.125,
+        (FamilleRelief::RecycleMouchete, ModeTheme::Clair) => 0.095,
+        (FamilleRelief::RecycleMouchete, ModeTheme::Sombre) => 0.078,
     };
 
     let mut pixels = vec![0_u8; n * n * 4];
@@ -348,28 +350,23 @@ fn pixels_relief_famille(mode: ModeTheme, grain: f32, famille: FamilleRelief) ->
                     }
                 }
                 FamilleRelief::RecycleMouchete => {
-                    // Petites mouchetures et éclats de pâte recyclée très reconnaissables
-                    let nb = (820.0 * g) as usize;
+                    // Micro-poussières minérales très fines (1 px) propres au papier technique recyclé
+                    let nb = (320.0 * g) as usize;
                     for _ in 0..nb {
                         let cx = (next() * n as f32) as usize % n;
                         let cy = (next() * n as f32) as usize % n;
-                        let a_m = ((24.0 + next() * 36.0) * g).round() as u8;
+                        let a_m = ((10.0 + next() * 14.0) * g).round() as u8;
                         let est_clair = next() > 0.72;
                         let rgb_m = match (mode, est_clair) {
-                            (ModeTheme::Clair, false) => [92_u8, 76, 56],
+                            (ModeTheme::Clair, false) => [102_u8, 88, 68],
                             (ModeTheme::Clair, true) => [252_u8, 247, 232],
-                            (ModeTheme::Sombre, false) => [12_u8, 11, 10],
-                            (ModeTheme::Sombre, true) => [196_u8, 186, 162],
+                            (ModeTheme::Sombre, false) => [14_u8, 13, 12],
+                            (ModeTheme::Sombre, true) => [178_u8, 170, 150],
                         };
-                        let taille_m = if next() > 0.65 { 2usize } else { 1usize };
-                        for dy in 0..taille_m {
-                            for dx in 0..taille_m {
-                                let i = (((cy + dy) % n) * n + ((cx + dx) % n)) * 4;
-                                if a_m > pixels[i + 3] {
-                                    pixels[i..i + 3].copy_from_slice(&rgb_m);
-                                    pixels[i + 3] = a_m;
-                                }
-                            }
+                        let i = (cy * n + cx) * 4;
+                        if a_m > pixels[i + 3] {
+                            pixels[i..i + 3].copy_from_slice(&rgb_m);
+                            pixels[i + 3] = a_m;
                         }
                     }
                 }
@@ -626,13 +623,13 @@ pub fn peindre_relief_papier(
         return;
     }
     let (tex, zoom, alpha) = match niveau {
-        NiveauPapier::Marge => (jeu.relief_marge, 1.05, (0.78 + 0.22 * g).min(1.0)),
-        NiveauPapier::Page => (jeu.relief_velin, 1.0, (0.66 + 0.28 * g).min(0.94)),
-        NiveauPapier::Panneau => (jeu.relief_toile, 1.15, (0.76 + 0.24 * g).min(1.0)),
-        NiveauPapier::Section => (jeu.relief_bristol, 0.95, (0.74 + 0.24 * g).min(0.98)),
-        NiveauPapier::Visu => (jeu.relief_aquarelle, 1.25, (0.82 + 0.18 * g).min(1.0)),
-        NiveauPapier::Calepin => (jeu.relief_calepin, 1.0, (0.62 + 0.26 * g).min(0.88)),
-        NiveauPapier::Ecran => (jeu.relief_recycle, 0.85, (0.76 + 0.24 * g).min(1.0)),
+        NiveauPapier::Marge => (jeu.relief_marge, 0.95, (0.76 + 0.22 * g).min(0.98)),
+        NiveauPapier::Page => (jeu.relief_velin, 0.95, (0.66 + 0.28 * g).min(0.94)),
+        NiveauPapier::Panneau => (jeu.relief_toile, 1.0, (0.74 + 0.24 * g).min(0.98)),
+        NiveauPapier::Section => (jeu.relief_bristol, 0.90, (0.72 + 0.24 * g).min(0.96)),
+        NiveauPapier::Visu => (jeu.relief_aquarelle, 0.82, (0.72 + 0.22 * g).min(0.94)),
+        NiveauPapier::Calepin => (jeu.relief_calepin, 0.95, (0.62 + 0.26 * g).min(0.88)),
+        NiveauPapier::Ecran => (jeu.relief_recycle, 0.78, (0.68 + 0.24 * g).min(0.92)),
     };
     paver_zone_arrondie(img, rep, tex, zone, rayon, zoom, alpha, densite);
 }
