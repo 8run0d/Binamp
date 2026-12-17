@@ -140,12 +140,68 @@ pub fn extraire_pack_categorie(blob_zlib: &[u8], dossier_dest: &Path) -> Result<
     Ok((ecrits, total_octets))
 }
 
+/// Retire l'attribut lecture seule sur un fichier ou un dossier (fréquent sous Windows).
+fn autoriser_ecriture(chemin: &Path) {
+    if let Ok(meta) = fs::metadata(chemin) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(chemin, perms);
+        }
+    }
+}
+
+/// Supprime récursivement autant d'éléments que possible dans `dir` en levant `readonly`
+/// et en tolérant qu'un dossier parent soit temporairement verrouillé (ex. Explorateur ouvert
+/// ou indexation / MAJ Windows en cours).
+fn supprimer_contenu_tolerant(dir: &Path) {
+    autoriser_ecriture(dir);
+    let Ok(entrees) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entrees.flatten() {
+        let p = e.path();
+        autoriser_ecriture(&p);
+        if p.is_dir() {
+            supprimer_contenu_tolerant(&p);
+            let _ = fs::remove_dir(&p);
+        } else if fs::remove_file(&p).is_err() {
+            // Repli sous Windows : renommer un fichier de config verrouillé pour repartir vierge
+            if let Some(nom) = p.file_name().and_then(|n| n.to_str()) {
+                if matches!(nom, "reglages.json" | "playlist.playlist") {
+                    let backup = dir.join(format!("{nom}.old"));
+                    let _ = fs::remove_file(&backup);
+                    let _ = fs::rename(&p, &backup);
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir(dir);
+}
+
+/// Supprime `dir` avec retries courts, levée d'attribut `readonly` et repli fichier par fichier.
+fn supprimer_dossier_tolerant(dir: &Path) {
+    if !dir.exists() {
+        return;
+    }
+    for _ in 0..5 {
+        supprimer_contenu_tolerant(dir);
+        if !dir.exists() {
+            return;
+        }
+        if fs::remove_dir_all(dir).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(180));
+    }
+}
+
 /// Extrait les catégories de packs cochées dans `<dossier>/packs/{themes,decos,visus,fx}/`
 /// après avoir remis au propre le dossier `packs/` existant (vrai ménage de réinstallation).
 pub fn installer_packs_selectionnes(opts: &OptionsInstallation) -> Result<(usize, u64), String> {
     let racine_packs = opts.dossier.join("packs");
     if racine_packs.is_dir() {
-        let _ = fs::remove_dir_all(&racine_packs);
+        supprimer_dossier_tolerant(&racine_packs);
     }
     let mut nb_total = 0usize;
     let mut octets_total = 0u64;
@@ -199,18 +255,24 @@ pub fn reglages_utilisateur_existent() -> bool {
         .is_some()
 }
 
-/// Supprime proprement les réglages utilisateur existants (`%APPDATA%\binamp`).
+/// Supprime proprement les réglages utilisateur existants (`%APPDATA%\binamp`),
+/// en levant les attributs lecture seule et sans faire échouer l'installation si seul
+/// le dossier parent vide reste temporairement verrouillé par Windows / l'Explorateur.
 pub fn nettoyer_reglages_utilisateur() -> Result<(), String> {
     let Some(dir) = dossier_reglages_utilisateur() else {
         return Ok(());
     };
-    if dir.is_dir() {
-        fs::remove_dir_all(&dir).map_err(|e| {
-            format!(
-                "Impossible de supprimer les anciens réglages ({}) : {e}",
-                dir.display()
-            )
-        })?;
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    supprimer_dossier_tolerant(&dir);
+    // Ne bloquer que si `reglages.json` est toujours en place et impossible à écarter
+    if dir.join("reglages.json").is_file() {
+        return Err(format!(
+            "Impossible de réinitialiser {} : un programme verrouille reglages.json. \
+             Fermez Binamp (ou redémarrez Windows) puis réessayez.",
+            dir.display()
+        ));
     }
     Ok(())
 }
@@ -1248,5 +1310,25 @@ mod tests {
         assert!(!d_min.join("packs").exists());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn suppression_dossier_tolerant_leve_lecture_seule() {
+        let base = std::env::temp_dir().join(format!("binamp-inst-ro-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let sous = base.join("themes");
+        fs::create_dir_all(&sous).unwrap();
+        let fic_cfg = base.join("reglages.json");
+        let fic_ro = sous.join("theme.binamptheme");
+        fs::write(&fic_cfg, b"{}").unwrap();
+        fs::write(&fic_ro, b"{}").unwrap();
+        let mut p = fs::metadata(&fic_ro).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&fic_ro, p).unwrap();
+
+        supprimer_dossier_tolerant(&base);
+        assert!(!fic_cfg.exists());
+        assert!(!fic_ro.exists());
+        assert!(!base.exists());
     }
 }
