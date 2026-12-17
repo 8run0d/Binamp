@@ -3,6 +3,16 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 17/12/2026 — Version `0.2.6` : fiabilisation de l'installeur Windows et ménage complet
+
+- **Installeur & désinstalleur Windows (`crates/binamp-installeur/`)** :
+  - création des raccourcis `.lnk` en COM natif Win32 (`IShellLinkW` + `IPersistFile`, `SHGetKnownFolderPath` pour Bureau / OneDrive et Menu Démarrer) — suppression totale de `powershell.exe -EncodedCommand` ;
+  - remplacement atomique de `binamp.exe` (tolérant à une instance encore ouverte via `.old` + retries), vérification d'écriture préalable dans le dossier cible et vrai ménage du dossier `packs/` et des anciens raccourcis lors d'une réinstallation ;
+  - option **« Supprimer les anciens réglages utilisateur détectés »** sur la page Options (affichée uniquement si `%APPDATA%\binamp` existe, décochée par défaut ; drapeau CLI `--reinitialiser-reglages` / `--clean`) ;
+  - auto-détection du mode désinstallation quand l'exécutable est lancé directement sous le nom `desinstaller.exe` (ne relance plus l'installeur), suppression complète du dossier (`rmdir /S /Q`) et proposition de supprimer également les réglages utilisateur ;
+  - assistant Win32 : `AdjustWindowRectExForDpi` (zone client `600×456` nette à tout DPI), anti-rebond sur `Suivant >` / `< Précédent`, navigation clavier `IsDialogMessageW`, compteur d'étapes `1/5..5/5` et pré-remplissage du dossier d'une installation existante.
+- **Version `0.2.6`** : `Cargo.toml`, `Cargo.lock` et `AGENTS.md` alignés en `0.2.6`, 81 sur 81 tests verts, installeur Windows `Binamp-Setup.exe` (`0.2.6`) compilé et éprouvé sur `br0`.
+
 ## 16/12/2026 (soir) — Vitrine épurée et Catalogue en ligne GitHub configurable
 
 - **Vitrine GitHub épurée** (`49e7181`, `public` `87eab5c`) : allègement de `LisezMoi.md` et `README.md` (11 visuels sans doublon, suppression des descriptions d'interface redondantes).

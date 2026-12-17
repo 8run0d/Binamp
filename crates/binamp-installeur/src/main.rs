@@ -14,7 +14,12 @@ use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut silencieux = false;
-    let mut desinstaller = false;
+    // Si l'exécutable est lancé directement sous le nom `desinstaller.exe` (sans `--desinstaller`),
+    // basculer automatiquement en mode désinstallation au lieu de relancer l'installeur.
+    let mut desinstaller = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
+        .is_some_and(|nom| nom.contains("desinst") || nom.contains("uninst"));
     let mut mise_a_jour = false;
     let mut test_ui = false;
     let mut opts = OptionsInstallation::default();
@@ -36,6 +41,7 @@ fn main() {
             "--sans-decos" => opts.installer_decos = false,
             "--sans-visus" => opts.installer_visus = false,
             "--sans-fx" => opts.installer_fx = false,
+            "--reinitialiser-reglages" | "--clean" => opts.reinitialiser_reglages = true,
             "--dossier" => {
                 i += 1;
                 if let Some(d) = args.get(i) {
@@ -59,7 +65,7 @@ fn main() {
 
     if silencieux {
         let res = if desinstaller {
-            executer_desinstallation(dossier_explicite.as_deref(), true)
+            executer_desinstallation(dossier_explicite.as_deref(), true, opts.reinitialiser_reglages)
         } else {
             executer_installation(&opts, |_, _| {}).map(|_| ())
         };

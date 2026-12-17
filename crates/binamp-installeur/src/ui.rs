@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
@@ -32,7 +33,8 @@ use windows_sys::Win32::UI::Controls::{
     PBM_SETPOS, PBM_SETRANGE32, PROGRESS_CLASSW,
 };
 use windows_sys::Win32::UI::HiDpi::{
-    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    AdjustWindowRectExForDpi, GetDpiForSystem, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Shell::{
@@ -41,14 +43,15 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx, GetMessageW,
-    GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, LoadImageW, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowTextW, ShowWindow,
-    TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
-    DI_NORMAL, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, HICON, IDC_ARROW, IDYES, IMAGE_ICON,
-    LR_DEFAULTSIZE, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MSG,
-    SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CAPTION,
-    WS_CHILD, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, LoadCursorW,
+    LoadImageW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
+    SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX,
+    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, DI_NORMAL, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, HICON,
+    IDC_ARROW, IDYES, IMAGE_ICON, LR_DEFAULTSIZE, MB_ICONERROR, MB_ICONINFORMATION,
+    MB_ICONQUESTION, MB_OK, MB_YESNO, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DESTROY, WM_PAINT, WM_SETFONT,
+    WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 const SS_LEFT: u32 = 0x0000_0000;
@@ -69,9 +72,13 @@ const ID_CHK_PACK_MINIMAL: i32 = 1029;
 const ID_CHK_ASSOC: i32 = 1030;
 const ID_CHK_BUREAU: i32 = 1031;
 const ID_CHK_MENU: i32 = 1032;
+const ID_CHK_RESET_REGLAGES: i32 = 1033;
 const ID_PROG_BAR: i32 = 1040;
 const ID_LBL_STATUT: i32 = 1041;
 const ID_CHK_LANCER: i32 = 1050;
+
+const CLIENT_W: i32 = 600;
+const CLIENT_H: i32 = 456;
 
 const WM_PROGRES: u32 = WM_APP + 1;
 const WM_FIN_INSTALL: u32 = WM_APP + 2;
@@ -154,6 +161,9 @@ struct RessourcesUi {
     lbl_assoc_detail: HWND,
     chk_bureau: HWND,
     chk_menu: HWND,
+    chk_reset_reglages: HWND,
+    lbl_reset_reglages_detail: HWND,
+    anciens_reglages_detectes: bool,
 
     lbl_statut: HWND,
     prog_bar: HWND,
@@ -166,6 +176,8 @@ struct EtatLogique {
     page: Page,
     licence_acceptee: bool,
     en_cours: bool,
+    anti_rebond_actif: bool,
+    dernier_changement_page: Option<Instant>,
     exe_installe: Option<PathBuf>,
     statut_texte: Arc<Mutex<String>>,
     resultat: Arc<Mutex<Option<Result<PathBuf, String>>>>,
@@ -281,23 +293,29 @@ unsafe fn montrer(ctrl: HWND, oui: bool) {
 
 fn titre_entete(page: Page) -> (&'static str, &'static str) {
     match page {
-        Page::Bienvenue => (TITRE_BIENVENUE, "Lecteur audio natif · léger · sans dépendance"),
-        Page::Licence => ("Licence d'utilisation", "Veuillez lire et accepter la licence pour continuer."),
+        Page::Bienvenue => (
+            TITRE_BIENVENUE,
+            "Étape 1/5 · Lecteur audio natif · léger · sans dépendance",
+        ),
+        Page::Licence => (
+            "Étape 2/5 — Licence d'utilisation",
+            "Veuillez lire et accepter la licence pour continuer.",
+        ),
         Page::Emplacement => (
-            "Choisir l'emplacement d'installation",
+            "Étape 3/5 — Emplacement d'installation",
             "Sélectionnez le dossier où Binamp sera installé.",
         ),
         Page::Packs => (
-            "Choisir les packs à installer",
+            "Étape 4/5 — Choisir les packs à installer",
             "Tout est coché par défaut, ou choisissez une installation minimale.",
         ),
         Page::Options => (
-            "Options supplémentaires",
-            "Choisissez les intégrations Windows souhaitées.",
+            "Étape 5/5 — Options et nettoyage",
+            "Choisissez les intégrations Windows et options de remise au propre.",
         ),
         Page::Installation => (
             "Installation en cours…",
-            "Veuillez patienter pendant la copie des fichiers.",
+            "Veuillez patienter pendant la remise au propre et la copie des fichiers.",
         ),
         Page::Termine => (
             "Installation terminée",
@@ -334,6 +352,14 @@ unsafe fn synchroniser_page(r: RessourcesUi, p: Page, licence_acceptee: bool) {
     montrer(r.lbl_assoc_detail, p == Page::Options);
     montrer(r.chk_bureau, p == Page::Options);
     montrer(r.chk_menu, p == Page::Options);
+    montrer(
+        r.chk_reset_reglages,
+        p == Page::Options && r.anciens_reglages_detectes,
+    );
+    montrer(
+        r.lbl_reset_reglages_detail,
+        p == Page::Options && r.anciens_reglages_detectes,
+    );
 
     montrer(r.lbl_statut, p == Page::Installation);
     montrer(r.prog_bar, p == Page::Installation);
@@ -424,6 +450,7 @@ unsafe fn demarrer_installation(r: RessourcesUi) {
         installer_decos: est_coche(r.chk_pack_decos),
         installer_visus: est_coche(r.chk_pack_visus),
         installer_fx: est_coche(r.chk_pack_fx),
+        reinitialiser_reglages: r.anciens_reglages_detectes && est_coche(r.chk_reset_reglages),
     };
 
     let (statut_partage, res_partage) = match LOGIQUE.with(|c| {
@@ -473,11 +500,11 @@ unsafe extern "system" fn wnd_proc(
             if let Some(r) = obtenir_ressources() {
                 let page = lire_page_et_flags().map_or(Page::Bienvenue, |(p, _, _)| p);
                 let dpi = r.dpi;
-                let w = s(600, dpi);
-                let h = s(440, dpi);
+                let w = s(CLIENT_W, dpi);
+                let h = s(CLIENT_H, dpi);
                 let h_entete = s(88, dpi);
                 let h_accent = s(4, dpi);
-                let y_pied = h - s(64, dpi);
+                let y_pied = h - s(56, dpi);
 
                 let r_fond = RECT { left: 0, top: 0, right: w, bottom: h };
                 FillRect(hdc, &r_fond, r.brosse_fond);
@@ -612,6 +639,16 @@ unsafe extern "system" fn wnd_proc(
                     cocher(r.chk_pack_minimal, aucun);
                 }
                 ID_BTN_PRECEDENT => {
+                    let trop_rapide = LOGIQUE.with(|c| {
+                        c.borrow().as_ref().is_some_and(|l| {
+                            l.anti_rebond_actif
+                                && l.dernier_changement_page
+                                    .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+                        })
+                    });
+                    if trop_rapide {
+                        return 0;
+                    }
                     let nouvelle = match page {
                         Page::Licence => Page::Bienvenue,
                         Page::Emplacement => Page::Licence,
@@ -622,61 +659,78 @@ unsafe extern "system" fn wnd_proc(
                     LOGIQUE.with(|c| {
                         if let Some(l) = c.borrow_mut().as_mut() {
                             l.page = nouvelle;
+                            l.dernier_changement_page = Some(Instant::now());
                         }
                     });
                     synchroniser_page(r, nouvelle, licence_acceptee);
                 }
-                ID_BTN_SUIVANT => match page {
-                    Page::Bienvenue => {
-                        LOGIQUE.with(|c| {
-                            if let Some(l) = c.borrow_mut().as_mut() {
-                                l.page = Page::Licence;
-                            }
-                        });
-                        synchroniser_page(r, Page::Licence, licence_acceptee);
+                ID_BTN_SUIVANT => {
+                    let trop_rapide = LOGIQUE.with(|c| {
+                        c.borrow().as_ref().is_some_and(|l| {
+                            l.anti_rebond_actif
+                                && l.dernier_changement_page
+                                    .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+                        })
+                    });
+                    if trop_rapide && page != Page::Termine {
+                        return 0;
                     }
-                    Page::Licence => {
-                        if licence_acceptee {
+                    match page {
+                        Page::Bienvenue => {
                             LOGIQUE.with(|c| {
                                 if let Some(l) = c.borrow_mut().as_mut() {
-                                    l.page = Page::Emplacement;
+                                    l.page = Page::Licence;
+                                    l.dernier_changement_page = Some(Instant::now());
                                 }
                             });
-                            synchroniser_page(r, Page::Emplacement, licence_acceptee);
+                            synchroniser_page(r, Page::Licence, licence_acceptee);
                         }
-                    }
-                    Page::Emplacement => {
-                        LOGIQUE.with(|c| {
-                            if let Some(l) = c.borrow_mut().as_mut() {
-                                l.page = Page::Packs;
+                        Page::Licence => {
+                            if licence_acceptee {
+                                LOGIQUE.with(|c| {
+                                    if let Some(l) = c.borrow_mut().as_mut() {
+                                        l.page = Page::Emplacement;
+                                        l.dernier_changement_page = Some(Instant::now());
+                                    }
+                                });
+                                synchroniser_page(r, Page::Emplacement, licence_acceptee);
                             }
-                        });
-                        synchroniser_page(r, Page::Packs, licence_acceptee);
-                    }
-                    Page::Packs => {
-                        LOGIQUE.with(|c| {
-                            if let Some(l) = c.borrow_mut().as_mut() {
-                                l.page = Page::Options;
-                            }
-                        });
-                        synchroniser_page(r, Page::Options, licence_acceptee);
-                    }
-                    Page::Options => {
-                        demarrer_installation(r);
-                    }
-                    Page::Termine => {
-                        if est_coche(r.chk_lancer) {
-                            let exe = LOGIQUE.with(|c| {
-                                c.borrow().as_ref().and_then(|l| l.exe_installe.clone())
+                        }
+                        Page::Emplacement => {
+                            LOGIQUE.with(|c| {
+                                if let Some(l) = c.borrow_mut().as_mut() {
+                                    l.page = Page::Packs;
+                                    l.dernier_changement_page = Some(Instant::now());
+                                }
                             });
-                            if let Some(exe) = exe {
-                                install::windows_impl::lancer_binamp(&exe);
-                            }
+                            synchroniser_page(r, Page::Packs, licence_acceptee);
                         }
-                        DestroyWindow(hwnd);
+                        Page::Packs => {
+                            LOGIQUE.with(|c| {
+                                if let Some(l) = c.borrow_mut().as_mut() {
+                                    l.page = Page::Options;
+                                    l.dernier_changement_page = Some(Instant::now());
+                                }
+                            });
+                            synchroniser_page(r, Page::Options, licence_acceptee);
+                        }
+                        Page::Options => {
+                            demarrer_installation(r);
+                        }
+                        Page::Termine => {
+                            if est_coche(r.chk_lancer) {
+                                let exe = LOGIQUE.with(|c| {
+                                    c.borrow().as_ref().and_then(|l| l.exe_installe.clone())
+                                });
+                                if let Some(exe) = exe {
+                                    install::windows_impl::lancer_binamp(&exe);
+                                }
+                            }
+                            DestroyWindow(hwnd);
+                        }
+                        Page::Installation => {}
                     }
-                    Page::Installation => {}
-                },
+                }
                 ID_BTN_ANNULER => {
                     if !en_cours {
                         DestroyWindow(hwnd);
@@ -770,13 +824,14 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-/// Lance la boîte de dialogue de désinstallation graphique Windows.
+/// Lance la boîte de dialogue de désinstallation graphique Windows (nettoyage complet).
 pub fn lancer_desinstallation_ui() -> i32 {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let q = vers_utf16(
-            "Voulez-vous vraiment désinstaller Binamp de cet ordinateur ?\n\n\
-             Vos réglages et playlists personnels ne seront pas supprimés.",
+            "Voulez-vous désinstaller Binamp de cet ordinateur ?\n\n\
+             Les fichiers de l'application, les packs installés, les raccourcis et les \
+             associations de fichiers seront supprimés.",
         );
         let titre = vers_utf16("Désinstallation de Binamp");
         if MessageBoxW(null_mut(), q.as_ptr(), titre.as_ptr(), MB_YESNO | MB_ICONQUESTION)
@@ -784,9 +839,28 @@ pub fn lancer_desinstallation_ui() -> i32 {
         {
             return 0;
         }
-        match executer_desinstallation(None, false) {
+
+        let mut supprimer_reglages = false;
+        if install::reglages_utilisateur_existent() {
+            let dossier_cfg = install::dossier_reglages_utilisateur()
+                .map_or_else(|| "%APPDATA%\\binamp".to_string(), |p| p.display().to_string());
+            let q_cfg = vers_utf16(&format!(
+                "Des réglages et playlists utilisateur Binamp ont été détectés :\n{dossier_cfg}\n\n\
+                 Voulez-vous également les supprimer pour un nettoyage complet ?"
+            ));
+            supprimer_reglages =
+                MessageBoxW(null_mut(), q_cfg.as_ptr(), titre.as_ptr(), MB_YESNO | MB_ICONQUESTION)
+                    == IDYES;
+        }
+
+        match executer_desinstallation(None, false, supprimer_reglages) {
             Ok(()) => {
-                let ok = vers_utf16("Binamp a bien été désinstallé.");
+                let detail = if supprimer_reglages {
+                    "Binamp et vos réglages utilisateur ont été complètement supprimés."
+                } else {
+                    "Binamp a bien été désinstallé (vos réglages personnels ont été conservés)."
+                };
+                let ok = vers_utf16(detail);
                 MessageBoxW(null_mut(), ok.as_ptr(), titre.as_ptr(), MB_OK | MB_ICONINFORMATION);
                 0
             }
@@ -830,14 +904,18 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
     };
     RegisterClassExW(&wc);
 
-    let w = s(600, dpi);
-    let h = s(440, dpi);
+    let w = s(CLIENT_W, dpi);
+    let h = s(CLIENT_H, dpi);
+    let style_fen = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if visible { WS_VISIBLE } else { 0 };
+    let mut r_fen = RECT { left: 0, top: 0, right: w, bottom: h };
+    AdjustWindowRectExForDpi(&mut r_fen, style_fen, 0, 0, dpi as u32);
+    let win_w = r_fen.right - r_fen.left;
+    let win_h = r_fen.bottom - r_fen.top;
     let sw = GetSystemMetrics(SM_CXSCREEN);
     let sh = GetSystemMetrics(SM_CYSCREEN);
-    let x = ((sw - w) / 2).max(0);
-    let y = ((sh - h) / 2).max(0);
+    let x = ((sw - win_w) / 2).max(0);
+    let y = ((sh - win_h) / 2).max(0);
 
-    let style_fen = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if visible { WS_VISIBLE } else { 0 };
     let titre_fen = vers_utf16("Installation de Binamp");
     let hwnd = CreateWindowExW(
         0,
@@ -846,8 +924,8 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         style_fen,
         x,
         y,
-        w,
-        h,
+        win_w,
+        win_h,
         null_mut(),
         null_mut(),
         hinst,
@@ -870,26 +948,26 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
     let brosse_sep = CreateSolidBrush(rgb(214, 216, 222));
 
     let m = s(28, dpi);
-    let y0 = s(114, dpi);
-    let cw = w - 2 * m - s(16, dpi);
-    let y_btn = h - s(48, dpi) - s(30, dpi);
+    let y0 = s(112, dpi);
+    let cw = w - 2 * m;
+    let y_btn = h - s(44, dpi);
     let bw = s(110, dpi);
     let bh = s(32, dpi);
 
     let btn_annuler = creer_ctrl(
         hwnd, hinst, "BUTTON", "Annuler",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32, 0,
-        w - m - s(16, dpi) - bw, y_btn, bw, bh, ID_BTN_ANNULER, police_normale,
+        w - m - bw, y_btn, bw, bh, ID_BTN_ANNULER, police_normale,
     );
     let btn_suivant = creer_ctrl(
         hwnd, hinst, "BUTTON", "Suivant  >",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0,
-        w - m - s(16, dpi) - 2 * bw - s(10, dpi), y_btn, bw, bh, ID_BTN_SUIVANT, police_gras,
+        w - m - 2 * bw - s(10, dpi), y_btn, bw, bh, ID_BTN_SUIVANT, police_gras,
     );
     let btn_precedent = creer_ctrl(
         hwnd, hinst, "BUTTON", "<  Précédent",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32, 0,
-        w - m - s(16, dpi) - 3 * bw - s(20, dpi), y_btn, bw, bh, ID_BTN_PRECEDENT, police_normale,
+        w - m - 3 * bw - s(20, dpi), y_btn, bw, bh, ID_BTN_PRECEDENT, police_normale,
     );
 
     let lbl_bienvenue_corps = creer_ctrl(
@@ -927,7 +1005,12 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         m, y0 + s(178, dpi), cw, s(26, dpi), ID_CHK_LICENCE, police_gras,
     );
 
-    let defaut_dir = install::dossier_installation_defaut().to_string_lossy().into_owned();
+    let install_existante = install::windows_impl::lire_dossier_installe();
+    let defaut_dir = install_existante
+        .clone()
+        .unwrap_or_else(install::dossier_installation_defaut)
+        .to_string_lossy()
+        .into_owned();
     let lbl_dossier_intro = creer_ctrl(
         hwnd, hinst, "STATIC",
         "Choisissez le dossier dans lequel Binamp sera installé :",
@@ -946,12 +1029,19 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         m + cw - s(108, dpi), y0 + s(33, dpi), s(108, dpi), s(30, dpi),
         ID_BTN_PARCOURIR, police_normale,
     );
+    let txt_dossier_info = if install_existante.is_some() {
+        "Une installation existante a été détectée : l'assistant remettra au propre le binaire, \
+         les packs et les raccourcis.\r\n\
+         Espace requis : environ 22 Mo (aucun droit administrateur requis)."
+    } else {
+        "Espace requis : environ 22 Mo.\r\n\
+         Le dossier par défaut ne nécessite aucun droit administrateur."
+    };
     let lbl_dossier_info = creer_ctrl(
         hwnd, hinst, "STATIC",
-        "Espace requis : environ 18 Mo.\r\n\
-         Le dossier par défaut ne nécessite aucun droit administrateur.",
+        txt_dossier_info,
         WS_CHILD | SS_LEFT, 0,
-        m, y0 + s(82, dpi), cw, s(60, dpi), 0, police_normale,
+        m, y0 + s(82, dpi), cw, s(70, dpi), 0, police_normale,
     );
 
     let lbl_packs_intro = creer_ctrl(
@@ -961,7 +1051,7 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         m, y0, cw, s(22, dpi), 0, police_normale,
     );
     let txt_th = format!(
-        "Pack Thèmes ({} fichiers · Papier, Hi-Fi, Atelier Mascotte v3…)",
+        "Pack Thèmes ({} fichiers · Golden Hi-Fi, Nothing, Kinétik, Hi-Fi, Papier…)",
         install::NB_PACK_THEMES
     );
     let chk_pack_themes = creer_ctrl(
@@ -1013,10 +1103,10 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
 
     let lbl_packs_note = creer_ctrl(
         hwnd, hinst, "STATIC",
-        "Même en installation minimale, Binamp Classique et toutes les fonctions audio, \
-         visualisation et FX de base restent intégrés. Vous pourrez importer d'autres packs à tout moment.",
+        "Les catégories décochées sont retirées lors d'une réinstallation. Vous pourrez installer \
+         d'autres thèmes, décos, visus et FX à tout moment depuis le Catalogue en ligne dans Binamp.",
         WS_CHILD | SS_LEFT, 0,
-        m, y0 + s(178, dpi), cw, s(44, dpi), 0, police_normale,
+        m, y0 + s(178, dpi), cw, s(48, dpi), 0, police_normale,
     );
 
     let lbl_options_intro = creer_ctrl(
@@ -1028,27 +1118,44 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
     let chk_assoc = creer_ctrl(
         hwnd, hinst, "BUTTON", "Associer les fichiers audio à Binamp",
         WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
-        m, y0 + s(36, dpi), cw, s(24, dpi), ID_CHK_ASSOC, police_gras,
+        m, y0 + s(32, dpi), cw, s(24, dpi), ID_CHK_ASSOC, police_gras,
     );
     cocher(chk_assoc, true);
     let lbl_assoc_detail = creer_ctrl(
         hwnd, hinst, "STATIC",
         "Formats : FLAC, MP3, WAV, OGG, OPUS, M4A, AAC, AIFF, WMA et .playlist",
         WS_CHILD | SS_LEFT, 0,
-        m + s(24, dpi), y0 + s(62, dpi), cw - s(24, dpi), s(24, dpi), 0, police_normale,
+        m + s(24, dpi), y0 + s(58, dpi), cw - s(24, dpi), s(22, dpi), 0, police_normale,
     );
     let chk_bureau = creer_ctrl(
         hwnd, hinst, "BUTTON", "Créer une icône sur le Bureau",
         WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
-        m, y0 + s(102, dpi), cw, s(24, dpi), ID_CHK_BUREAU, police_normale,
+        m, y0 + s(90, dpi), cw, s(24, dpi), ID_CHK_BUREAU, police_normale,
     );
     cocher(chk_bureau, true);
     let chk_menu = creer_ctrl(
         hwnd, hinst, "BUTTON", "Créer un raccourci dans le menu Démarrer",
         WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
-        m, y0 + s(136, dpi), cw, s(24, dpi), ID_CHK_MENU, police_normale,
+        m, y0 + s(120, dpi), cw, s(24, dpi), ID_CHK_MENU, police_normale,
     );
     cocher(chk_menu, true);
+
+    let anciens_reglages_detectes = install::reglages_utilisateur_existent();
+    let chk_reset_reglages = creer_ctrl(
+        hwnd, hinst, "BUTTON",
+        "Supprimer les anciens réglages utilisateur détectés (installation au propre)",
+        WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
+        m, y0 + s(160, dpi), cw, s(24, dpi), ID_CHK_RESET_REGLAGES, police_gras,
+    );
+    cocher(chk_reset_reglages, false);
+    let dossier_cfg_txt = install::dossier_reglages_utilisateur()
+        .map_or_else(|| "%APPDATA%\\binamp".to_string(), |p| p.display().to_string());
+    let lbl_reset_reglages_detail = creer_ctrl(
+        hwnd, hinst, "STATIC",
+        &format!("Efface les préférences, packs perso et playlists dans {dossier_cfg_txt}"),
+        WS_CHILD | SS_LEFT, 0,
+        m + s(24, dpi), y0 + s(186, dpi), cw - s(24, dpi), s(36, dpi), 0, police_normale,
+    );
 
     let lbl_statut = creer_ctrl(
         hwnd, hinst, "STATIC", "Préparation…",
@@ -1120,6 +1227,9 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         lbl_assoc_detail,
         chk_bureau,
         chk_menu,
+        chk_reset_reglages,
+        lbl_reset_reglages_detail,
+        anciens_reglages_detectes,
         lbl_statut,
         prog_bar,
         lbl_termine_corps,
@@ -1129,6 +1239,8 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         page: Page::Bienvenue,
         licence_acceptee: false,
         en_cours: false,
+        anti_rebond_actif: visible,
+        dernier_changement_page: None,
         exe_installe: None,
         statut_texte: Arc::new(Mutex::new(String::new())),
         resultat: Arc::new(Mutex::new(None)),
@@ -1142,13 +1254,15 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
 /// Lance l'assistant d'installation graphique Win32.
 pub fn lancer_assistant() -> i32 {
     unsafe {
-        if construire_fenetre(true).is_none() {
+        let Some(r) = construire_fenetre(true) else {
             return 1;
-        }
+        };
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            if IsDialogMessageW(r.hwnd, &msg) == 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
         CoUninitialize();
         0

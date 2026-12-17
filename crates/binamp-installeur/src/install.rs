@@ -48,6 +48,8 @@ pub struct OptionsInstallation {
     pub installer_decos: bool,
     pub installer_visus: bool,
     pub installer_fx: bool,
+    /// Supprime les anciens réglages utilisateur (`%APPDATA%\binamp`) avant d'installer (décoché par défaut).
+    pub reinitialiser_reglages: bool,
 }
 
 impl Default for OptionsInstallation {
@@ -62,6 +64,7 @@ impl Default for OptionsInstallation {
             installer_decos: true,
             installer_visus: true,
             installer_fx: true,
+            reinitialiser_reglages: false,
         }
     }
 }
@@ -137,9 +140,13 @@ pub fn extraire_pack_categorie(blob_zlib: &[u8], dossier_dest: &Path) -> Result<
     Ok((ecrits, total_octets))
 }
 
-/// Extrait les catégories de packs cochées dans `<dossier>/packs/{themes,decos,visus,fx}/`.
+/// Extrait les catégories de packs cochées dans `<dossier>/packs/{themes,decos,visus,fx}/`
+/// après avoir remis au propre le dossier `packs/` existant (vrai ménage de réinstallation).
 pub fn installer_packs_selectionnes(opts: &OptionsInstallation) -> Result<(usize, u64), String> {
     let racine_packs = opts.dossier.join("packs");
+    if racine_packs.is_dir() {
+        let _ = fs::remove_dir_all(&racine_packs);
+    }
     let mut nb_total = 0usize;
     let mut octets_total = 0u64;
     let categories: [(bool, &[u8], &str); 4] = [
@@ -158,6 +165,77 @@ pub fn installer_packs_selectionnes(opts: &OptionsInstallation) -> Result<(usize
     Ok((nb_total, octets_total))
 }
 
+/// Dossier des réglages utilisateur Binamp (`%APPDATA%\binamp` sous Windows, `~/.config/binamp` sous Linux).
+pub fn dossier_reglages_utilisateur() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("binamp"))
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(xdg).join("binamp"));
+        }
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|h| PathBuf::from(h).join(".config").join("binamp"))
+    }
+}
+
+/// Indique si des réglages utilisateur Binamp existent déjà sur ce poste.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn reglages_utilisateur_existent() -> bool {
+    let Some(dir) = dossier_reglages_utilisateur() else {
+        return false;
+    };
+    if !dir.is_dir() {
+        return false;
+    }
+    fs::read_dir(&dir)
+        .ok()
+        .and_then(|mut it| it.next())
+        .is_some()
+}
+
+/// Supprime proprement les réglages utilisateur existants (`%APPDATA%\binamp`).
+pub fn nettoyer_reglages_utilisateur() -> Result<(), String> {
+    let Some(dir) = dossier_reglages_utilisateur() else {
+        return Ok(());
+    };
+    if dir.is_dir() {
+        fs::remove_dir_all(&dir).map_err(|e| {
+            format!(
+                "Impossible de supprimer les anciens réglages ({}) : {e}",
+                dir.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Nettoie les résidus temporaires d'une ancienne installation dans `dossier`.
+fn nettoyer_residus_installation(dossier: &Path) {
+    let Ok(entrees) = fs::read_dir(dossier) else {
+        return;
+    };
+    for e in entrees.flatten() {
+        let p = e.path();
+        let Some(nom) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let min = nom.to_ascii_lowercase();
+        if min.ends_with(".old")
+            || min.contains(".old.")
+            || min.ends_with(".nouveau")
+            || min.ends_with(".tmp")
+        {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+
 /// Emplacement par défaut : `%LOCALAPPDATA%\Programs\Binamp` (installation utilisateur sans UAC).
 pub fn dossier_installation_defaut() -> PathBuf {
     if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
@@ -172,7 +250,31 @@ pub fn dossier_installation_defaut() -> PathBuf {
     PathBuf::from("Binamp")
 }
 
-/// Décompresse le payload zlib dans `destination` (en vérifiant qu'il n'est pas vide).
+/// Vérifie que le dossier cible peut être créé et écrit (message clair si droits insuffisants).
+fn verifier_dossier_inscriptible(dossier: &Path) -> Result<(), String> {
+    fs::create_dir_all(dossier).map_err(|e| {
+        format!(
+            "Impossible de créer le dossier {} ({e}).\n\
+             Choisissez un dossier accessible sans droits administrateur (par exemple {}).",
+            dossier.display(),
+            dossier_installation_defaut().display()
+        )
+    })?;
+    let sonde = dossier.join(".binamp-test-ecriture.tmp");
+    fs::write(&sonde, b"ok").map_err(|e| {
+        format!(
+            "Accès en écriture refusé dans {} ({e}).\n\
+             Choisissez un autre dossier (par exemple {}).",
+            dossier.display(),
+            dossier_installation_defaut().display()
+        )
+    })?;
+    let _ = fs::remove_file(&sonde);
+    Ok(())
+}
+
+/// Décompresse le payload zlib dans `destination` de manière atomique et tolérante à une
+/// réinstallation pendant que `binamp.exe` tourne (renommage `.old` autorisé sous Windows).
 pub fn extraire_binamp(destination: &Path) -> Result<u64, String> {
     if PAYLOAD_ZLIB.is_empty() {
         return Err(
@@ -180,11 +282,57 @@ pub fn extraire_binamp(destination: &Path) -> Result<u64, String> {
                 .into(),
         );
     }
-    let mut decodeur = ZlibDecoder::new(PAYLOAD_ZLIB);
-    let mut sortie =
-        File::create(destination).map_err(|e| format!("Création de {} impossible : {e}", destination.display()))?;
-    io::copy(&mut decodeur, &mut sortie)
-        .map_err(|e| format!("Extraction de {} impossible : {e}", destination.display()))
+    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = parent.join("binamp.exe.nouveau");
+    let ancien = parent.join("binamp.exe.old");
+    let _ = fs::remove_file(&ancien);
+
+    let octets = {
+        let mut decodeur = ZlibDecoder::new(PAYLOAD_ZLIB);
+        let mut sortie = File::create(&tmp)
+            .map_err(|e| format!("Création de {} impossible : {e}", tmp.display()))?;
+        io::copy(&mut decodeur, &mut sortie)
+            .map_err(|e| format!("Extraction de {} impossible : {e}", tmp.display()))?
+    };
+
+    // Remplacement tolérant : si `binamp.exe` est verrouillé (instance ouverte ou scan transitoire),
+    // on le renomme en `.old` (autorisé sous Windows même en cours d'exécution) puis on pose le nouveau.
+    let mut dernier_err = String::new();
+    for essai in 0..10 {
+        if destination.exists() {
+            if fs::remove_file(destination).is_err() {
+                let _ = fs::remove_file(&ancien);
+                let backup = if ancien.exists() {
+                    parent.join(format!("binamp.exe.old.{essai}"))
+                } else {
+                    ancien.clone()
+                };
+                if let Err(e) = fs::rename(destination, &backup) {
+                    dernier_err = format!(
+                        "Impossible de remplacer {} ({e}). Fermez Binamp s'il est ouvert puis réessayez.",
+                        destination.display()
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    continue;
+                }
+            }
+        }
+        match fs::rename(&tmp, destination) {
+            Ok(()) => {
+                let _ = fs::remove_file(&ancien);
+                return Ok(octets);
+            }
+            Err(e) => {
+                dernier_err = format!(
+                    "Impossible d'installer {} ({e}). Fermez Binamp s'il est ouvert puis réessayez.",
+                    destination.display()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(dernier_err)
 }
 
 /// Exécute l'installation complète avec compte rendu d'avancement `(pourcent 0..=100, libellé)`.
@@ -193,8 +341,13 @@ where
     F: FnMut(u32, &str),
 {
     progres(5, "Préparation du dossier d'installation…");
-    fs::create_dir_all(&opts.dossier)
-        .map_err(|e| format!("Impossible de créer {} : {e}", opts.dossier.display()))?;
+    verifier_dossier_inscriptible(&opts.dossier)?;
+    nettoyer_residus_installation(&opts.dossier);
+
+    if opts.reinitialiser_reglages {
+        progres(12, "Nettoyage des anciens réglages utilisateur…");
+        nettoyer_reglages_utilisateur()?;
+    }
 
     let chemin_exe = opts.dossier.join("binamp.exe");
     let chemin_ico = opts.dossier.join("binamp.ico");
@@ -209,8 +362,14 @@ where
 
     if let Ok(courant) = std::env::current_exe() {
         // Ne pas tenter de s'écraser soi-même si lancé depuis le dossier cible
-        if courant != chemin_desinst {
-            let _ = fs::copy(&courant, &chemin_desinst);
+        if !courant.eq_ignore_ascii_case_path(&chemin_desinst) {
+            let tmp_desinst = opts.dossier.join("desinstaller.exe.nouveau");
+            if fs::copy(&courant, &tmp_desinst).is_ok() {
+                let _ = fs::remove_file(&chemin_desinst);
+                if fs::rename(&tmp_desinst, &chemin_desinst).is_err() {
+                    let _ = fs::remove_file(&tmp_desinst);
+                }
+            }
         }
     }
 
@@ -220,7 +379,8 @@ where
 
     #[cfg(windows)]
     {
-        progres(70, "Création des raccourcis…");
+        progres(70, "Nettoyage et création des raccourcis…");
+        windows_impl::supprimer_raccourcis();
         windows_impl::creer_raccourcis(opts, &chemin_exe, &chemin_ico, &chemin_desinst)?;
 
         if opts.associer_fichiers {
@@ -300,8 +460,14 @@ pub fn executer_mise_a_jour(dossier_explicite: Option<&Path>) -> Result<PathBuf,
 
     let _ = fs::write(&chemin_ico, ICONE_ICO);
     if let Ok(courant) = std::env::current_exe() {
-        if courant != chemin_desinst {
-            let _ = fs::copy(&courant, &chemin_desinst);
+        if !courant.eq_ignore_ascii_case_path(&chemin_desinst) {
+            let tmp_desinst = dossier.join("desinstaller.exe.nouveau");
+            if fs::copy(&courant, &tmp_desinst).is_ok() {
+                let _ = fs::remove_file(&chemin_desinst);
+                if fs::rename(&tmp_desinst, &chemin_desinst).is_err() {
+                    let _ = fs::remove_file(&tmp_desinst);
+                }
+            }
         }
     }
 
@@ -342,8 +508,13 @@ pub fn executer_mise_a_jour(dossier_explicite: Option<&Path>) -> Result<PathBuf,
     Ok(chemin_exe)
 }
 
-/// Désinstalle Binamp : retire les raccourcis, les clés `HKCU` et les fichiers installés.
-pub fn executer_desinstallation(dossier_explicite: Option<&Path>, silencieux: bool) -> Result<(), String> {
+/// Désinstalle Binamp au propre : retire les raccourcis, les clés `HKCU`, tous les fichiers
+/// installés, le dossier d'installation et (si demandé) les réglages utilisateur (`%APPDATA%\binamp`).
+pub fn executer_desinstallation(
+    dossier_explicite: Option<&Path>,
+    silencieux: bool,
+    supprimer_reglages: bool,
+) -> Result<(), String> {
     let dossier = match dossier_explicite {
         Some(p) => p.to_path_buf(),
         None => {
@@ -371,6 +542,11 @@ pub fn executer_desinstallation(dossier_explicite: Option<&Path>, silencieux: bo
     let _ = fs::remove_file(dossier.join("binamp.exe"));
     let _ = fs::remove_file(dossier.join("binamp.ico"));
     let _ = fs::remove_dir_all(dossier.join("packs"));
+    nettoyer_residus_installation(&dossier);
+
+    if supprimer_reglages {
+        let _ = nettoyer_reglages_utilisateur();
+    }
 
     #[cfg(windows)]
     {
@@ -385,22 +561,81 @@ pub fn executer_desinstallation(dossier_explicite: Option<&Path>, silencieux: bo
     Ok(())
 }
 
+trait PathEqInsensible {
+    fn eq_ignore_ascii_case_path(&self, autre: &Path) -> bool;
+}
+
+impl PathEqInsensible for Path {
+    fn eq_ignore_ascii_case_path(&self, autre: &Path) -> bool {
+        self.to_string_lossy()
+            .eq_ignore_ascii_case(&autre.to_string_lossy())
+    }
+}
+
 #[cfg(windows)]
 pub mod windows_impl {
     use super::*;
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
+    use std::ffi::{c_void, OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
+    use std::ptr::{null, null_mut};
+    use windows_sys::core::{GUID, HRESULT, PCWSTR, PWSTR};
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW,
         RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, KEY_WRITE, REG_DWORD,
         REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
     };
-    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Programs, SHChangeNotify, SHGetKnownFolderPath,
+        SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CLSID_SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
+    const IID_ISHELL_LINK_W: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
+    const IID_IPERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
+
+    #[repr(C)]
+    struct IShellLinkWVtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        _get_path: *const c_void,
+        _get_id_list: *const c_void,
+        _set_id_list: *const c_void,
+        _get_description: *const c_void,
+        set_description: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
+        _get_working_directory: *const c_void,
+        set_working_directory: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
+        _get_arguments: *const c_void,
+        set_arguments: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
+        _get_hotkey: *const c_void,
+        _set_hotkey: *const c_void,
+        _get_show_cmd: *const c_void,
+        _set_show_cmd: *const c_void,
+        _get_icon_location: *const c_void,
+        set_icon_location: unsafe extern "system" fn(*mut c_void, PCWSTR, i32) -> HRESULT,
+        _set_relative_path: *const c_void,
+        _resolve: *const c_void,
+        set_path: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
+    }
+
+    #[repr(C)]
+    struct IPersistFileVtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        _get_class_id: *const c_void,
+        _is_dirty: *const c_void,
+        _load: *const c_void,
+        save: unsafe extern "system" fn(*mut c_void, PCWSTR, i32) -> HRESULT,
+    }
 
     pub fn vers_utf16(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
@@ -548,59 +783,54 @@ pub mod windows_impl {
         }
     }
 
-    fn esc_ps(s: &str) -> String {
-        s.replace('\'', "''")
-    }
-
-    fn enc_utf16_base64(script: &str) -> String {
-        let octets: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        const TABLE: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::with_capacity((octets.len() + 2) / 3 * 4);
-        let mut i = 0;
-        while i < octets.len() {
-            let b0 = octets[i];
-            let b1 = if i + 1 < octets.len() { octets[i + 1] } else { 0 };
-            let b2 = if i + 2 < octets.len() { octets[i + 2] } else { 0 };
-            out.push(TABLE[(b0 >> 2) as usize] as char);
-            out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-            out.push(if i + 1 < octets.len() {
-                TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
-            } else {
-                '='
-            });
-            out.push(if i + 2 < octets.len() {
-                TABLE[(b2 & 0x3f) as usize] as char
-            } else {
-                '='
-            });
-            i += 3;
+    fn dossier_connu(rfid: &GUID) -> Option<PathBuf> {
+        let mut p_wstr: PWSTR = null_mut();
+        let hr = unsafe { SHGetKnownFolderPath(rfid, 0, null_mut(), &mut p_wstr) };
+        if hr < 0 || p_wstr.is_null() {
+            return None;
         }
-        out
+        let mut len = 0usize;
+        unsafe {
+            while *p_wstr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(p_wstr, len);
+            let os = OsString::from_wide(slice);
+            CoTaskMemFree(p_wstr as *const c_void);
+            let p = PathBuf::from(os);
+            if p.as_os_str().is_empty() {
+                None
+            } else {
+                Some(p)
+            }
+        }
     }
 
     fn dossier_bureau() -> Option<PathBuf> {
+        if let Some(p) = dossier_connu(&FOLDERID_Desktop) {
+            return Some(p);
+        }
         let user = std::env::var_os("USERPROFILE")?;
         let d = PathBuf::from(user).join("Desktop");
         if d.is_dir() {
             return Some(d);
         }
-        // OneDrive redirige parfois Desktop
         if let Some(od) = std::env::var_os("OneDrive") {
             let base = PathBuf::from(od);
-            let d2 = base.join("Desktop");
-            if d2.is_dir() {
-                return Some(d2);
-            }
-            let d3 = base.join("Bureau");
-            if d3.is_dir() {
-                return Some(d3);
+            for nom in ["Desktop", "Bureau"] {
+                let cand = base.join(nom);
+                if cand.is_dir() {
+                    return Some(cand);
+                }
             }
         }
         Some(d)
     }
 
     fn dossier_menu_demarrer() -> Option<PathBuf> {
+        if let Some(progs) = dossier_connu(&FOLDERID_Programs) {
+            return Some(progs.join("Binamp"));
+        }
         let appdata = std::env::var_os("APPDATA")?;
         Some(
             PathBuf::from(appdata)
@@ -612,74 +842,138 @@ pub mod windows_impl {
         )
     }
 
+    /// Crée un raccourci `.lnk` directement via l'API COM Windows (`IShellLinkW` + `IPersistFile`),
+    /// sans lancer `powershell.exe` ni aucun script externe.
+    fn creer_raccourci_com(
+        chemin_lnk: &Path,
+        cible: &Path,
+        arguments: Option<&str>,
+        dossier_travail: &Path,
+        icone: &Path,
+        description: &str,
+    ) -> Result<(), String> {
+        unsafe {
+            let mut p_link: *mut c_void = null_mut();
+            let hr = CoCreateInstance(
+                &CLSID_SHELL_LINK,
+                null_mut(),
+                CLSCTX_INPROC_SERVER,
+                &IID_ISHELL_LINK_W,
+                &mut p_link,
+            );
+            if hr < 0 || p_link.is_null() {
+                return Err(format!("CoCreateInstance(IShellLinkW) échoué (0x{:08X})", hr as u32));
+            }
+            let vtbl = &*(*(p_link as *const *const IShellLinkWVtbl));
+
+            let cible_w = vers_utf16(&cible.to_string_lossy());
+            let dir_w = vers_utf16(&dossier_travail.to_string_lossy());
+            let ico_w = vers_utf16(&icone.to_string_lossy());
+            let desc_w = vers_utf16(description);
+            let lnk_w = vers_utf16(&chemin_lnk.to_string_lossy());
+
+            let mut res: Result<(), String> = Ok(());
+            if (vtbl.set_path)(p_link, cible_w.as_ptr()) < 0 {
+                res = Err("IShellLinkW::SetPath a échoué.".into());
+            }
+            if res.is_ok() {
+                let _ = (vtbl.set_working_directory)(p_link, dir_w.as_ptr());
+                let _ = (vtbl.set_icon_location)(p_link, ico_w.as_ptr(), 0);
+                let _ = (vtbl.set_description)(p_link, desc_w.as_ptr());
+                if let Some(args) = arguments {
+                    let args_w = vers_utf16(args);
+                    let _ = (vtbl.set_arguments)(p_link, args_w.as_ptr());
+                }
+
+                let mut p_pf: *mut c_void = null_mut();
+                let hr_qi = (vtbl.query_interface)(p_link, &IID_IPERSIST_FILE, &mut p_pf);
+                if hr_qi < 0 || p_pf.is_null() {
+                    res = Err(format!("QueryInterface(IPersistFile) échoué (0x{:08X})", hr_qi as u32));
+                } else {
+                    let pf_vtbl = &*(*(p_pf as *const *const IPersistFileVtbl));
+                    let hr_save = (pf_vtbl.save)(p_pf, lnk_w.as_ptr(), 1);
+                    (pf_vtbl.release)(p_pf);
+                    if hr_save < 0 {
+                        res = Err(format!(
+                            "Enregistrement du raccourci {} impossible (0x{:08X})",
+                            chemin_lnk.display(),
+                            hr_save as u32
+                        ));
+                    }
+                }
+            }
+
+            (vtbl.release)(p_link);
+            res
+        }
+    }
+
     pub fn creer_raccourcis(
         opts: &OptionsInstallation,
         exe: &Path,
         ico: &Path,
         desinst: &Path,
     ) -> Result<(), String> {
-        let mut lignes = vec!["$ws = New-Object -ComObject WScript.Shell".to_string()];
-        let exe_s = esc_ps(&exe.to_string_lossy());
-        let ico_s = esc_ps(&ico.to_string_lossy());
-        let dir_s = esc_ps(&opts.dossier.to_string_lossy());
-        let desinst_s = esc_ps(&desinst.to_string_lossy());
+        if !opts.icone_bureau && !opts.raccourci_menu {
+            return Ok(());
+        }
+        let hr_com = unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
+        let doit_uninit = hr_com >= 0;
+
+        let mut erreur: Option<String> = None;
 
         if opts.icone_bureau {
             if let Some(bureau) = dossier_bureau() {
-                let lnk = esc_ps(&bureau.join("Binamp.lnk").to_string_lossy());
-                lignes.push(format!(
-                    "$s = $ws.CreateShortcut('{lnk}'); \
-                     $s.TargetPath = '{exe_s}'; \
-                     $s.WorkingDirectory = '{dir_s}'; \
-                     $s.IconLocation = '{ico_s},0'; \
-                     $s.Description = 'Binamp — lecteur audio natif'; \
-                     $s.Save()"
-                ));
+                let _ = fs::create_dir_all(&bureau);
+                if let Err(e) = creer_raccourci_com(
+                    &bureau.join("Binamp.lnk"),
+                    exe,
+                    None,
+                    &opts.dossier,
+                    ico,
+                    "Binamp — lecteur audio natif",
+                ) {
+                    erreur = Some(e);
+                }
             }
         }
 
         if opts.raccourci_menu {
             if let Some(menu) = dossier_menu_demarrer() {
                 let _ = fs::create_dir_all(&menu);
-                let lnk = esc_ps(&menu.join("Binamp.lnk").to_string_lossy());
-                lignes.push(format!(
-                    "$s = $ws.CreateShortcut('{lnk}'); \
-                     $s.TargetPath = '{exe_s}'; \
-                     $s.WorkingDirectory = '{dir_s}'; \
-                     $s.IconLocation = '{ico_s},0'; \
-                     $s.Description = 'Binamp — lecteur audio natif'; \
-                     $s.Save()"
-                ));
+                if let Err(e) = creer_raccourci_com(
+                    &menu.join("Binamp.lnk"),
+                    exe,
+                    None,
+                    &opts.dossier,
+                    ico,
+                    "Binamp — lecteur audio natif",
+                ) {
+                    if erreur.is_none() {
+                        erreur = Some(e);
+                    }
+                }
                 if desinst.is_file() {
-                    let lnk_u = esc_ps(&menu.join("Désinstaller Binamp.lnk").to_string_lossy());
-                    lignes.push(format!(
-                        "$s = $ws.CreateShortcut('{lnk_u}'); \
-                         $s.TargetPath = '{desinst_s}'; \
-                         $s.Arguments = '--desinstaller'; \
-                         $s.WorkingDirectory = '{dir_s}'; \
-                         $s.IconLocation = '{ico_s},0'; \
-                         $s.Description = 'Désinstaller Binamp'; \
-                         $s.Save()"
-                    ));
+                    let _ = creer_raccourci_com(
+                        &menu.join("Désinstaller Binamp.lnk"),
+                        desinst,
+                        Some("--desinstaller"),
+                        &opts.dossier,
+                        ico,
+                        "Désinstaller Binamp",
+                    );
                 }
             }
         }
 
-        if lignes.len() <= 1 {
-            return Ok(());
+        if doit_uninit {
+            unsafe {
+                CoUninitialize();
+            }
         }
 
-        let enc = enc_utf16_base64(&lignes.join("; "));
-        let st = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &enc])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("Création des raccourcis impossible : {e}"))?;
-        if !st.success() {
-            return Err("La création des raccourcis Windows a échoué.".into());
+        if let Some(err) = erreur {
+            return Err(err);
         }
         Ok(())
     }
@@ -863,14 +1157,20 @@ pub mod windows_impl {
     }
 
     pub fn planifier_nettoyage_dossier(dossier: &Path) {
+        // Sécurité : ne jamais exécuter rmdir /S sur une racine disque ou un dossier utilisateur entier
+        let composants = dossier.components().count();
+        if composants < 3 {
+            return;
+        }
         let desinst = dossier.join("desinstaller.exe");
         let cmd = format!(
-            "ping 127.0.0.1 -n 2 > nul & del /F /Q \"{}\" > nul 2>&1 & rmdir \"{}\" > nul 2>&1",
+            "/C \"ping 127.0.0.1 -n 3 > nul & del /F /Q \"{}\" > nul 2>&1 & rmdir /S /Q \"{}\" > nul 2>&1\"",
             desinst.display(),
             dossier.display()
         );
         let _ = Command::new("cmd.exe")
-            .args(["/C", &cmd])
+            .current_dir(std::env::temp_dir())
+            .raw_arg(cmd)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -933,7 +1233,13 @@ mod tests {
         assert!(!d_sel.join("packs/decos").exists());
         assert!(!d_sel.join("packs/visus").exists());
 
-        // 2. Installation minimale : aucun pack extrait
+        // 2. Réinstallation sur le même dossier en mode minimal : doit nettoyer l'ancien `packs/`
+        opts.appliquer_minimal();
+        let (n_re, o_re) = installer_packs_selectionnes(&opts).expect("ménage réinstallation minimale");
+        assert_eq!((n_re, o_re), (0, 0));
+        assert!(!d_sel.join("packs").exists());
+
+        // 3. Installation minimale sur dossier vierge : aucun pack extrait
         let d_min = base.join("minimal");
         opts.dossier = d_min.clone();
         opts.appliquer_minimal();
