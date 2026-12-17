@@ -7,6 +7,7 @@ mod app;
 mod assignations;
 mod catalogue_en_ligne;
 mod decorations;
+mod diagnostic;
 mod ipc;
 mod maj;
 mod menu_visu;
@@ -408,6 +409,9 @@ fn main() {
         }
     }
 
+    diagnostic::installer(&ligne_version());
+    diagnostic::noter_etape("Chargement des reglages");
+
     let reglages_init = if opts.mode_demo {
         let mut r = reglages::ReglagesBinamp::default();
         if opts.masquer_visu_fx {
@@ -452,9 +456,20 @@ fn main() {
         ..Default::default()
     };
 
-    if let Err(err) = lancer(options_fenetre, move |toile, _| BinampApp::nouvelle(toile, opts)) {
-        eprintln!("erreur lancement Binamp : {err}");
-        std::process::exit(1);
+    diagnostic::noter_etape("Ouverture fenetre et GPU (hote::lancer)");
+
+    match lancer(options_fenetre, move |toile, _| {
+        diagnostic::noter_etape("Initialisation BinampApp (audio, bibliotheque, packs)");
+        diagnostic::noter_releve_gpu();
+        let app = BinampApp::nouvelle(toile, opts);
+        diagnostic::noter_etape("Binamp pret");
+        app
+    }) {
+        Ok(()) => diagnostic::noter_etape("Arret normal"),
+        Err(err) => {
+            diagnostic::signaler_echec(&err, &format!("hote::lancer a échoué : {err}"));
+            std::process::exit(1);
+        }
     }
 }
 

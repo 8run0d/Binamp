@@ -3,6 +3,14 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 17/12/2026 — Version `0.2.9` : journal de démarrage et rapport de crash automatique sur le Bureau
+
+- **Diagnostic utilisateur sans console (`crates/binamp/src/diagnostic.rs`, `main.rs`)** :
+  - journalisation immédiate (flush à chaque jalon) dans `%APPDATA%\binamp\binamp.log` (version, OS/arch, relevé GPU BVue `hote::gpu::releve()` et erreurs `hote::gpu::erreurs()`, étapes de démarrage) ;
+  - hook de panic global + capture des erreurs `hote::lancer` : dépose automatiquement **`binamp-rapport-erreur.txt` sur le Bureau** (avec pile d'appel et diagnostic GPU) et affiche une **boîte de dialogue Windows (`MessageBoxW`)** indiquant le motif exact et le chemin du rapport ;
+  - détection d'un arrêt brutal du lancement précédent (pilote graphique ou antivirus) avec recopie automatique de la trace interrompue sur le Bureau ;
+  - 89 sur 89 tests workspace verts, `Binamp-Setup.exe` + archive portable `v0.2.9` compilés sur `br0`.
+
 ## 17/12/2026 — Version `0.2.8` : installeur 100 % Win32 natif anti-faux-positifs + archive portable Windows
 
 - **Diagnostic des échecs Windows sur poste tiers** :
