@@ -3,6 +3,19 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 17/12/2026 — Version `0.2.7` : Paramètres flottants, mode réduit et élévation UAC à la demande
+
+- **Ergonomie (`c996de7` / GitHub `e87e55b`)** :
+  - retrait du bouton `LÉGER` de la barre supérieure et ajout de la bascule `LECTEUR COMPLET` / `MODE RÉDUIT` dans `Paramètres › Système` (libellés alignés sur « Mode réduit ») ;
+  - **Paramètres en vraie fenêtre séparée flottant sur le bureau** (`PanneauId::Parametres` toujours en `EtatPanneau::Detache`, `580×560`, bouton `ÉPINGLER` + `×`, glisser de tous les sliders, apprentissage clavier/souris et champ dépôt GitHub opérationnels dans la fenêtre fille, sans jamais redimensionner ni bloquer le lecteur).
+- **Installeur & désinstalleur Windows (`crates/binamp-installeur/`)** :
+  - le setup reste `asInvoker` au lancement (aucune fenêtre UAC à l'ouverture) ;
+  - cocher **« Supprimer les anciens réglages (demande les droits administrateur) »** à l'étape 5 pose le bouclier UAC (`BCM_SETSHIELD`) sur le bouton **Installer** et explique pourquoi les droits sont demandés ;
+  - au clic sur **Installer**, élévation ciblée (`ShellExecuteExW` + `runas`) via un sous-processus interne `--nettoyer-admin` (garde-fou strict sur dossiers Binamp uniquement, fermeture de `binamp.exe`, `attrib -R -S -H`, `takeown` EN/FR, `icacls` Administrateurs/Tout le monde, `rmdir /S /Q`) tout en gardant l'assistant principal sous le compte utilisateur normal (`%APPDATA%` / `%LOCALAPPDATA%` / `HKCU` préservés) ;
+  - en cas de blocage Windows hors option cochée, proposition claire d'élever uniquement pour débloquer l'ancien dossier d'installation (réglages conservés), et raccourci Bureau non bloquant en cas d'Accès contrôlé aux dossiers ;
+  - désinstalleur : proposition d'élévation ciblée si la suppression des anciens réglages est bloquée par Windows ;
+  - 86 sur 86 tests workspace verts (0 avertissement).
+
 ## 17/12/2026 — Version `0.2.6` : fiabilisation de l'installeur Windows et ménage complet
 
 - **Installeur & désinstalleur Windows (`crates/binamp-installeur/`)** :

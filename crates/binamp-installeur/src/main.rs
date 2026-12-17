@@ -7,7 +7,8 @@ mod install;
 mod ui;
 
 use install::{
-    executer_desinstallation, executer_installation, executer_mise_a_jour, OptionsInstallation,
+    executer_desinstallation, executer_installation, executer_mise_a_jour,
+    executer_nettoyage_admin_cibles, OptionsInstallation,
 };
 use std::path::PathBuf;
 
@@ -21,6 +22,9 @@ fn main() {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
         .is_some_and(|nom| nom.contains("desinst") || nom.contains("uninst"));
     let mut mise_a_jour = false;
+    let mut nettoyer_admin = false;
+    let mut cibles_admin: Vec<PathBuf> = Vec::new();
+    let mut rapport_admin: Option<PathBuf> = None;
     let mut test_ui = false;
     let mut opts = OptionsInstallation::default();
     let mut dossier_explicite: Option<PathBuf> = None;
@@ -31,6 +35,19 @@ fn main() {
             "--silencieux" | "/S" => silencieux = true,
             "--desinstaller" | "--uninstall" => desinstaller = true,
             "--maj" | "--update" => mise_a_jour = true,
+            "--nettoyer-admin" => nettoyer_admin = true,
+            "--cible" => {
+                i += 1;
+                if let Some(c) = args.get(i) {
+                    cibles_admin.push(PathBuf::from(c));
+                }
+            }
+            "--rapport" => {
+                i += 1;
+                if let Some(r) = args.get(i) {
+                    rapport_admin = Some(PathBuf::from(r));
+                }
+            }
             "--test-ui" => test_ui = true,
             "--sans-bureau" => opts.icone_bureau = false,
             "--sans-menu" => opts.raccourci_menu = false,
@@ -53,6 +70,14 @@ fn main() {
             _ => {}
         }
         i += 1;
+    }
+
+    if nettoyer_admin {
+        if let Err(err) = executer_nettoyage_admin_cibles(&cibles_admin, rapport_admin.as_deref()) {
+            eprintln!("erreur nettoyage administrateur Binamp : {err}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     if mise_a_jour {

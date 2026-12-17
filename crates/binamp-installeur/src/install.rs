@@ -240,19 +240,171 @@ pub fn dossier_reglages_utilisateur() -> Option<PathBuf> {
     }
 }
 
-/// Indique si des réglages utilisateur Binamp existent déjà sur ce poste.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Debug)]
+pub struct ResultatInstallation {
+    pub exe: PathBuf,
+    pub avertissements: Vec<String>,
+}
+
+/// Résultat d'une demande d'élévation UAC pour le nettoyage administrateur.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ErreurElevation {
+    /// L'utilisateur a cliqué « Non » dans la boîte de dialogue UAC Windows.
+    Annule,
+    /// Échec technique ou fichier encore verrouillé même avec les droits administrateur.
+    Echec(String),
+}
+
+/// Vérifie qu'un chemin est sûr avant de le confier au nettoyeur élevé `--nettoyer-admin` :
+/// chemin absolu (ou >= 3 composants), sans `..`, ciblant exclusivement un dossier Binamp
+/// (ou son sous-dossier `packs`).
+pub fn chemin_autorise_nettoyage_admin(chemin: &Path) -> bool {
+    if chemin.components().count() < 3 {
+        return false;
+    }
+    for c in chemin.components() {
+        if matches!(c, std::path::Component::ParentDir) {
+            return false;
+        }
+    }
+    let Some(nom) = chemin.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let nom_min = nom.to_ascii_lowercase();
+    if nom_min == "binamp" || nom_min.starts_with("binamp-") || nom_min.starts_with("binamp_") {
+        return true;
+    }
+    if nom_min == "packs" {
+        if let Some(parent_nom) = chemin
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+        {
+            let p_min = parent_nom.to_ascii_lowercase();
+            return p_min == "binamp"
+                || p_min.starts_with("binamp-")
+                || p_min.starts_with("binamp_");
+        }
+    }
+    false
+}
+
+/// Met en forme une liste d'arguments pour `ShellExecuteExW` (guillemets Windows sûrs).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn formater_args_windows(args: &[String]) -> String {
+    let mut parties = Vec::with_capacity(args.len());
+    for arg in args {
+        let propre = arg.trim_end_matches(['\\', '/']);
+        let cible = if propre.is_empty() { arg.as_str() } else { propre };
+        if cible.is_empty()
+            || cible.contains(' ')
+            || cible.contains('\t')
+            || cible.contains('"')
+        {
+            let mut s = String::with_capacity(cible.len() + 2);
+            s.push('"');
+            let mut nb_bs = 0usize;
+            for ch in cible.chars() {
+                if ch == '\\' {
+                    nb_bs += 1;
+                } else if ch == '"' {
+                    for _ in 0..(nb_bs * 2 + 1) {
+                        s.push('\\');
+                    }
+                    s.push('"');
+                    nb_bs = 0;
+                } else {
+                    for _ in 0..nb_bs {
+                        s.push('\\');
+                    }
+                    nb_bs = 0;
+                    s.push(ch);
+                }
+            }
+            for _ in 0..(nb_bs * 2) {
+                s.push('\\');
+            }
+            s.push('"');
+            parties.push(s);
+        } else {
+            parties.push(cible.to_string());
+        }
+    }
+    parties.join(" ")
+}
+
+/// Exécute le nettoyage élevé (appelé par le sous-processus `Binamp-Setup.exe --nettoyer-admin`).
+pub fn executer_nettoyage_admin_cibles(
+    cibles: &[PathBuf],
+    rapport: Option<&Path>,
+) -> Result<(), String> {
+    let mut erreurs: Vec<String> = Vec::new();
+    #[cfg(windows)]
+    {
+        windows_impl::fermer_binamp_en_cours();
+    }
+    for cible in cibles {
+        if !chemin_autorise_nettoyage_admin(cible) {
+            erreurs.push(format!(
+                "Chemin refusé par sécurité pour le nettoyage administrateur : {}",
+                cible.display()
+            ));
+            continue;
+        }
+        if !cible.exists() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            windows_impl::forcer_nettoyage_dossier_windows(cible);
+        }
+        #[cfg(not(windows))]
+        {
+            supprimer_dossier_tolerant(cible);
+        }
+        if cible.exists() {
+            // Vérifie s'il reste réellement un fichier dedans
+            let encore_plein = fs::read_dir(cible)
+                .map(|mut it| it.next().is_some())
+                .unwrap_or(true);
+            if encore_plein {
+                erreurs.push(format!(
+                    "Impossible de supprimer complètement {} même avec les droits administrateur \
+                     (vérifiez qu'aucun fichier n'est ouvert ni bloqué par un antivirus).",
+                    cible.display()
+                ));
+            }
+        }
+    }
+
+    if erreurs.is_empty() {
+        Ok(())
+    } else {
+        let msg = erreurs.join("\n");
+        if let Some(r) = rapport {
+            let _ = fs::write(r, msg.as_bytes());
+        }
+        Err(msg)
+    }
+}
+
+/// Indique si des réglages utilisateur Binamp existent déjà sur ce poste
+/// (vrai aussi si le dossier existe mais que ses permissions empêchent la lecture sans élévation).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn reglages_utilisateur_existent() -> bool {
     let Some(dir) = dossier_reglages_utilisateur() else {
         return false;
     };
-    if !dir.is_dir() {
+    if !dir.exists() {
         return false;
     }
-    fs::read_dir(&dir)
-        .ok()
-        .and_then(|mut it| it.next())
-        .is_some()
+    match fs::read_dir(&dir) {
+        Ok(mut it) => it.next().is_some(),
+        // Accès refusé sur le dossier existant -> il y a bien d'anciens réglages protégés à nettoyer
+        Err(_) => true,
+    }
 }
 
 /// Supprime proprement les réglages utilisateur existants (`%APPDATA%\binamp`),
@@ -398,10 +550,22 @@ pub fn extraire_binamp(destination: &Path) -> Result<u64, String> {
 }
 
 /// Exécute l'installation complète avec compte rendu d'avancement `(pourcent 0..=100, libellé)`.
-pub fn executer_installation<F>(opts: &OptionsInstallation, mut progres: F) -> Result<PathBuf, String>
+pub fn executer_installation<F>(
+    opts: &OptionsInstallation,
+    mut progres: F,
+) -> Result<ResultatInstallation, String>
 where
     F: FnMut(u32, &str),
 {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut avertissements: Vec<String> = Vec::new();
+
+    #[cfg(windows)]
+    {
+        progres(3, "Fermeture d'une éventuelle instance de Binamp…");
+        windows_impl::fermer_binamp_en_cours();
+    }
+
     progres(5, "Préparation du dossier d'installation…");
     verifier_dossier_inscriptible(&opts.dossier)?;
     nettoyer_residus_installation(&opts.dossier);
@@ -443,7 +607,8 @@ where
     {
         progres(70, "Nettoyage et création des raccourcis…");
         windows_impl::supprimer_raccourcis();
-        windows_impl::creer_raccourcis(opts, &chemin_exe, &chemin_ico, &chemin_desinst)?;
+        let av_racc = windows_impl::creer_raccourcis(opts, &chemin_exe, &chemin_ico, &chemin_desinst)?;
+        avertissements.extend(av_racc);
 
         if opts.associer_fichiers {
             progres(85, "Association des fichiers audio…");
@@ -475,7 +640,10 @@ where
     }
 
     progres(100, "Installation terminée.");
-    Ok(chemin_exe)
+    Ok(ResultatInstallation {
+        exe: chemin_exe,
+        avertissements,
+    })
 }
 
 /// Met à jour sur place une installation existante : attend la fermeture de l'ancien `binamp.exe`
@@ -643,7 +811,12 @@ pub mod windows_impl {
     use std::process::{Command, Stdio};
     use std::ptr::{null, null_mut};
     use windows_sys::core::{GUID, HRESULT, PCWSTR, PWSTR};
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_CANCELLED, ERROR_SUCCESS, HANDLE, HWND,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
     use windows_sys::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
@@ -653,10 +826,15 @@ pub mod windows_impl {
         RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, KEY_WRITE, REG_DWORD,
         REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
     };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject, INFINITE,
+    };
     use windows_sys::Win32::UI::Shell::{
         FOLDERID_Desktop, FOLDERID_Programs, SHChangeNotify, SHGetKnownFolderPath,
-        SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+        SHELLEXECUTEINFOW,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CLSID_SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
@@ -975,14 +1153,15 @@ pub mod windows_impl {
         exe: &Path,
         ico: &Path,
         desinst: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
+        let mut avertissements = Vec::new();
         if !opts.icone_bureau && !opts.raccourci_menu {
-            return Ok(());
+            return Ok(avertissements);
         }
         let hr_com = unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
         let doit_uninit = hr_com >= 0;
 
-        let mut erreur: Option<String> = None;
+        let mut erreur_menu: Option<String> = None;
 
         if opts.icone_bureau {
             if let Some(bureau) = dossier_bureau() {
@@ -995,7 +1174,13 @@ pub mod windows_impl {
                     ico,
                     "Binamp — lecteur audio natif",
                 ) {
-                    erreur = Some(e);
+                    // Ne pas bloquer l'installation si Windows Defender (Accès contrôlé aux dossiers)
+                    // protège le Bureau contre l'écriture par un exécutable non signé.
+                    avertissements.push(format!(
+                        "L'icône sur le Bureau n'a pas pu être créée ({e}). \
+                         Si « Accès contrôlé aux dossiers » est activé dans Sécurité Windows, \
+                         c'est normal : Binamp reste accessible depuis le menu Démarrer."
+                    ));
                 }
             }
         }
@@ -1011,9 +1196,7 @@ pub mod windows_impl {
                     ico,
                     "Binamp — lecteur audio natif",
                 ) {
-                    if erreur.is_none() {
-                        erreur = Some(e);
-                    }
+                    erreur_menu = Some(e);
                 }
                 if desinst.is_file() {
                     let _ = creer_raccourci_com(
@@ -1034,10 +1217,12 @@ pub mod windows_impl {
             }
         }
 
-        if let Some(err) = erreur {
-            return Err(err);
+        if let Some(err) = erreur_menu {
+            avertissements.push(format!(
+                "Le raccourci du menu Démarrer n'a pas pu être créé ({err})."
+            ));
         }
-        Ok(())
+        Ok(avertissements)
     }
 
     pub fn supprimer_raccourcis() {
@@ -1248,6 +1433,200 @@ pub mod windows_impl {
             .stderr(Stdio::null())
             .spawn();
     }
+
+    /// Indique si le processus courant tourne déjà avec un jeton administrateur élevé.
+    pub fn est_processus_eleve() -> bool {
+        unsafe {
+            let mut token: HANDLE = null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
+            let mut taille: u32 = 0;
+            let ok = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&mut elev as *mut TOKEN_ELEVATION).cast(),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut taille,
+            );
+            CloseHandle(token);
+            ok != 0 && elev.TokenIsElevated != 0
+        }
+    }
+
+    /// Ferme proprement toute instance de `binamp.exe` encore active avant d'écraser ou nettoyer.
+    pub fn fermer_binamp_en_cours() {
+        let _ = Command::new("taskkill.exe")
+            .args(["/F", "/IM", "binamp.exe"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+
+    /// Supprime un dossier avec reprise de propriété NTFS (`takeown`), ACL (`icacls`),
+    /// levée d'attributs système/caché/lecture seule (`attrib`) et `rmdir /S /Q`.
+    pub fn forcer_nettoyage_dossier_windows(dir: &Path) {
+        supprimer_dossier_tolerant(dir);
+        if !dir.exists() {
+            return;
+        }
+        let dir_s = dir.to_string_lossy().into_owned();
+        let glob_s = format!(r"{dir_s}\*");
+
+        // 1. Lever les attributs lecture seule / caché / système
+        let _ = Command::new("attrib.exe")
+            .args(["-R", "-S", "-H", &dir_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("attrib.exe")
+            .args(["-R", "-S", "-H", &glob_s, "/S", "/D"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+
+        // 2. Reprendre la propriété NTFS (/D Y sur Windows EN, repli /D O sur Windows FR)
+        let st_en = Command::new("takeown.exe")
+            .args(["/F", &dir_s, "/A", "/R", "/D", "Y"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        if !st_en.is_ok_and(|s| s.success()) {
+            let _ = Command::new("takeown.exe")
+                .args(["/F", &dir_s, "/A", "/R", "/D", "O"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+
+        // 3. Donner le contrôle total aux Administrateurs (*S-1-5-32-544) et Tout le monde (*S-1-1-0)
+        //    pour que le processus utilisateur normal puisse ensuite réinstaller proprement.
+        let _ = Command::new("icacls.exe")
+            .args([&dir_s, "/grant", "*S-1-5-32-544:F", "/T", "/C", "/Q"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("icacls.exe")
+            .args([&dir_s, "/grant", "*S-1-1-0:F", "/T", "/C", "/Q"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+
+        // 4. Suppression directe + repli cmd rmdir
+        supprimer_dossier_tolerant(dir);
+        if dir.exists() {
+            let cmd = format!("/C \"rmdir /S /Q \"{}\" > nul 2>&1\"", dir.display());
+            let _ = Command::new("cmd.exe")
+                .current_dir(std::env::temp_dir())
+                .raw_arg(cmd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+
+    /// Demande l'élévation UAC (`runas`) pour exécuter `--nettoyer-admin` sur les dossiers cibles,
+    /// tout en laissant l'assistant principal tourner sous le compte utilisateur normal.
+    pub fn lancer_nettoyage_admin_uac(
+        parent: HWND,
+        cibles: &[PathBuf],
+    ) -> Result<(), ErreurElevation> {
+        let cibles_valides: Vec<PathBuf> = cibles
+            .iter()
+            .filter(|p| p.exists() && chemin_autorise_nettoyage_admin(p))
+            .cloned()
+            .collect();
+        if cibles_valides.is_empty() {
+            return Ok(());
+        }
+
+        if est_processus_eleve() {
+            return executer_nettoyage_admin_cibles(&cibles_valides, None)
+                .map_err(ErreurElevation::Echec);
+        }
+
+        let exe = std::env::current_exe().map_err(|e| {
+            ErreurElevation::Echec(format!("Impossible de retrouver l'exécutable courant : {e}"))
+        })?;
+        let rapport = std::env::temp_dir()
+            .join(format!("binamp-nettoyage-admin-{}.txt", std::process::id()));
+        let _ = fs::remove_file(&rapport);
+
+        let mut args = vec![
+            "--nettoyer-admin".to_string(),
+            "--rapport".to_string(),
+            rapport.to_string_lossy().into_owned(),
+        ];
+        for cible in &cibles_valides {
+            args.push("--cible".to_string());
+            args.push(cible.to_string_lossy().into_owned());
+        }
+        let params_s = formater_args_windows(&args);
+
+        let verbe_w = vers_utf16("runas");
+        let exe_w = vers_utf16(&exe.to_string_lossy());
+        let params_w = vers_utf16(&params_s);
+
+        let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.hwnd = parent;
+        sei.lpVerb = verbe_w.as_ptr();
+        sei.lpFile = exe_w.as_ptr();
+        sei.lpParameters = params_w.as_ptr();
+        sei.nShow = SW_HIDE;
+
+        let ok = unsafe { ShellExecuteExW(&mut sei) };
+        if ok == 0 {
+            let err_code = unsafe { GetLastError() };
+            let _ = fs::remove_file(&rapport);
+            if err_code == ERROR_CANCELLED {
+                return Err(ErreurElevation::Annule);
+            }
+            return Err(ErreurElevation::Echec(format!(
+                "Impossible de lancer le nettoyage administrateur (code Windows {err_code})."
+            )));
+        }
+
+        let mut exit_code: u32 = 1;
+        if !sei.hProcess.is_null() {
+            unsafe {
+                WaitForSingleObject(sei.hProcess, INFINITE);
+                let _ = GetExitCodeProcess(sei.hProcess, &mut exit_code);
+                CloseHandle(sei.hProcess);
+            }
+        }
+
+        let detail = fs::read_to_string(&rapport).unwrap_or_default();
+        let _ = fs::remove_file(&rapport);
+
+        if exit_code == 0 {
+            Ok(())
+        } else if !detail.trim().is_empty() {
+            Err(ErreurElevation::Echec(detail.trim().to_string()))
+        } else {
+            Err(ErreurElevation::Echec(format!(
+                "Le nettoyage administrateur s'est terminé avec le code {exit_code}."
+            )))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1330,5 +1709,53 @@ mod tests {
         assert!(!fic_cfg.exists());
         assert!(!fic_ro.exists());
         assert!(!base.exists());
+    }
+
+    #[test]
+    fn garde_fou_nettoyage_admin_accepte_uniquement_dossiers_binamp() {
+        assert!(chemin_autorise_nettoyage_admin(Path::new(
+            "/home/user/.config/binamp"
+        )));
+        assert!(chemin_autorise_nettoyage_admin(Path::new(
+            "/home/user/Programs/Binamp/packs"
+        )));
+        assert!(!chemin_autorise_nettoyage_admin(Path::new("/")));
+        assert!(!chemin_autorise_nettoyage_admin(Path::new("/home/user")));
+        assert!(!chemin_autorise_nettoyage_admin(Path::new(
+            "/home/user/.config"
+        )));
+        assert!(!chemin_autorise_nettoyage_admin(Path::new(
+            "/home/user/Binamp/../autres"
+        )));
+    }
+
+    #[test]
+    fn formatage_arguments_windows_preserve_espaces_et_antislashs() {
+        let args = vec![
+            "--nettoyer-admin".to_string(),
+            "--cible".to_string(),
+            r"C:\Users\Jean Dupont\AppData\Roaming\binamp\".to_string(),
+        ];
+        assert_eq!(
+            formater_args_windows(&args),
+            r#"--nettoyer-admin --cible "C:\Users\Jean Dupont\AppData\Roaming\binamp""#
+        );
+    }
+
+    #[test]
+    fn nettoyage_admin_cibles_supprime_uniquement_dossiers_autorises() {
+        let base = std::env::temp_dir().join(format!("binamp-admin-clean-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("reglages.json"), b"{}").unwrap();
+
+        executer_nettoyage_admin_cibles(std::slice::from_ref(&base), None)
+            .expect("nettoyage dossier binamp");
+        assert!(!base.exists());
+
+        let interdit = PathBuf::from("/tmp/autre-dossier-systeme");
+        assert!(executer_nettoyage_admin_cibles(&[interdit], None).is_err());
+        let piege = PathBuf::from("/tmp/dossier-non-binamp");
+        assert!(executer_nettoyage_admin_cibles(&[piege], None).is_err());
     }
 }

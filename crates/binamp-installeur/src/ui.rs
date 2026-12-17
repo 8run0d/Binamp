@@ -7,7 +7,7 @@
 
 use crate::install::{
     self, executer_desinstallation, executer_installation, windows_impl::vers_utf16,
-    OptionsInstallation,
+    ErreurElevation, OptionsInstallation, ResultatInstallation,
 };
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -48,7 +48,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX,
     BS_DEFPUSHBUTTON, BS_PUSHBUTTON, DI_NORMAL, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, HICON,
     IDC_ARROW, IDYES, IMAGE_ICON, LR_DEFAULTSIZE, MB_ICONERROR, MB_ICONINFORMATION,
-    MB_ICONQUESTION, MB_OK, MB_YESNO, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, WM_APP,
+    MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+    SW_SHOW, WM_APP,
     WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DESTROY, WM_PAINT, WM_SETFONT,
     WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_SYSMENU,
     WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -56,6 +57,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const SS_LEFT: u32 = 0x0000_0000;
 const BN_CLICKED: u32 = 0;
+const BCM_SETSHIELD: u32 = 0x160C;
 
 const ID_BTN_PRECEDENT: i32 = 1001;
 const ID_BTN_SUIVANT: i32 = 1002;
@@ -164,11 +166,22 @@ struct RessourcesUi {
     chk_reset_reglages: HWND,
     lbl_reset_reglages_detail: HWND,
     anciens_reglages_detectes: bool,
+    est_eleve: bool,
 
     lbl_statut: HWND,
     prog_bar: HWND,
     lbl_termine_corps: HWND,
     chk_lancer: HWND,
+}
+
+/// Issue du thread d'installation (incluant une éventuelle annulation UAC).
+enum IssueInstallation {
+    Reussite(ResultatInstallation),
+    UacAnnule,
+    Echec {
+        message: String,
+        peut_proposer_admin: bool,
+    },
 }
 
 /// État logique minimal, uniquement accédé par lectures/écritures brèves sans appel Win32 à l'intérieur.
@@ -180,7 +193,7 @@ struct EtatLogique {
     dernier_changement_page: Option<Instant>,
     exe_installe: Option<PathBuf>,
     statut_texte: Arc<Mutex<String>>,
-    resultat: Arc<Mutex<Option<Result<PathBuf, String>>>>,
+    resultat: Arc<Mutex<Option<IssueInstallation>>>,
 }
 
 thread_local! {
@@ -291,6 +304,15 @@ unsafe fn montrer(ctrl: HWND, oui: bool) {
     ShowWindow(ctrl, if oui { SW_SHOW } else { SW_HIDE });
 }
 
+unsafe fn definir_bouclier_uac(btn: HWND, actif: bool) {
+    SendMessageW(btn, BCM_SETSHIELD, 0, if actif { 1 } else { 0 });
+}
+
+unsafe fn mettre_a_jour_bouclier_options(r: RessourcesUi) {
+    let besoin_uac = r.anciens_reglages_detectes && est_coche(r.chk_reset_reglages) && !r.est_eleve;
+    definir_bouclier_uac(r.btn_suivant, besoin_uac);
+}
+
 fn titre_entete(page: Page) -> (&'static str, &'static str) {
     match page {
         Page::Bienvenue => (
@@ -373,6 +395,7 @@ unsafe fn synchroniser_page(r: RessourcesUi, p: Page, licence_acceptee: bool) {
             EnableWindow(r.btn_suivant, 1);
             EnableWindow(r.btn_annuler, 1);
             montrer(r.btn_annuler, true);
+            definir_bouclier_uac(r.btn_suivant, false);
             definir_texte(r.btn_suivant, "Suivant  >");
             definir_texte(r.btn_annuler, "Annuler");
         }
@@ -380,12 +403,14 @@ unsafe fn synchroniser_page(r: RessourcesUi, p: Page, licence_acceptee: bool) {
             EnableWindow(r.btn_precedent, 1);
             EnableWindow(r.btn_suivant, if licence_acceptee { 1 } else { 0 });
             EnableWindow(r.btn_annuler, 1);
+            definir_bouclier_uac(r.btn_suivant, false);
             definir_texte(r.btn_suivant, "Suivant  >");
         }
         Page::Emplacement | Page::Packs => {
             EnableWindow(r.btn_precedent, 1);
             EnableWindow(r.btn_suivant, 1);
             EnableWindow(r.btn_annuler, 1);
+            definir_bouclier_uac(r.btn_suivant, false);
             definir_texte(r.btn_suivant, "Suivant  >");
         }
         Page::Options => {
@@ -393,11 +418,13 @@ unsafe fn synchroniser_page(r: RessourcesUi, p: Page, licence_acceptee: bool) {
             EnableWindow(r.btn_suivant, 1);
             EnableWindow(r.btn_annuler, 1);
             definir_texte(r.btn_suivant, "Installer");
+            mettre_a_jour_bouclier_options(r);
         }
         Page::Installation => {
             EnableWindow(r.btn_precedent, 0);
             EnableWindow(r.btn_suivant, 0);
             EnableWindow(r.btn_annuler, 0);
+            definir_bouclier_uac(r.btn_suivant, false);
             definir_texte(r.btn_suivant, "Installation…");
         }
         Page::Termine => {
@@ -405,6 +432,7 @@ unsafe fn synchroniser_page(r: RessourcesUi, p: Page, licence_acceptee: bool) {
             EnableWindow(r.btn_suivant, 1);
             EnableWindow(r.btn_annuler, 0);
             montrer(r.btn_annuler, false);
+            definir_bouclier_uac(r.btn_suivant, false);
             definir_texte(r.btn_suivant, "Terminer");
         }
     }
@@ -433,7 +461,35 @@ unsafe fn parcourir_dossier(parent: HWND) -> Option<PathBuf> {
     Some(PathBuf::from(os))
 }
 
-unsafe fn demarrer_installation(r: RessourcesUi) {
+/// Construit la liste des dossiers autorisés à confier au nettoyage administrateur.
+/// N'inclut jamais le dossier contenant l'exécutable en cours pour éviter un verrou sur soi-même.
+fn cibles_nettoyage_admin(dossier_install: &std::path::Path, inclure_reglages: bool) -> Vec<PathBuf> {
+    let mut cibles = Vec::new();
+    if inclure_reglages {
+        if let Some(cfg) = install::dossier_reglages_utilisateur() {
+            if cfg.exists() && install::chemin_autorise_nettoyage_admin(&cfg) {
+                cibles.push(cfg);
+            }
+        }
+    }
+    let courant_dans_dossier = std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| exe.starts_with(dossier_install));
+    if dossier_install.exists()
+        && !courant_dans_dossier
+        && install::chemin_autorise_nettoyage_admin(dossier_install)
+    {
+        cibles.push(dossier_install.to_path_buf());
+    } else {
+        let packs = dossier_install.join("packs");
+        if packs.exists() && install::chemin_autorise_nettoyage_admin(&packs) {
+            cibles.push(packs);
+        }
+    }
+    cibles
+}
+
+unsafe fn demarrer_installation(r: RessourcesUi, forcer_nettoyage_dossier_admin: bool) {
     let dossier_txt = lire_texte(r.edit_dossier).trim().to_string();
     let dossier = if dossier_txt.is_empty() {
         install::dossier_installation_defaut()
@@ -452,6 +508,7 @@ unsafe fn demarrer_installation(r: RessourcesUi) {
         installer_fx: est_coche(r.chk_pack_fx),
         reinitialiser_reglages: r.anciens_reglages_detectes && est_coche(r.chk_reset_reglages),
     };
+    let demander_admin = opts.reinitialiser_reglages || forcer_nettoyage_dossier_admin;
 
     let (statut_partage, res_partage) = match LOGIQUE.with(|c| {
         let mut g = c.borrow_mut();
@@ -466,20 +523,70 @@ unsafe fn demarrer_installation(r: RessourcesUi) {
 
     synchroniser_page(r, Page::Installation, true);
     SendMessageW(r.prog_bar, PBM_SETPOS, 5, 0);
-    definir_texte(r.lbl_statut, "Préparation de l'installation…");
+    if demander_admin && !r.est_eleve {
+        definir_texte(
+            r.lbl_statut,
+            "Autorisation administrateur demandée pour nettoyer les anciens fichiers…",
+        );
+    } else {
+        definir_texte(r.lbl_statut, "Préparation de l'installation…");
+    }
 
     let hwnd_val = r.hwnd as isize;
+    let deja_eleve = r.est_eleve;
     thread::spawn(move || {
-        let res = executer_installation(&opts, |pct, msg| {
+        let notifier = |pct: u32, msg: &str| {
             if let Ok(mut st) = statut_partage.lock() {
                 *st = msg.to_string();
             }
             unsafe {
                 PostMessageW(hwnd_val as HWND, WM_PROGRES, pct as WPARAM, 0);
             }
-        });
+        };
+
+        if demander_admin {
+            let cibles = cibles_nettoyage_admin(&opts.dossier, opts.reinitialiser_reglages);
+            if !cibles.is_empty() {
+                notifier(
+                    8,
+                    "Nettoyage administrateur des anciens fichiers en cours…",
+                );
+                if let Err(err) = install::windows_impl::lancer_nettoyage_admin_uac(
+                    hwnd_val as HWND,
+                    &cibles,
+                ) {
+                    let issue = match err {
+                        ErreurElevation::Annule => IssueInstallation::UacAnnule,
+                        ErreurElevation::Echec(message) => IssueInstallation::Echec {
+                            message,
+                            peut_proposer_admin: false,
+                        },
+                    };
+                    if let Ok(mut rr) = res_partage.lock() {
+                        *rr = Some(issue);
+                    }
+                    unsafe {
+                        PostMessageW(hwnd_val as HWND, WM_FIN_INSTALL, 0, 0);
+                    }
+                    return;
+                }
+            }
+        }
+
+        let issue = match executer_installation(&opts, |pct, msg| notifier(pct, msg)) {
+            Ok(res) => IssueInstallation::Reussite(res),
+            Err(message) => {
+                let peut_proposer = !demander_admin
+                    && !deja_eleve
+                    && !cibles_nettoyage_admin(&opts.dossier, false).is_empty();
+                IssueInstallation::Echec {
+                    message,
+                    peut_proposer_admin: peut_proposer,
+                }
+            }
+        };
         if let Ok(mut rr) = res_partage.lock() {
-            *rr = Some(res);
+            *rr = Some(issue);
         }
         unsafe {
             PostMessageW(hwnd_val as HWND, WM_FIN_INSTALL, 0, 0);
@@ -638,6 +745,11 @@ unsafe extern "system" fn wnd_proc(
                         && !est_coche(r.chk_pack_fx);
                     cocher(r.chk_pack_minimal, aucun);
                 }
+                ID_CHK_RESET_REGLAGES => {
+                    if page == Page::Options {
+                        mettre_a_jour_bouclier_options(r);
+                    }
+                }
                 ID_BTN_PRECEDENT => {
                     let trop_rapide = LOGIQUE.with(|c| {
                         c.borrow().as_ref().is_some_and(|l| {
@@ -715,7 +827,7 @@ unsafe extern "system" fn wnd_proc(
                             synchroniser_page(r, Page::Options, licence_acceptee);
                         }
                         Page::Options => {
-                            demarrer_installation(r);
+                            demarrer_installation(r, false);
                         }
                         Page::Termine => {
                             if est_coche(r.chk_lancer) {
@@ -763,33 +875,80 @@ unsafe extern "system" fn wnd_proc(
                 l.resultat.lock().ok().and_then(|mut rr| rr.take())
             });
             match res {
-                Some(Ok(exe)) => {
+                Some(IssueInstallation::Reussite(ok)) => {
                     SendMessageW(r.prog_bar, PBM_SETPOS, 100, 0);
                     LOGIQUE.with(|c| {
                         if let Some(l) = c.borrow_mut().as_mut() {
-                            l.exe_installe = Some(exe.clone());
+                            l.exe_installe = Some(ok.exe.clone());
                             l.page = Page::Termine;
                         }
                     });
-                    let msg = format!(
+                    let mut msg = format!(
                         "Binamp a été installé avec succès dans :\r\n{}\r\n\r\n\
                          Vous pouvez le lancer dès maintenant ou depuis le menu Démarrer.",
-                        exe.parent()
-                            .map_or_else(|| exe.display().to_string(), |p| p.display().to_string())
+                        ok.exe
+                            .parent()
+                            .map_or_else(|| ok.exe.display().to_string(), |p| p.display().to_string())
                     );
+                    if !ok.avertissements.is_empty() {
+                        msg.push_str("\r\n\r\nRemarque : ");
+                        msg.push_str(&ok.avertissements.join("\r\n"));
+                    }
                     definir_texte(r.lbl_termine_corps, &msg);
                     synchroniser_page(r, Page::Termine, true);
                 }
-                Some(Err(err)) => {
-                    let msg_w = vers_utf16(&format!("L'installation a échoué :\n\n{err}"));
-                    let tit_w = vers_utf16("Erreur d'installation — Binamp");
-                    MessageBoxW(hwnd, msg_w.as_ptr(), tit_w.as_ptr(), MB_OK | MB_ICONERROR);
+                Some(IssueInstallation::UacAnnule) => {
+                    let msg_w = vers_utf16(
+                        "L'autorisation administrateur a été annulée.\n\n\
+                         Aucun ancien réglage n'a été supprimé. Vous pouvez décocher l'option \
+                         de suppression des anciens réglages ou cliquer à nouveau sur « Installer » \
+                         en acceptant la demande Windows.",
+                    );
+                    let tit_w = vers_utf16("Autorisation annulée — Binamp");
+                    MessageBoxW(hwnd, msg_w.as_ptr(), tit_w.as_ptr(), MB_OK | MB_ICONINFORMATION);
                     LOGIQUE.with(|c| {
                         if let Some(l) = c.borrow_mut().as_mut() {
                             l.page = Page::Options;
                         }
                     });
                     synchroniser_page(r, Page::Options, true);
+                }
+                Some(IssueInstallation::Echec {
+                    message,
+                    peut_proposer_admin,
+                }) => {
+                    let mut relancer_admin = false;
+                    if peut_proposer_admin {
+                        let dossier_txt = lire_texte(r.edit_dossier).trim().to_string();
+                        let q_w = vers_utf16(&format!(
+                            "Windows a bloqué l'accès à d'anciens fichiers :\n\n{message}\n\n\
+                             Voulez-vous accorder les droits administrateur uniquement pour \
+                             débloquer et nettoyer l'ancien dossier d'installation ({dossier_txt}), \
+                             puis relancer l'installation ?\n\
+                             (Vos réglages personnels seront conservés.)"
+                        ));
+                        let tit_w = vers_utf16("Droits administrateur requis — Binamp");
+                        relancer_admin = MessageBoxW(
+                            hwnd,
+                            q_w.as_ptr(),
+                            tit_w.as_ptr(),
+                            MB_YESNO | MB_ICONWARNING,
+                        ) == IDYES;
+                    } else {
+                        let msg_w = vers_utf16(&format!("L'installation a échoué :\n\n{message}"));
+                        let tit_w = vers_utf16("Erreur d'installation — Binamp");
+                        MessageBoxW(hwnd, msg_w.as_ptr(), tit_w.as_ptr(), MB_OK | MB_ICONERROR);
+                    }
+                    if relancer_admin {
+                        demarrer_installation(r, true);
+                    } else {
+                        LOGIQUE.with(|c| {
+                            if let Some(l) = c.borrow_mut().as_mut() {
+                                l.page = Page::Options;
+                            }
+                        });
+                        synchroniser_page(r, Page::Options, true);
+                    }
                 }
                 None => {}
             }
@@ -855,8 +1014,36 @@ pub fn lancer_desinstallation_ui() -> i32 {
 
         match executer_desinstallation(None, false, supprimer_reglages) {
             Ok(()) => {
+                // Si les réglages utilisateur devaient être supprimés mais restent bloqués par Windows,
+                // proposer une élévation administrateur ciblée en expliquant exactement pourquoi.
+                if supprimer_reglages && install::reglages_utilisateur_existent() {
+                    if let Some(cfg_dir) = install::dossier_reglages_utilisateur() {
+                        let q_uac = vers_utf16(&format!(
+                            "Windows a refusé la suppression du dossier de réglages :\n{}\n\n\
+                             Voulez-vous accorder les droits administrateur uniquement pour \
+                             supprimer définitivement ce dossier protégé ?",
+                            cfg_dir.display()
+                        ));
+                        if MessageBoxW(
+                            null_mut(),
+                            q_uac.as_ptr(),
+                            titre.as_ptr(),
+                            MB_YESNO | MB_ICONWARNING,
+                        ) == IDYES
+                        {
+                            let _ = install::windows_impl::lancer_nettoyage_admin_uac(
+                                null_mut(),
+                                &[cfg_dir],
+                            );
+                        }
+                    }
+                }
                 let detail = if supprimer_reglages {
-                    "Binamp et vos réglages utilisateur ont été complètement supprimés."
+                    if install::reglages_utilisateur_existent() {
+                        "Binamp a été désinstallé, mais certains anciens réglages restent verrouillés par Windows."
+                    } else {
+                        "Binamp et vos réglages utilisateur ont été complètement supprimés."
+                    }
                 } else {
                     "Binamp a bien été désinstallé (vos réglages personnels ont été conservés)."
                 };
@@ -1141,20 +1328,24 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
     cocher(chk_menu, true);
 
     let anciens_reglages_detectes = install::reglages_utilisateur_existent();
+    let est_eleve = install::windows_impl::est_processus_eleve();
     let chk_reset_reglages = creer_ctrl(
         hwnd, hinst, "BUTTON",
-        "Supprimer les anciens réglages utilisateur détectés (installation au propre)",
+        "Supprimer les anciens réglages (demande les droits administrateur)",
         WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
-        m, y0 + s(160, dpi), cw, s(24, dpi), ID_CHK_RESET_REGLAGES, police_gras,
+        m, y0 + s(156, dpi), cw, s(24, dpi), ID_CHK_RESET_REGLAGES, police_gras,
     );
     cocher(chk_reset_reglages, false);
     let dossier_cfg_txt = install::dossier_reglages_utilisateur()
         .map_or_else(|| "%APPDATA%\\binamp".to_string(), |p| p.display().to_string());
     let lbl_reset_reglages_detail = creer_ctrl(
         hwnd, hinst, "STATIC",
-        &format!("Efface les préférences, packs perso et playlists dans {dossier_cfg_txt}"),
+        &format!(
+            "Efface les préférences, packs perso et playlists dans {dossier_cfg_txt}. \
+             Les droits administrateur sont demandés au clic sur Installer uniquement pour débloquer et supprimer ces anciens fichiers."
+        ),
         WS_CHILD | SS_LEFT, 0,
-        m + s(24, dpi), y0 + s(186, dpi), cw - s(24, dpi), s(36, dpi), 0, police_normale,
+        m + s(24, dpi), y0 + s(182, dpi), cw - s(24, dpi), s(52, dpi), 0, police_normale,
     );
 
     let lbl_statut = creer_ctrl(
@@ -1181,12 +1372,12 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
     let lbl_termine_corps = creer_ctrl(
         hwnd, hinst, "STATIC", "",
         WS_CHILD | SS_LEFT, 0,
-        m, y0, cw, s(100, dpi), 0, police_normale,
+        m, y0, cw, s(156, dpi), 0, police_normale,
     );
     let chk_lancer = creer_ctrl(
         hwnd, hinst, "BUTTON", "Lancer Binamp maintenant",
         WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0,
-        m, y0 + s(120, dpi), cw, s(26, dpi), ID_CHK_LANCER, police_gras,
+        m, y0 + s(166, dpi), cw, s(26, dpi), ID_CHK_LANCER, police_gras,
     );
     cocher(chk_lancer, true);
 
@@ -1230,6 +1421,7 @@ unsafe fn construire_fenetre(visible: bool) -> Option<RessourcesUi> {
         chk_reset_reglages,
         lbl_reset_reglages_detail,
         anciens_reglages_detectes,
+        est_eleve,
         lbl_statut,
         prog_bar,
         lbl_termine_corps,
@@ -1333,13 +1525,27 @@ pub fn tester_navigation_cachee() -> i32 {
             CoUninitialize();
             return 16;
         }
-        // 6. Clic Suivant -> Options -> Précédent -> Packs -> Précédent -> Emplacement
+        // 6. Clic Suivant -> Options -> cocher/décocher reset réglages -> Précédent -> Packs -> Précédent -> Emplacement
         SendMessageW(r.hwnd, WM_COMMAND, ID_BTN_SUIVANT as WPARAM, r.btn_suivant as LPARAM);
         if page() != Some(Page::Options) {
             DestroyWindow(r.hwnd);
             CoUninitialize();
             return 17;
         }
+        cocher(r.chk_reset_reglages, true);
+        SendMessageW(
+            r.hwnd,
+            WM_COMMAND,
+            ID_CHK_RESET_REGLAGES as WPARAM,
+            r.chk_reset_reglages as LPARAM,
+        );
+        cocher(r.chk_reset_reglages, false);
+        SendMessageW(
+            r.hwnd,
+            WM_COMMAND,
+            ID_CHK_RESET_REGLAGES as WPARAM,
+            r.chk_reset_reglages as LPARAM,
+        );
         SendMessageW(r.hwnd, WM_COMMAND, ID_BTN_PRECEDENT as WPARAM, r.btn_precedent as LPARAM);
         if page() != Some(Page::Packs) {
             DestroyWindow(r.hwnd);
