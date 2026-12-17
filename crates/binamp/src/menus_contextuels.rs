@@ -8,8 +8,9 @@ use crate::reglages::{PanneauContenu, PresetEqPerso, ZoneAncrage};
 use binamp_audio::PrereglageEq;
 use binamp_visuel::{
     bouton_texte, cadre, cadre_theme, ligne, ombre_portee_theme, rect, texte, texte_centre,
-    texte_droite, tronquer, FichierDeco, ModeFormeOnde, ModeTheme, StyleCassette, StyleDisque,
-    StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
+    texte_droite, tronquer, FichierDeco, ModeFormeOnde, ModeTheme, StyleCartePerforee,
+    StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration,
+    Zone,
 };
 use std::path::PathBuf;
 use toile::{Image, Toile};
@@ -79,6 +80,7 @@ pub struct GeometrieMenuContextuel {
     pub disque_styles: Vec<(Zone, StyleDisque)>,
     pub cassette_styles: Vec<(Zone, StyleCassette)>,
     pub lecteur_styles: Vec<(Zone, StyleLecteurVertical)>,
+    pub carte_styles: Vec<(Zone, StyleCartePerforee)>,
     pub deco_persos: Vec<(Zone, usize)>,
     pub bouton_importer_deco: Zone,
     pub bouton_exporter_deco: Zone,
@@ -106,6 +108,7 @@ pub enum ActionMenuContextuel {
     ChoisirStyleDisque(StyleDisque),
     ChoisirStyleCassette(StyleCassette),
     ChoisirStyleLecteur(StyleLecteurVertical),
+    ChoisirStyleCarte(StyleCartePerforee),
     AppliquerDecoPerso(usize),
     ImporterDeco,
     ExporterDeco,
@@ -143,6 +146,7 @@ pub fn peindre_menu_contextuel(
     style_disque: StyleDisque,
     style_cassette: StyleCassette,
     style_lecteur: StyleLecteurVertical,
+    style_carte: StyleCartePerforee,
     decos_utilisateur: &[(PathBuf, FichierDeco)],
     nom_deco_perso_actif: Option<&str>,
     a_pochette_album: bool,
@@ -169,6 +173,7 @@ pub fn peindre_menu_contextuel(
                 style_disque,
                 style_cassette,
                 style_lecteur,
+                style_carte,
                 decos_utilisateur,
                 nom_deco_perso_actif,
                 a_pochette_album,
@@ -474,6 +479,7 @@ fn peindre_menu_decoration(
     style_disque: StyleDisque,
     style_cassette: StyleCassette,
     style_lecteur: StyleLecteurVertical,
+    style_carte: StyleCartePerforee,
     decos_utilisateur: &[(PathBuf, FichierDeco)],
     nom_deco_perso_actif: Option<&str>,
     a_pochette_album: bool,
@@ -484,6 +490,7 @@ fn peindre_menu_decoration(
         TypeDecoration::Disque => StyleDisque::TOUS.len() + 1, // + glow
         TypeDecoration::Cassette => StyleCassette::TOUS.len(),
         TypeDecoration::LecteurVertical => StyleLecteurVertical::TOUS.len(),
+        TypeDecoration::CartePerforee => StyleCartePerforee::TOUS.len(),
         TypeDecoration::ImageFixe | TypeDecoration::FullTheme | TypeDecoration::Aucune => 1,
     };
     let nb_persos = decos_utilisateur.len().min(4);
@@ -549,6 +556,7 @@ fn peindre_menu_decoration(
         TypeDecoration::Disque => "FINITION DU DISQUE",
         TypeDecoration::Cassette => "FINITION DE LA CASSETTE",
         TypeDecoration::LecteurVertical => "FINITION DU LECTEUR VERTICAL",
+        TypeDecoration::CartePerforee => "FINITION DE LA CARTE PERFORÉE",
         TypeDecoration::ImageFixe => "MINIATURE FIXE INTÉGRÉE",
         TypeDecoration::FullTheme => "HABILLAGE FULL THÈME",
         TypeDecoration::Aucune => "DÉCORATION MASQUÉE",
@@ -651,6 +659,26 @@ fn peindre_menu_decoration(
                     densite,
                 );
                 geo.lecteur_styles.push((zr, st));
+                cy += 26.0;
+            }
+        }
+        TypeDecoration::CartePerforee => {
+            for st in StyleCartePerforee::TOUS {
+                let zr = Zone::new(x0, cy, w_btn, 22.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zr,
+                    st.etiquette(),
+                    st == style_carte,
+                    sur(zr),
+                    true,
+                    8.6,
+                    densite,
+                );
+                geo.carte_styles.push((zr, st));
                 cy += 26.0;
             }
         }
@@ -1314,6 +1342,11 @@ pub fn clic_menu_contextuel(
             for &(zr, st) in &geo.lecteur_styles {
                 if zr.contient(x, y) {
                     return ActionMenuContextuel::ChoisirStyleLecteur(st);
+                }
+            }
+            for &(zr, st) in &geo.carte_styles {
+                if zr.contient(x, y) {
+                    return ActionMenuContextuel::ChoisirStyleCarte(st);
                 }
             }
             for &(zr, idx) in &geo.deco_persos {

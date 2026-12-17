@@ -2,9 +2,9 @@
 
 use binamp_biblio::{formater_duree, Playlist};
 use binamp_visuel::{
-    bouton_texte, cadre, cadre_arrondi, cadre_theme, ligne, peindre_sprite, rect, rect_arrondi,
-    rect_theme, texte, texte_droite, tronquer, DispositionPlaylist, JeuSpritesHifi, ModeTheme,
-    ModuleSkin, StyleTheme, ThemeBinamp, Zone,
+    bouton_texte, cadre, cadre_arrondi, cadre_theme, ligne, peindre_reglure_calepin,
+    peindre_sprite, rect, rect_arrondi, texte, texte_droite, tronquer, DispositionPlaylist,
+    JeuSpritesHifi, ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp, Zone,
 };
 use toile::{Couleur, Disque, Image, Melange, Toile};
 
@@ -200,15 +200,17 @@ pub fn peindre_playlist(
     } else {
         match (theme.style, theme.mode) {
             (StyleTheme::Papier, ModeTheme::Clair) => (
-                Couleur([252, 249, 242, 255]),
-                Couleur([244, 238, 224, 255]),
-                Couleur([232, 223, 202, 255]),
+                // Feuille de calepin ivoire naturelle (réglure lignée sans zébrures de tableur)
+                Couleur([249, 245, 234, 255]),
+                Couleur([249, 245, 234, 255]),
+                Couleur([236, 228, 208, 255]),
                 theme.texte,
             ),
             (StyleTheme::Papier, ModeTheme::Sombre) => (
-                Couleur([30, 32, 38, 255]),
-                Couleur([38, 41, 48, 255]),
-                Couleur([56, 60, 70, 255]),
+                // Feuille noire Canson mate (réglure fine au lieu de zébrures)
+                Couleur([34, 32, 29, 255]),
+                Couleur([34, 32, 29, 255]),
+                Couleur([48, 45, 40, 255]),
                 theme.texte,
             ),
             (StyleTheme::Classique, ModeTheme::Sombre) => (
@@ -329,6 +331,10 @@ pub fn peindre_playlist(
         (hauteur_interne * densite).ceil(),
     ]));
 
+    if theme.style == StyleTheme::Papier {
+        peindre_reglure_calepin(img, rep, geo.zone_liste, h_ligne, ui.defilement, theme);
+    }
+
     if indices.is_empty() {
         texte(
             toile,
@@ -373,9 +379,34 @@ pub fn peindre_playlist(
             } else {
                 fond_liste
             };
-            if theme.style == StyleTheme::Papier && (est_courante || est_survol || est_sel) {
-                let z_pil = Zone::new(zl.x + 4.0, zl.y + 1.5, (zl.l - 8.0).max(8.0), (zl.h - 3.0).max(8.0));
-                rect_theme(img, rep, theme, z_pil, fond, 12.0);
+            if theme.style == StyleTheme::Papier {
+                if est_courante {
+                    // Trait de surligneur net à bords droits (angles francs, zéro pilule) + repère d'encre en marge
+                    let c_surl = if theme.mode == ModeTheme::Clair {
+                        Couleur([248, 224, 118, 128])
+                    } else {
+                        theme.accent.alpha(0.24)
+                    };
+                    rect(
+                        img,
+                        rep,
+                        Zone::new(zl.x + 35.0, zl.y + 2.0, (zl.l - 39.0).max(8.0), (zl.h - 4.0).max(8.0)),
+                        c_surl,
+                    );
+                    rect(img, rep, Zone::new(zl.x + 1.0, zl.y + 3.0, 2.5, zl.h - 6.0), theme.accent);
+                } else if est_survol || est_sel {
+                    let c_h = if theme.mode == ModeTheme::Clair {
+                        Couleur([192, 180, 156, 56])
+                    } else {
+                        Couleur([220, 212, 194, 24])
+                    };
+                    rect(
+                        img,
+                        rep,
+                        Zone::new(zl.x + 35.0, zl.y + 1.0, (zl.l - 37.0).max(8.0), (zl.h - 2.0).max(8.0)),
+                        c_h,
+                    );
+                }
             } else {
                 rect(img, rep, zl, fond);
             }
@@ -467,9 +498,10 @@ pub fn peindre_playlist(
                 88.0
             };
 
-            // Libellé piste + badge file d'attente
-            let x_titre = zl.x + 30.0;
-            let w_titre = (zl.l - 30.0 - w_droite).max(40.0);
+            // Libellé piste + badge file d'attente (décalé après la double marge carmin en Papier)
+            let dx_titre = if theme.style == StyleTheme::Papier { 40.0 } else { 30.0 };
+            let x_titre = zl.x + dx_titre;
+            let w_titre = (zl.l - dx_titre - w_droite).max(40.0);
             let mut lib = piste.libelle();
             if let Some(pos_file) = en_file {
                 lib = format!("[Q{}] {}", pos_file + 1, lib);

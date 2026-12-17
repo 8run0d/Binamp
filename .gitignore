@@ -4,3 +4,4 @@
 *.png
 !docs/medias/*.png
 !outils/*.png
+!crates/binamp-visuel/assets/*.png

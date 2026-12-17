@@ -21,6 +21,7 @@ use crate::eq::{
 use crate::hifi_pbr::JeuSpritesHifi;
 use crate::kinetik::{couleur_volet_kinetik, encre_contour_kinetik};
 use crate::metal::{peindre_corps_bouton_hifi, peindre_vis_hifi};
+use crate::papier::{peindre_postit_photo, JeuTexturesPapier};
 use crate::theme::{ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp};
 use crate::tonalite::{peindre_corps_tonalite, GeometrieTonalite};
 use binamp_audio::{ReglageEffets, ReglageEq, TrameAnalyse};
@@ -632,6 +633,7 @@ pub fn peindre_panneau_fx(
     survol: Option<[f32; 2]>,
     densite: f32,
     sprites_hifi: Option<&JeuSpritesHifi>,
+    textures_papier: Option<JeuTexturesPapier>,
 ) -> GeometriePanneauFx {
     let mut geo = GeometriePanneauFx::default();
     if z.l < 120.0 || z.h < 56.0 {
@@ -649,9 +651,19 @@ pub fn peindre_panneau_fx(
         return geo;
     }
 
-    // 2. Panneau FX vide : gros bouton `+` centré pour ajouter un rack
+    // 2. Panneau FX vide : gros bouton `+` centré (sur vrai Post-it photo en thème Papier)
     if visibles.is_empty() {
-        peindre_panneau_vide_plus(toile, img, rep, theme, z, survol, densite, &mut geo);
+        peindre_panneau_vide_plus(
+            toile,
+            img,
+            rep,
+            theme,
+            z,
+            survol,
+            densite,
+            textures_papier,
+            &mut geo,
+        );
         return geo;
     }
 
@@ -833,15 +845,34 @@ fn peindre_panneau_vide_plus(
     z: Zone,
     survol: Option<[f32; 2]>,
     densite: f32,
+    textures_papier: Option<JeuTexturesPapier>,
     geo: &mut GeometriePanneauFx,
 ) {
-    let bw = (z.l - 28.0).clamp(150.0, 270.0);
-    let bh = (z.h - 24.0).clamp(58.0, 108.0);
+    let (bw, bh) = if theme.style == StyleTheme::Papier && textures_papier.is_some() {
+        let h_p = (z.h - 24.0).clamp(88.0, 132.0);
+        let w_p = (h_p * 1.18).min(z.l - 36.0).max(132.0);
+        (w_p, h_p)
+    } else {
+        (
+            (z.l - 28.0).clamp(150.0, 270.0),
+            (z.h - 24.0).clamp(58.0, 108.0),
+        )
+    };
     let zb = Zone::new(z.x + (z.l - bw) * 0.5, z.y + (z.h - bh) * 0.5, bw, bh);
     geo.bouton_ajouter = zb;
 
     let surv = survol.is_some_and(|[px, py]| zb.contient(px, py));
-    let encre = if theme.style == StyleTheme::Hifi {
+    let est_postit = theme.style == StyleTheme::Papier && textures_papier.is_some();
+    let encre = if let (true, Some(jeu_p)) = (theme.style == StyleTheme::Papier, textures_papier) {
+        // Véritable Post-it photographique réaliste (jaune canari en Jour, kraft naturel en Nuit)
+        peindre_postit_photo(img, rep, zb, jeu_p, theme.mode == ModeTheme::Sombre, 1.0);
+        if surv {
+            cadre(img, rep, zb, Couleur::TRANSPARENT, Couleur([178, 44, 26, 170]), 1.1);
+            Couleur([164, 38, 22, 255])
+        } else {
+            Couleur([38, 33, 26, 255])
+        }
+    } else if theme.style == StyleTheme::Hifi {
         peindre_corps_bouton_hifi(img, rep, theme, zb, false, surv, false);
         if surv { theme.accent } else { theme.texte }
     } else if theme.style == StyleTheme::GoldenHifi {
@@ -882,13 +913,23 @@ fn peindre_panneau_vide_plus(
     // Gros symbole `+` vectoriel centré au-dessus de l'étiquette
     let cx = zb.x + zb.l * 0.5;
     let cy = zb.y + zb.h * 0.40;
-    let demi = (bh * 0.17).clamp(10.0, 17.0);
-    let c_plus = if surv { encre } else { theme.accent };
-    ligne(img, rep, cx - demi, cy, cx + demi, cy, c_plus, 3.0);
-    ligne(img, rep, cx, cy - demi, cx, cy + demi, c_plus, 3.0);
+    let demi = (bh * 0.16).clamp(10.0, 16.0);
+    let c_plus = if est_postit {
+        if surv {
+            Couleur([164, 38, 22, 255])
+        } else {
+            Couleur([178, 44, 26, 255])
+        }
+    } else if surv {
+        encre
+    } else {
+        theme.accent
+    };
+    ligne(img, rep, cx - demi, cy, cx + demi, cy, c_plus, if est_postit { 2.4 } else { 3.0 });
+    ligne(img, rep, cx, cy - demi, cx, cy + demi, c_plus, if est_postit { 2.4 } else { 3.0 });
 
     let (lbl_vide, fam_vide) = if theme.style == StyleTheme::Papier {
-        ("Ajouter un rack FX", theme.police_sans.as_str())
+        ("Ajouter un rack FX", theme.police_mono.as_str())
     } else {
         ("[ AJOUTER UN RACK FX ]", theme.police_mono.as_str())
     };

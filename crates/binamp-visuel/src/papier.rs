@@ -8,13 +8,26 @@
 //!      changement de zone se sente au toucher ;
 //! - une **lumière chaude** douce (flaque haut-gauche + vignettage multiplié) pour le côté théâtral.
 
-use crate::dessin::Zone;
-use crate::theme::ModeTheme;
+use crate::dessin::{ligne, Zone};
+use crate::paquet::decoder_image_rgba;
+use crate::theme::{ModeTheme, ThemeBinamp};
 use std::f32::consts::PI;
 use toile::{Couleur, Disque, FormatTexture, Image, Lecture, Melange, Texture, Toile, Vignette};
 
+const POSTIT_JAUNE_PNG: &[u8] = include_bytes!("../assets/postit-jaune.png");
+const POSTIT_KRAFT_PNG: &[u8] = include_bytes!("../assets/postit-kraft.png");
+
 /// Côté en pixels des tuiles périodiques sans couture (multiples du pas de tissage).
 pub const TAILLE_TUILE_PAPIER: u32 = 384;
+
+/// Style de matière d'écriture appliqué aux textes et tracés sur le papier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureEcriture {
+    /// Encre d'imprimerie typographique : micro-absorption dans les fibres, léger grain mat.
+    EncreImprimerie,
+    /// Mine de crayon à papier (graphite / craie) : grain plus marqué sur les crêtes du papier.
+    CrayonPapier,
+}
 
 /// Niveau de matière appliqué à une zone d'interface pour varier texture et échelle de zoom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,12 +40,15 @@ pub enum NiveauPapier {
     Section,
 }
 
-/// Jeu complet de textures GPU papier (1 pâte + 2 textures de relief sans couture).
+/// Jeu complet de textures GPU papier (pâte + 2 reliefs + grain d'encre/crayon + 2 Post-it photo réels).
 #[derive(Clone, Copy, Debug)]
 pub struct JeuTexturesPapier {
     pub pate: Texture,
     pub relief_velin: Texture,
     pub relief_toile: Texture,
+    pub grain_encre: Texture,
+    pub postit_jaune: Texture,
+    pub postit_kraft: Texture,
 }
 
 #[inline]
@@ -210,7 +226,58 @@ fn pixels_relief(mode: ModeTheme, grain: f32, est_toile: bool) -> Vec<u8> {
     pixels
 }
 
-/// Crée ou met à jour sur le GPU le jeu de 3 textures papier (pâte + relief vélin + relief toilé).
+/// Génère une tuile haute fréquence de grain d'encre d'imprimerie et de mine de crayon :
+/// minuscules porosités de la couleur du papier qui percent les traits/lettres + micro-points
+/// d'encre/graphite pour rompre l'aspect vectoriel numérique lisse et faire sentir le grain.
+fn pixels_grain_ecriture(base: Couleur, mode: ModeTheme, grain: f32) -> Vec<u8> {
+    let n = TAILLE_TUILE_PAPIER as usize;
+    let g = grain.clamp(0.0, 1.0);
+    let [br, bg, bb, _] = base.0;
+    let encre = if mode == ModeTheme::Clair {
+        [34_u8, 31, 27]
+    } else {
+        [240_u8, 234, 214]
+    };
+    let mut pixels = vec![0_u8; n * n * 4];
+    for y in 0..n {
+        let v = (y as f32 + 0.5) / n as f32;
+        for x in 0..n {
+            let u = (x as f32 + 0.5) / n as f32;
+            // Grain de porosité très fin (1 à 2 px) + micro-stries obliques de mine graphite
+            let p1 = hache(x as i32, y as i32, 313);
+            let p2 = bruit(u, v, 192, 419);
+            let strie = bruit(u * 0.7 + v * 0.35, v * 0.9 - u * 0.25, 128, 521);
+            let i = (y * n + x) * 4;
+            if p1 > 0.72 && p2 > 0.05 {
+                // Micro-porosité couleur papier qui laisse respirer les fibres dans l'encre
+                let a = ((p1 - 0.72) * 3.5 * (0.48 + 0.42 * g) * 0.42).clamp(0.0, 0.34);
+                pixels[i] = br;
+                pixels[i + 1] = bg;
+                pixels[i + 2] = bb;
+                pixels[i + 3] = (a * 255.0).round() as u8;
+            } else if p1 < 0.14 && strie > 0.12 {
+                // Micro-grain d'encre / poudre de graphite
+                let a = ((0.14 - p1) * 4.0 * (0.35 + 0.45 * g) * 0.18).clamp(0.0, 0.14);
+                pixels[i..i + 3].copy_from_slice(&encre);
+                pixels[i + 3] = (a * 255.0).round() as u8;
+            }
+        }
+    }
+    pixels
+}
+
+fn charger_texture_png_embarquee(toile: &mut Toile, octets: &[u8]) -> Texture {
+    if let Ok((w, h, rgba)) = decoder_image_rgba(octets) {
+        let tex = toile.creer_texture(w, h, FormatTexture::Couleur, false);
+        toile.ecrire_texture(tex, [0, 0, w, h], &rgba);
+        return tex;
+    }
+    let tex = toile.creer_texture(2, 2, FormatTexture::Couleur, false);
+    toile.ecrire_texture(tex, [0, 0, 2, 2], &[244, 232, 152, 255].repeat(4));
+    tex
+}
+
+/// Crée ou met à jour sur le GPU le jeu complet de textures papier (pâte + 2 reliefs + grain d'écriture + 2 Post-it photo).
 pub fn mettre_a_jour_textures_papier(
     toile: &mut Toile,
     existant: Option<JeuTexturesPapier>,
@@ -223,13 +290,18 @@ pub fn mettre_a_jour_textures_papier(
         pate: toile.creer_texture(n, n, FormatTexture::Couleur, false),
         relief_velin: toile.creer_texture(n, n, FormatTexture::Couleur, false),
         relief_toile: toile.creer_texture(n, n, FormatTexture::Couleur, false),
+        grain_encre: toile.creer_texture(n, n, FormatTexture::Couleur, false),
+        postit_jaune: charger_texture_png_embarquee(toile, POSTIT_JAUNE_PNG),
+        postit_kraft: charger_texture_png_embarquee(toile, POSTIT_KRAFT_PNG),
     });
     let p_pate = pixels_pate(base, mode, grain);
     let p_velin = pixels_relief(mode, grain, false);
     let p_toile = pixels_relief(mode, grain, true);
+    let p_encre = pixels_grain_ecriture(base, mode, grain);
     toile.ecrire_texture(jeu.pate, [0, 0, n, n], &p_pate);
     toile.ecrire_texture(jeu.relief_velin, [0, 0, n, n], &p_velin);
     toile.ecrire_texture(jeu.relief_toile, [0, 0, n, n], &p_toile);
+    toile.ecrire_texture(jeu.grain_encre, [0, 0, n, n], &p_encre);
     jeu
 }
 
@@ -443,4 +515,150 @@ pub fn peindre_lumiere_papier(
         ),
         Melange::Multiplier,
     );
+}
+
+/// Applique la micro-texture d'encre d'imprimerie ou de crayon à papier par-dessus une zone
+/// (textes, titres, tracés) pour faire sentir le grain de la fibre dans l'écriture.
+#[allow(clippy::too_many_arguments)]
+pub fn peindre_grain_ecriture_papier(
+    img: &mut Image,
+    rep: u32,
+    zone: Zone,
+    jeu: JeuTexturesPapier,
+    grain: f32,
+    style: TextureEcriture,
+    densite: f32,
+) {
+    let g = grain.clamp(0.0, 1.0);
+    if g <= 0.02 || zone.l <= 1.0 || zone.h <= 1.0 {
+        return;
+    }
+    let (zoom, alpha) = match style {
+        TextureEcriture::EncreImprimerie => (0.68, (0.58 + 0.34 * g).min(0.95)),
+        TextureEcriture::CrayonPapier => (0.52, (0.76 + 0.24 * g).min(1.0)),
+    };
+    paver_zone(img, rep, jeu.grain_encre, zone, zoom, alpha, densite);
+}
+
+/// Peint un véritable Post-it photographique réaliste (angles droits nets, grain papier mat,
+/// coin bas-droit subtilement relevé et ombre portée photographique transparente) recouvrant `zone`.
+/// L'ombre portée dépasse légèrement sur la droite et le bas de `zone` pour un rendu posé sur la feuille.
+pub fn peindre_postit_photo(
+    img: &mut Image,
+    rep: u32,
+    zone: Zone,
+    jeu: JeuTexturesPapier,
+    kraft: bool,
+    alpha: f32,
+) {
+    if zone.l <= 4.0 || zone.h <= 4.0 || alpha <= 0.01 {
+        return;
+    }
+    let tex = if kraft {
+        jeu.postit_kraft
+    } else {
+        jeu.postit_jaune
+    };
+    // Les PNG détourés incluent ~1,5% de marge haut/gauche et ~6,5%/7,5% d'ombre douce droite/bas
+    let debord_g = zone.l * 0.015;
+    let debord_h = zone.h * 0.015;
+    let debord_d = zone.l * 0.072;
+    let debord_b = zone.h * 0.082;
+    let rect = [
+        zone.x - debord_g,
+        zone.y - debord_h,
+        zone.l + debord_g + debord_d,
+        zone.h + debord_h + debord_b,
+    ];
+    let teinte = Couleur([255, 255, 255, (alpha.clamp(0.0, 1.0) * 255.0).round() as u8]);
+    img.vignette(
+        tex,
+        Vignette {
+            rect,
+            uv: [0.0, 0.0, 1.0, 1.0],
+            teinte,
+            repere: rep,
+            lecture: Lecture::Image as u32,
+        },
+    );
+}
+
+/// Peint une vraie réglure de calepin / carnet (lignes horizontales fines + marge verticale carmin)
+/// dans une zone de liste défilable.
+pub fn peindre_reglure_calepin(
+    img: &mut Image,
+    rep: u32,
+    zone: Zone,
+    h_ligne: f32,
+    defilement: f32,
+    theme: &ThemeBinamp,
+) {
+    if zone.l < 20.0 || zone.h < 20.0 || h_ligne < 8.0 {
+        return;
+    }
+    let clair = theme.mode == ModeTheme::Clair;
+    let c_ligne = if clair {
+        Couleur([142, 158, 178, 86]) // réglure bleu-gris clair de carnet
+    } else {
+        Couleur([152, 146, 134, 42]) // fine réglure graphite sur papier noir
+    };
+    let c_marge = if clair {
+        Couleur([194, 72, 56, 108]) // marge verticale carmin de cahier
+    } else {
+        Couleur([224, 98, 72, 86])
+    };
+    let decal = defilement.rem_euclid(h_ligne);
+    let mut y = zone.y + h_ligne - decal;
+    while y < zone.bas() - 1.0 {
+        ligne(img, rep, zone.x + 2.0, y, zone.droite() - 2.0, y, c_ligne, 0.75);
+        y += h_ligne;
+    }
+    // Double filet de marge verticale gauche séparant les numéros de pistes des titres
+    let x_marge = (zone.x + 32.0).min(zone.droite() - 16.0);
+    ligne(img, rep, x_marge, zone.y + 1.0, x_marge, zone.bas() - 1.0, c_marge, 0.85);
+    ligne(
+        img,
+        rep,
+        x_marge + 2.0,
+        zone.y + 1.0,
+        x_marge + 2.0,
+        zone.bas() - 1.0,
+        c_marge.alpha(0.45),
+        0.65,
+    );
+}
+
+/// Peint un quadrillage discret de papier millimétré / papier à musique derrière la forme d'onde.
+pub fn peindre_papier_millimetre(img: &mut Image, rep: u32, zone: Zone, theme: &ThemeBinamp) {
+    if zone.l < 24.0 || zone.h < 16.0 {
+        return;
+    }
+    let clair = theme.mode == ModeTheme::Clair;
+    let c_fin = if clair {
+        Couleur([152, 142, 122, 48])
+    } else {
+        Couleur([148, 142, 130, 32])
+    };
+    let c_fort = if clair {
+        Couleur([132, 120, 100, 78])
+    } else {
+        Couleur([174, 168, 154, 54])
+    };
+    let pas = 10.0_f32;
+    let mut ix = 1;
+    let mut x = zone.x + pas;
+    while x < zone.droite() - 1.0 {
+        let c = if ix % 5 == 0 { c_fort } else { c_fin };
+        ligne(img, rep, x, zone.y + 1.0, x, zone.bas() - 1.0, c, 0.65);
+        x += pas;
+        ix += 1;
+    }
+    let mut iy = 1;
+    let mut y = zone.y + pas;
+    while y < zone.bas() - 1.0 {
+        let c = if iy % 3 == 0 { c_fort } else { c_fin };
+        ligne(img, rep, zone.x + 1.0, y, zone.droite() - 1.0, y, c, 0.65);
+        y += pas;
+        iy += 1;
+    }
 }

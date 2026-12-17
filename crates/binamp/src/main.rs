@@ -242,6 +242,9 @@ fn main() {
                         "disque" | "cd" | "vinyle" => Some(TypeDecoration::Disque),
                         "cassette" | "tape" => Some(TypeDecoration::Cassette),
                         "vertical" | "lecteur" | "hifi" => Some(TypeDecoration::LecteurVertical),
+                        "carte" | "carte-perforee" | "perforee" | "accordeon" => {
+                            Some(TypeDecoration::CartePerforee)
+                        }
                         "image" | "fixe" | "image-fixe" | "miniature" => {
                             Some(TypeDecoration::ImageFixe)
                         }

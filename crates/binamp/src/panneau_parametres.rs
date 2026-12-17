@@ -21,9 +21,9 @@ use crate::reglages::{
 use binamp_audio::{trouver_ffmpeg, PreferenceDecodeur};
 use binamp_visuel::{
     bouton_texte, cadre, cadre_arrondi, cadre_theme, entete_modale, ligne, lueur_rect,
-    ombre_portee_theme,
-    peindre_corps_bouton_hifi, rect, rect_theme, texte, texte_centre, tronquer, BudgetGraphique,
-    FichierDeco, FichierFx, FichierVisu, ModeTheme, PaletteKinetik, StyleCassette, StyleDisque,
+    ombre_portee_theme, peindre_corps_bouton_hifi, peindre_miniature_carte_perforee, rect,
+    rect_theme, texte, texte_centre, tronquer, BudgetGraphique, FichierDeco, FichierFx,
+    FichierVisu, ModeTheme, PaletteKinetik, StyleCartePerforee, StyleCassette, StyleDisque,
     StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration, Zone,
 };
 use std::collections::HashMap;
@@ -107,6 +107,7 @@ pub struct GeometrieModaleDecos {
     pub bouton_actualiser: Zone,
     pub boutons_style_cassette: [(Zone, StyleCassette); 3],
     pub boutons_style_lecteur: [(Zone, StyleLecteurVertical); 3],
+    pub boutons_style_carte: [(Zone, StyleCartePerforee); 3],
     pub boutons_style_disque: Vec<(Zone, StyleDisque)>,
     pub bouton_glow_disque: Zone,
     pub zone_liste: Zone,
@@ -1466,6 +1467,9 @@ fn resume_finition_deco(entree: &EntreeDecoInstalle, reglages: &ReglagesBinamp) 
             TypeDecoration::LecteurVertical => {
                 format!("Finition : {}", reglages.style_lecteur_vertical.etiquette())
             }
+            TypeDecoration::CartePerforee => {
+                format!("Finition : {}", reglages.style_carte.etiquette())
+            }
             TypeDecoration::ImageFixe => "Pochette fixe intégrée".into(),
             TypeDecoration::FullTheme => "Jaquette en fond + palette piste".into(),
             TypeDecoration::Aucune => "Corps étendu sans platine".into(),
@@ -1491,6 +1495,7 @@ fn peindre_apercu_deco(
     entree: &EntreeDecoInstalle,
     reglages: &ReglagesBinamp,
     est_centre: bool,
+    densite: f32,
 ) {
     let alpha = if est_centre { 1.0 } else { 0.72 };
     let pal = entree.fichier.couleurs.as_ref();
@@ -1625,6 +1630,13 @@ fn peindre_apercu_deco(
                 Zone::new(zv.x + 3.0, zv.bas() - 4.0, (vw * 0.25).max(3.0), 2.0),
                 acc,
             );
+        }
+        TypeDecoration::CartePerforee => {
+            let style = entree
+                .fichier
+                .style_carte
+                .unwrap_or(reglages.style_carte);
+            peindre_miniature_carte_perforee(img, rep, iz, style, theme_ui, densite);
         }
         TypeDecoration::ImageFixe => {
             let cote = (iz.l.min(iz.h) * 0.82).max(12.0);
@@ -1826,7 +1838,10 @@ pub fn peindre_fenetre_catalogue_decos(
     let deco_act = reglages.decoration_effective();
     let a_finitions = matches!(
         deco_act,
-        TypeDecoration::Disque | TypeDecoration::Cassette | TypeDecoration::LecteurVertical
+        TypeDecoration::Disque
+            | TypeDecoration::Cassette
+            | TypeDecoration::LecteurVertical
+            | TypeDecoration::CartePerforee
     );
     let h_fin = if a_finitions { 56.0 } else { 36.0 };
     let z_fin = Zone::new(inner.x, cy, inner.l, h_fin);
@@ -1954,6 +1969,32 @@ pub fn peindre_fenetre_catalogue_decos(
                 geo.boutons_style_lecteur[i] = (zc, st);
             }
         }
+        TypeDecoration::CartePerforee => {
+            let gap_c = 6.0;
+            let w_c = ((fin_in.l - 2.0 * gap_c) / 3.0).floor();
+            for (i, st) in StyleCartePerforee::TOUS.into_iter().enumerate() {
+                let wc = if i == 2 {
+                    (fin_in.l - 2.0 * gap_c - 2.0 * w_c).max(60.0)
+                } else {
+                    w_c
+                };
+                let zc = Zone::new(fin_in.x + i as f32 * (w_c + gap_c), y_ctl, wc, 24.0);
+                bouton_texte(
+                    toile,
+                    img,
+                    rep,
+                    theme,
+                    zc,
+                    st.etiquette(),
+                    reglages.style_carte == st,
+                    sur(zc),
+                    true,
+                    8.0,
+                    densite,
+                );
+                geo.boutons_style_carte[i] = (zc, st);
+            }
+        }
         TypeDecoration::ImageFixe => {
             texte(
                 toile,
@@ -2068,7 +2109,7 @@ pub fn peindre_fenetre_catalogue_decos(
         );
 
         let z_ap = Zone::new(zl.x + 8.0, zl.y + 8.0, 74.0, h_carte - 16.0);
-        peindre_apercu_deco(img, rep, theme, z_ap, entree, reglages, actif);
+        peindre_apercu_deco(img, rep, theme, z_ap, entree, reglages, actif, densite);
 
         let peut_ret = entree.peut_retirer();
         let w_app = 84.0;
@@ -4305,7 +4346,7 @@ fn peindre_onglet_apparence(
                 theme.rayon_bouton,
             );
             let z_ap_g = Zone::new(zg.x + 5.0, zg.y + 4.0, (zg.l - 10.0).max(20.0), 34.0);
-            peindre_apercu_deco(img, rep, theme, z_ap_g, &ui.catalogue_decos[idx_prev], reglages, false);
+            peindre_apercu_deco(img, rep, theme, z_ap_g, &ui.catalogue_decos[idx_prev], reglages, false, densite);
             texte_centre(
                 toile,
                 img,
@@ -4340,7 +4381,7 @@ fn peindre_onglet_apparence(
 
         let w_ap_c = (zc.l * 0.34).floor().clamp(64.0, 96.0);
         let z_ap_c = Zone::new(zc.x + 7.0, zc.y + 7.0, w_ap_c, zc.h - 14.0);
-        peindre_apercu_deco(img, rep, theme, z_ap_c, entree_c, reglages, true);
+        peindre_apercu_deco(img, rep, theme, z_ap_c, entree_c, reglages, true, densite);
 
         let x_tc = z_ap_c.droite() + 9.0;
         let w_tc = (zc.droite() - x_tc - 7.0).max(60.0);
@@ -4416,7 +4457,7 @@ fn peindre_onglet_apparence(
                 theme.rayon_bouton,
             );
             let z_ap_d = Zone::new(zd.x + 5.0, zd.y + 4.0, (zd.l - 10.0).max(20.0), 34.0);
-            peindre_apercu_deco(img, rep, theme, z_ap_d, &ui.catalogue_decos[idx_next], reglages, false);
+            peindre_apercu_deco(img, rep, theme, z_ap_d, &ui.catalogue_decos[idx_next], reglages, false, densite);
             texte_centre(
                 toile,
                 img,

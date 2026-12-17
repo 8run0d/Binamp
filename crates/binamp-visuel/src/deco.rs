@@ -1,6 +1,7 @@
 //! Décorations de platine indépendantes du thème (Disque CD, Cassette audio, Lecteur CD vertical)
 //! et format de fichier échangeable `.binampdeco`.
 
+use crate::carte_perforee::StyleCartePerforee;
 use crate::cassette::StyleCassette;
 use crate::disque::StyleDisque;
 use crate::paquet::{deballer_paquet, MediasPaquet, RessourcesPaquet};
@@ -24,6 +25,8 @@ pub enum TypeDecoration {
     Cassette,
     /// Lecteur CD vertical métallique minimaliste (sans boutons).
     LecteurVertical,
+    /// Carte musicale perforée en accordéon « Z » glissant dans une fente (orgue de Barbarie / papeterie).
+    CartePerforee,
     /// Miniature fixe de la pochette intégrée dans le thème (sans rotation).
     ImageFixe,
     /// Habillage complet : jaquette de la piste en fond et palette du thème assortie à la piste.
@@ -33,10 +36,11 @@ pub enum TypeDecoration {
 }
 
 impl TypeDecoration {
-    pub const TOUS: [Self; 6] = [
+    pub const TOUS: [Self; 7] = [
         Self::Disque,
         Self::Cassette,
         Self::LecteurVertical,
+        Self::CartePerforee,
         Self::ImageFixe,
         Self::FullTheme,
         Self::Aucune,
@@ -47,6 +51,7 @@ impl TypeDecoration {
             Self::Disque => "DISQUE CD",
             Self::Cassette => "CASSETTE",
             Self::LecteurVertical => "LECTEUR VERTICAL",
+            Self::CartePerforee => "CARTE PERFORÉE",
             Self::ImageFixe => "IMAGE FIXE",
             Self::FullTheme => "FULL THÈME",
             Self::Aucune => "AUCUNE",
@@ -58,6 +63,7 @@ impl TypeDecoration {
             Self::Disque => "DISQUE",
             Self::Cassette => "CASSETTE",
             Self::LecteurVertical => "VERTICAL",
+            Self::CartePerforee => "CARTE Z",
             Self::ImageFixe => "IMAGE FIXE",
             Self::FullTheme => "FULL THÈME",
             Self::Aucune => "AUCUNE",
@@ -69,6 +75,7 @@ impl TypeDecoration {
             Self::Disque => "Disque CD",
             Self::Cassette => "Cassette audio",
             Self::LecteurVertical => "Lecteur CD vertical",
+            Self::CartePerforee => "Carte perforée (accordéon Z)",
             Self::ImageFixe => "Image fixe",
             Self::FullTheme => "Full Thème (jaquette)",
             Self::Aucune => "Aucune décoration",
@@ -90,7 +97,7 @@ impl TypeDecoration {
     pub fn defaut_pour_theme(style: StyleTheme) -> Self {
         match style {
             StyleTheme::Classique => Self::Disque,
-            StyleTheme::Papier => Self::Cassette,
+            StyleTheme::Papier => Self::CartePerforee,
             StyleTheme::Hifi | StyleTheme::GoldenHifi => Self::ImageFixe,
             StyleTheme::Kinetik => Self::Disque,
             StyleTheme::Nothing => Self::Disque,
@@ -204,6 +211,8 @@ pub struct FichierDeco {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_lecteur: Option<StyleLecteurVertical>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_carte: Option<StyleCartePerforee>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub couleurs: Option<PaletteDecoPerso>,
     /// Médias déclaratifs embarqués dans un paquet ZIP v3 (platine illustrée, sprites animés, fond).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +236,9 @@ impl FichierDeco {
             TypeDecoration::LecteurVertical => {
                 "Décoration lecteur CD vertical métallique minimaliste."
             }
+            TypeDecoration::CartePerforee => {
+                "Carte musicale perforée se dépliant en accordéon Z dans une fente."
+            }
             TypeDecoration::ImageFixe => "Miniature fixe de la pochette intégrée au thème.",
             TypeDecoration::FullTheme => {
                 "Habillage intégral aux couleurs de la piste avec jaquette en fond."
@@ -243,6 +255,7 @@ impl FichierDeco {
             glow_disque: (socle == TypeDecoration::Disque).then_some(glow_disque),
             style_cassette: (socle == TypeDecoration::Cassette).then_some(style_cassette),
             style_lecteur: (socle == TypeDecoration::LecteurVertical).then_some(style_lecteur),
+            style_carte: (socle == TypeDecoration::CartePerforee).then_some(StyleCartePerforee::default()),
             couleurs: couleurs.filter(|c| !c.est_vide()),
             medias: None,
         }
@@ -311,6 +324,10 @@ mod tests {
         );
         assert_eq!(
             TypeDecoration::LecteurVertical.suivant(),
+            TypeDecoration::CartePerforee
+        );
+        assert_eq!(
+            TypeDecoration::CartePerforee.suivant(),
             TypeDecoration::ImageFixe
         );
         assert_eq!(TypeDecoration::ImageFixe.suivant(), TypeDecoration::FullTheme);
@@ -319,13 +336,14 @@ mod tests {
         assert!(!TypeDecoration::Aucune.occupe_emplacement_corps());
         assert!(!TypeDecoration::FullTheme.occupe_emplacement_corps());
         assert!(TypeDecoration::ImageFixe.occupe_emplacement_corps());
+        assert!(TypeDecoration::CartePerforee.occupe_emplacement_corps());
         assert_eq!(
             TypeDecoration::defaut_pour_theme(StyleTheme::Classique),
             TypeDecoration::Disque
         );
         assert_eq!(
             TypeDecoration::defaut_pour_theme(StyleTheme::Papier),
-            TypeDecoration::Cassette
+            TypeDecoration::CartePerforee
         );
         assert_eq!(
             TypeDecoration::defaut_pour_theme(StyleTheme::Hifi),

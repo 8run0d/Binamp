@@ -1,6 +1,7 @@
 //! Commandes de lecture Winamp militaires (plein, angles droits, icônes vectorielles)
 //! et variante légère / compacte (« mode barre »).
 
+use crate::carte_perforee::{peindre_carte_perforee, EtatCartePerforee, StyleCartePerforee};
 use crate::cassette::{peindre_cassette, StyleCassette};
 use crate::deco::{PaletteDecoPerso, StyleLecteurVertical, TypeDecoration};
 use crate::dessin::{
@@ -24,6 +25,7 @@ use crate::kinetik::{
 };
 use crate::lecteur_vertical::peindre_lecteur_vertical;
 use crate::metal::{peindre_corps_bouton_hifi, peindre_ecran_verre_hifi};
+use crate::papier::{peindre_papier_millimetre, peindre_postit_photo, JeuTexturesPapier};
 use crate::theme::{
     melanger, BudgetGraphique, CommandeTransport, DispositionTransport, DispositionTransportPerso,
     ModeTheme, ModuleSkin, StyleTheme, ThemeBinamp,
@@ -56,6 +58,7 @@ pub struct DonneesTransport<'a> {
     pub decoration: TypeDecoration,
     pub style_cassette: StyleCassette,
     pub style_lecteur_vertical: StyleLecteurVertical,
+    pub style_carte: StyleCartePerforee,
     pub palette_deco: Option<&'a PaletteDecoPerso>,
     pub mode_forme_onde: ModeFormeOnde,
     pub minutage_restant: bool,
@@ -63,8 +66,10 @@ pub struct DonneesTransport<'a> {
     pub vitesse_lecture: f32,
     /// Miniature couleur 16×16 pixels de la pochette de la piste (affichée sur l'écran OLED Hi-Fi).
     pub pochette_oled: Option<&'a [[u8; 3]; 256]>,
-    /// Horloge d'animation en secondes (pour les animations cinétiques Okazz / Kinétik).
+    /// Horloge d'animation en secondes (pour les animations cinétiques Okazz / Kinétik / Carte perforée).
     pub temps_anim: f32,
+    /// Jeu de textures papier & Post-it photo réalistes (fourni lorsque le thème Papier est actif).
+    pub textures_papier: Option<JeuTexturesPapier>,
 }
 
 /// Échantillonne une pochette RGBA carrée en une matrice couleur 16×16 nette (style écran OLED couleur).
@@ -323,6 +328,42 @@ pub fn peindre_transport(
                     tout.h,
                 )
             }
+            TypeDecoration::CartePerforee => {
+                let h_cp = (tout.h - 2.0).clamp(112.0, 174.0);
+                let w_cp = (h_cp * 0.96).clamp(108.0, 176.0);
+                let z_cp = Zone::new(tout.x + 2.0, tout.y + (tout.h - h_cp) * 0.5, w_cp, h_cp);
+                let prog = if d.duree_sec > 0.01 {
+                    (d.position_sec / d.duree_sec) as f32
+                } else {
+                    0.0
+                };
+                let etat_cp = EtatCartePerforee {
+                    phase: d.temps_anim * 0.72 + disque.angle_rad * 0.14,
+                    progression: prog,
+                    en_lecture: d.etat == EtatLecture::EnLecture,
+                    energie: trame.rms_g.max(trame.rms_d),
+                    bandes: &trame.bandes,
+                    titre: d.titre,
+                    format_audio: &d.infos.codec,
+                };
+                let gcp = peindre_carte_perforee(
+                    img,
+                    rep,
+                    z_cp,
+                    &etat_cp,
+                    d.style_carte,
+                    theme,
+                    d.palette_deco,
+                    densite,
+                );
+                geo.zone_cassette = gcp.cadre;
+                Zone::new(
+                    z_cp.droite() + 18.0,
+                    tout.y,
+                    (tout.l - w_cp - 20.0).max(200.0),
+                    tout.h,
+                )
+            }
             TypeDecoration::LecteurVertical => {
                 let h_lec = (tout.h - 4.0).clamp(102.0, 166.0);
                 let w_lec = (h_lec * 0.94).clamp(96.0, 156.0);
@@ -463,11 +504,38 @@ pub fn peindre_transport(
     }
 
     let surv_chrono = survol.is_some_and(|[px, py]| z_chrono.contient(px, py));
+    let sur_postit_chrono = theme.style == StyleTheme::Papier && d.textures_papier.is_some();
+    if let (true, Some(jeu_p)) = (theme.style == StyleTheme::Papier, d.textures_papier) {
+        // Encart chronomètre posé sur un véritable Post-it photographique réaliste
+        let z_postit = Zone::new(z_chrono.x - 8.0, z_chrono.y - 3.0, z_chrono.l + 10.0, z_chrono.h + 7.0);
+        peindre_postit_photo(img, rep, z_postit, jeu_p, theme.mode == ModeTheme::Sombre, 1.0);
+    }
     let etat_tag = match d.etat {
         EtatLecture::EnLecture => "● LECTURE",
         EtatLecture::EnPause => "❚❚ PAUSE",
         EtatLecture::Arrete => "■ ARRÊT",
     };
+    let (c_etat_ch, c_princ_ch, c_sec_ch) = if sur_postit_chrono {
+        let encre_postit = Couleur([34, 29, 22, 255]);
+        let encre_acc = Couleur([178, 44, 26, 255]);
+        let encre_discr = Couleur([96, 84, 66, 255]);
+        (
+            if d.etat == EtatLecture::EnLecture { encre_acc } else { encre_discr },
+            if surv_chrono { encre_acc } else { encre_postit },
+            encre_discr,
+        )
+    } else {
+        (
+            if d.etat == EtatLecture::EnLecture {
+                theme_tete.accent
+            } else {
+                theme_tete.texte_discret
+            },
+            if surv_chrono { theme_tete.accent } else { theme_tete.texte },
+            theme_tete.texte_discret,
+        )
+    };
+    let marge_droite_ch = if sur_postit_chrono { 4.0 } else { 0.0 };
     texte_droite(
         toile,
         img,
@@ -477,12 +545,8 @@ pub fn peindre_transport(
         9.0,
         700.0,
         Zone::new(z_chrono.x, z_chrono.y + 1.0, z_chrono.l, 12.0),
-        0.0,
-        if d.etat == EtatLecture::EnLecture {
-            theme_tete.accent
-        } else {
-            theme_tete.texte_discret
-        },
+        marge_droite_ch,
+        c_etat_ch,
         densite,
     );
     let (temps_principal, temps_secondaire) = if d.minutage_restant && d.duree_sec > 0.01 {
@@ -514,8 +578,8 @@ pub fn peindre_transport(
         taille_chrono,
         700.0,
         Zone::new(z_chrono.x, z_chrono.y + 13.0, z_chrono.l, 26.0),
-        0.0,
-        if surv_chrono { theme_tete.accent } else { theme_tete.texte },
+        marge_droite_ch,
+        c_princ_ch,
         densite,
     );
     texte_droite(
@@ -527,8 +591,8 @@ pub fn peindre_transport(
         9.5,
         500.0,
         Zone::new(z_chrono.x, z_chrono.y + 40.0, z_chrono.l, 12.0),
-        0.0,
-        theme_tete.texte_discret,
+        marge_droite_ch,
+        c_sec_ch,
         densite,
     );
 
@@ -670,6 +734,10 @@ pub fn peindre_transport(
         survol_part,
         densite,
     );
+    if theme.style == StyleTheme::Papier {
+        peindre_papier_millimetre(img, rep, geo.forme_onde, theme);
+        cadre(img, rep, geo.forme_onde, Couleur::TRANSPARENT, theme.bord_fort.alpha(0.65), 1.0);
+    }
 
     // Temps survolé sur la forme d'onde
     if let Some(sp) = survol_part {
@@ -1366,6 +1434,15 @@ fn peindre_jauge_volume(
     );
     let inner = z.retrait(3.0);
     let norm = (volume / 1.0).clamp(0.0, 1.0);
+    if theme.style == StyleTheme::Papier {
+        // Règle graduée de papeterie : encoches millimétrées + bandeau d'encre net à 90°
+        let c_tick = theme.bord_fort.alpha(0.50);
+        for i in 1..10 {
+            let tx = inner.x + inner.l * (i as f32 / 10.0);
+            let th = if i == 5 { 6.0 } else { 3.5 };
+            ligne(img, rep, tx, z.bas() - th, tx, z.bas() - 1.0, c_tick, 0.8);
+        }
+    }
     let c_rempl = if muet {
         theme.texte_discret
     } else if survole {
@@ -2431,6 +2508,31 @@ fn peindre_transport_marantz(
                         c_led_principal,
                         c_led_accent,
                         c_led_dim,
+                    );
+                }
+                TypeDecoration::CartePerforee => {
+                    let etat_cp = EtatCartePerforee {
+                        phase: d.temps_anim * 0.72 + disque.angle_rad * 0.14,
+                        progression: if d.duree_sec > 0.01 {
+                            (d.position_sec / d.duree_sec) as f32
+                        } else {
+                            0.0
+                        },
+                        en_lecture: d.etat == EtatLecture::EnLecture,
+                        energie: trame.rms_g.max(trame.rms_d),
+                        bandes: &trame.bandes,
+                        titre: d.titre,
+                        format_audio: &d.infos.codec,
+                    };
+                    let _ = peindre_carte_perforee(
+                        img,
+                        rep,
+                        z_art,
+                        &etat_cp,
+                        d.style_carte,
+                        theme,
+                        d.palette_deco,
+                        densite,
                     );
                 }
                 TypeDecoration::Aucune | TypeDecoration::FullTheme => {}
@@ -3586,6 +3688,28 @@ fn peindre_transport_kinetik(
             );
             geo.zone_cassette = gl.boite;
             geo.disque = gl.disque;
+        }
+        TypeDecoration::CartePerforee => {
+            let etat_cp = EtatCartePerforee {
+                phase: d.temps_anim * 0.72 + disque.angle_rad * 0.14,
+                progression: prog,
+                en_lecture,
+                energie: trame.rms_g.max(trame.rms_d),
+                bandes: &trame.bandes,
+                titre: d.titre,
+                format_audio: &d.infos.codec,
+            };
+            let gcp = peindre_carte_perforee(
+                img,
+                rep,
+                z_noyau,
+                &etat_cp,
+                d.style_carte,
+                theme,
+                d.palette_deco,
+                densite,
+            );
+            geo.zone_cassette = gcp.cadre;
         }
         TypeDecoration::Aucune | TypeDecoration::FullTheme => {
             // Cœur cinétique minimaliste pulsant lorsque aucune platine dédiée n'est affichée

@@ -7,7 +7,8 @@ use binamp_visuel::{
     deballer_paquet, est_archive_zip, BudgetGraphique, ConfigShowcase, CouleursVisuPerso,
     EtatRacksFx, FichierDeco, FichierFx, FichierTheme, FichierVisu, ModeFormeOnde, ModeTheme,
     ModeVisualiseur, PaletteDecoPerso, PaletteKinetik, PaletteVisu, RackFxId, RessourcesPaquet,
-    StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp, TypeDecoration,
+    StyleCartePerforee, StyleCassette, StyleDisque, StyleLecteurVertical, StyleTheme, ThemeBinamp,
+    TypeDecoration,
     ACCENTS_PROPOSES, EXTENSION_DECO, EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU,
     INDEX_ACCENT_DEFAUT,
 };
@@ -458,6 +459,8 @@ pub struct PreferencesTheme {
     #[serde(default)]
     pub style_lecteur_vertical: StyleLecteurVertical,
     #[serde(default)]
+    pub style_carte: StyleCartePerforee,
+    #[serde(default)]
     pub deco_perso: Option<FichierDeco>,
     #[serde(default)]
     pub palette_kinetik: PaletteKinetik,
@@ -489,6 +492,7 @@ impl PreferencesTheme {
             } else {
                 StyleLecteurVertical::default()
             },
+            style_carte: StyleCartePerforee::default(),
             deco_perso: None,
             palette_kinetik: PaletteKinetik::default(),
         }
@@ -508,6 +512,7 @@ impl PreferencesTheme {
             style_cassette: fichier.style_cassette.unwrap_or(StyleCassette::CremeVintage),
             decoration: None,
             style_lecteur_vertical: StyleLecteurVertical::AluminiumSatin,
+            style_carte: StyleCartePerforee::default(),
             deco_perso: None,
             palette_kinetik: PaletteKinetik::default(),
         }
@@ -685,6 +690,9 @@ pub struct ReglagesBinamp {
     /// Finition matérielle du lecteur CD vertical métallique.
     #[serde(default)]
     pub style_lecteur_vertical: StyleLecteurVertical,
+    /// Finition matérielle de la carte musicale perforée en accordéon Z.
+    #[serde(default)]
+    pub style_carte: StyleCartePerforee,
     /// Sous-palette polychrome du thème Kinétik (`PopGalerie`, `NeonShibuya`, `CubisteGouache`).
     #[serde(default)]
     pub palette_kinetik: PaletteKinetik,
@@ -774,6 +782,7 @@ impl Default for ReglagesBinamp {
             grain_papier: grain_papier_defaut(),
             style_cassette: StyleCassette::CremeVintage,
             style_lecteur_vertical: StyleLecteurVertical::AluminiumSatin,
+            style_carte: StyleCartePerforee::default(),
             palette_kinetik: PaletteKinetik::default(),
             prefs_par_theme: HashMap::new(),
             mode_forme_onde: ModeFormeOnde::PisteComplete,
@@ -1121,6 +1130,9 @@ impl ReglagesBinamp {
         if let Some(sl) = deco.style_lecteur {
             self.style_lecteur_vertical = sl;
         }
+        if let Some(scp) = deco.style_carte {
+            self.style_carte = scp;
+        }
         self.deco_perso = Some(deco);
         self.memoriser_prefs_theme_courant();
     }
@@ -1216,6 +1228,7 @@ impl ReglagesBinamp {
             style_cassette: self.style_cassette,
             decoration: self.decoration,
             style_lecteur_vertical: self.style_lecteur_vertical,
+            style_carte: self.style_carte,
             deco_perso: self.deco_perso.clone(),
             palette_kinetik: self.palette_kinetik,
         };
@@ -1235,6 +1248,7 @@ impl ReglagesBinamp {
         self.style_cassette = p.style_cassette;
         self.decoration = p.decoration;
         self.style_lecteur_vertical = p.style_lecteur_vertical;
+        self.style_carte = p.style_carte;
         self.deco_perso = p.deco_perso;
         self.palette_kinetik = p.palette_kinetik;
     }

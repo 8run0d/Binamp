@@ -6,6 +6,7 @@
 //! - Forme d'onde et curseurs Volume / Pan entièrement rendus en matrices de points LED ;
 //! - Façade complète organisée en **orientation portrait** façon appareil audio / téléphone Nothing.
 
+use crate::carte_perforee::{peindre_carte_perforee, EtatCartePerforee};
 use crate::cassette::peindre_cassette;
 use crate::deco::TypeDecoration;
 use crate::dessin::{cadre_arrondi, ligne, texte, Zone};
@@ -1234,6 +1235,36 @@ pub fn peindre_transport_nothing(
                 );
                 geo.zone_cassette = gl.boite;
                 geo.disque = gl.disque;
+            }
+            TypeDecoration::CartePerforee => {
+                let h_cp = (z_heros.h - 6.0).clamp(112.0, 200.0);
+                let w_cp = (h_cp * 0.96).min(z_heros.l - 12.0);
+                let zcp = Zone::new(
+                    z_heros.x + (z_heros.l - w_cp) * 0.5,
+                    z_heros.y + (z_heros.h - h_cp) * 0.5,
+                    w_cp,
+                    h_cp,
+                );
+                let etat_cp = EtatCartePerforee {
+                    phase: d.temps_anim * 0.72 + disque.angle_rad * 0.14,
+                    progression: prog,
+                    en_lecture,
+                    energie: trame.rms_g.max(trame.rms_d),
+                    bandes: &trame.bandes,
+                    titre: d.titre,
+                    format_audio: &d.infos.codec,
+                };
+                let gcp = peindre_carte_perforee(
+                    img,
+                    rep,
+                    zcp,
+                    &etat_cp,
+                    d.style_carte,
+                    theme,
+                    d.palette_deco,
+                    densite,
+                );
+                geo.zone_cassette = gcp.cadre;
             }
             TypeDecoration::ImageFixe => {
                 let cote = (z_heros.h - 10.0).min(z_heros.l - 24.0).clamp(104.0, 210.0);

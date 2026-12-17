@@ -74,7 +74,8 @@ use binamp_visuel::{
     peindre_barre_legere, peindre_barre_legere_golden_hifi, peindre_brossage_plaque_hifi,
     peindre_calques_media,
     peindre_finition_plaque_hifi, peindre_fond_alu_alpha,
-    peindre_fond_jaquette_full_theme, peindre_fond_media, peindre_logo_binamp,
+    peindre_fond_jaquette_full_theme, peindre_fond_media, peindre_grain_ecriture_papier,
+    peindre_logo_binamp,
     peindre_lumiere_papier, peindre_module_visu, peindre_neuf_tranches, peindre_panneau_fx,
     peindre_pate_papier_alpha, peindre_popover_vitesse, peindre_rack_fx_seul,
     peindre_relief_papier, peindre_transport, poignet_redim_perfore, rect, rect_theme, texte,
@@ -84,7 +85,8 @@ use binamp_visuel::{
     GeometriePopoverVitesse, GeometrieRackSeul, GeometrieTransport, GeometrieVisu,
     JeuTexturesMetal, JeuTexturesPapier, ModeFormeOnde, ModeRotationVisu, ModeTheme,
     ModeVisualiseur, NiveauPapier, OptionsDisque, PalettePiste, PaletteVisu, PlanCalque, RackFxId,
-    SourceJaquette, StyleCassette, StyleTheme, ThemeBinamp, TypeDecoration, Zone, EXTENSION_DECO,
+    SourceJaquette, StyleCassette, StyleTheme, TextureEcriture, ThemeBinamp, TypeDecoration, Zone,
+    EXTENSION_DECO,
     PaletteKinetik,
     EXTENSION_FX, EXTENSION_THEME, EXTENSION_VISU,
 };
@@ -3021,6 +3023,13 @@ impl BinampApp {
                 self.planifier_sauvegarde(false);
                 self.notifier_statut(format!("LECTEUR VERTICAL : {}", st.etiquette()));
             }
+            ActionMenuContextuel::ChoisirStyleCarte(st) => {
+                self.reglages.style_carte = st;
+                self.reglages.memoriser_prefs_theme_courant();
+                menu.fermer();
+                self.planifier_sauvegarde(false);
+                self.notifier_statut(format!("CARTE PERFORÉE : {}", st.etiquette()));
+            }
             ActionMenuContextuel::AppliquerDecoPerso(idx) => {
                 if let Some((chemin, fd)) = self.params_ui.decos_utilisateur.get(idx).cloned() {
                     let nom = fd.nom.clone();
@@ -3512,6 +3521,11 @@ impl BinampApp {
                     survol_fond,
                     d,
                     sprites_hifi,
+                    if self.theme.style == StyleTheme::Papier {
+                        self.textures_papier
+                    } else {
+                        None
+                    },
                 );
                 if let Some(ref medias_fx) = self.reglages.fx_perso.as_ref().and_then(|f| f.medias.as_ref()) {
                     if let Some(ref c) = medias_fx.cadre_9slice {
@@ -3631,20 +3645,31 @@ impl BinampApp {
             }
         };
 
-        // En thème Papier, le relief toilé gaufré se pose PAR-DESSUS tout le panneau (coins arrondis exacts)
+        // En thème Papier : relief toilé + grain d'écriture (crayon sur la playlist calepin, encre ailleurs)
         if self.theme.style == StyleTheme::Papier {
             if let Some(jeu) = self.textures_papier {
-                let r_pan = self
-                    .theme
-                    .rayon_boite(z_pan.l, z_pan.h, self.theme.rayon_panneau);
                 peindre_relief_papier(
                     image,
                     rep,
                     z_pan,
-                    r_pan,
+                    0.0,
                     jeu,
                     NiveauPapier::Panneau,
                     self.reglages.grain_papier,
+                    d,
+                );
+                let style_ecr = if pid == PanneauContenu::Playlist {
+                    TextureEcriture::CrayonPapier
+                } else {
+                    TextureEcriture::EncreImprimerie
+                };
+                peindre_grain_ecriture_papier(
+                    image,
+                    rep,
+                    z_pan,
+                    jeu,
+                    self.reglages.grain_papier,
+                    style_ecr,
                     d,
                 );
             }
@@ -4914,6 +4939,14 @@ impl BinampApp {
                 self.reglages.style_lecteur_vertical = st;
                 self.rafraichir_theme();
                 self.notifier_statut(format!("LECTEUR VERTICAL : {}", st.etiquette()));
+                return;
+            }
+        }
+        for (zcp, st) in geo.boutons_style_carte {
+            if zcp.l > 0.0 && zcp.contient(x, y) {
+                self.reglages.style_carte = st;
+                self.rafraichir_theme();
+                self.notifier_statut(format!("CARTE PERFORÉE : {}", st.etiquette()));
                 return;
             }
         }
@@ -7012,6 +7045,7 @@ impl Application for BinampApp {
             decoration: self.reglages.decoration_effective(),
             style_cassette: self.reglages.style_cassette,
             style_lecteur_vertical: self.reglages.style_lecteur_vertical,
+            style_carte: self.reglages.style_carte,
             palette_deco: palette_deco.as_ref(),
             mode_forme_onde: self.reglages.mode_forme_onde,
             minutage_restant: self.reglages.minutage_restant,
@@ -7019,6 +7053,11 @@ impl Application for BinampApp {
             vitesse_lecture: self.vitesse_lecture,
             pochette_oled: pochette_oled.as_ref(),
             temps_anim: self.inst_demarrage.elapsed().as_secs_f32(),
+            textures_papier: if self.theme.style == StyleTheme::Papier {
+                self.textures_papier
+            } else {
+                None
+            },
         };
 
         // Mode plein écran immersif de la visualisation (double-clic ou menu clic droit)
@@ -7136,6 +7175,7 @@ impl Application for BinampApp {
                     self.reglages.style_disque,
                     self.reglages.style_cassette,
                     self.reglages.style_lecteur_vertical,
+                    self.reglages.style_carte,
                     &self.params_ui.decos_utilisateur,
                     self.reglages.deco_perso.as_ref().map(|d| d.nom.as_str()),
                     self.a_pochette_courante,
@@ -7167,6 +7207,15 @@ impl Application for BinampApp {
                     jeu,
                     NiveauPapier::Section,
                     self.reglages.grain_papier,
+                    d,
+                );
+                peindre_grain_ecriture_papier(
+                    image,
+                    rep,
+                    Zone::new(0.0, 0.0, w, 34.0),
+                    jeu,
+                    self.reglages.grain_papier,
+                    TextureEcriture::EncreImprimerie,
                     d,
                 );
             }
@@ -7339,16 +7388,26 @@ impl Application for BinampApp {
                 1.0,
             );
         }
-        // En thème Papier : relief vélin 1,0× posé sur tout le fond et par-dessus la zone Transport
+        // En thème Papier : relief vélin + grain d'encre d'imprimerie sur le fond et la zone Transport
         if let Some(jeu) = jeu_papier {
+            let z_corps_p = Zone::new(0.0, 34.0, w, (h - 34.0 - h_pied).max(40.0));
             peindre_relief_papier(
                 image,
                 rep,
-                Zone::new(0.0, 34.0, w, (h - 34.0 - h_pied).max(40.0)),
+                z_corps_p,
                 0.0,
                 jeu,
                 NiveauPapier::Page,
                 self.reglages.grain_papier,
+                d,
+            );
+            peindre_grain_ecriture_papier(
+                image,
+                rep,
+                z_transport,
+                jeu,
+                self.reglages.grain_papier,
+                TextureEcriture::EncreImprimerie,
                 d,
             );
         } else if let Some(jeu_m) = jeu_metal {
@@ -7512,10 +7571,13 @@ impl Application for BinampApp {
         if !fenetre_decoree() {
             poignet_redim_perfore(image, rep, &self.theme, [w - 4.0, h - 4.0]);
         }
-        let aide_support = if self.theme.style == StyleTheme::Papier {
-            "BOBINES GLISSER/RETENIR"
-        } else {
-            "DISQUE GLISSER/RETENIR"
+        let aide_support = match self.reglages.decoration_effective() {
+            TypeDecoration::CartePerforee => "CARTE PERFORÉE EN ACCORDÉON",
+            TypeDecoration::Cassette => "BOBINES GLISSER/RETENIR",
+            TypeDecoration::Disque | TypeDecoration::LecteurVertical => "DISQUE GLISSER/RETENIR",
+            TypeDecoration::ImageFixe | TypeDecoration::FullTheme | TypeDecoration::Aucune => {
+                "CLIC DROIT DÉCORATION"
+            }
         };
         let msg_gauche = if self.disque.saisi {
             format!("LECTURE MANUELLE : {:+.2}×", self.disque.vitesse_courante)
@@ -7689,6 +7751,7 @@ impl Application for BinampApp {
                 self.reglages.style_disque,
                 self.reglages.style_cassette,
                 self.reglages.style_lecteur_vertical,
+                self.reglages.style_carte,
                 &self.params_ui.decos_utilisateur,
                 self.reglages.deco_perso.as_ref().map(|d| d.nom.as_str()),
                 self.a_pochette_courante,
@@ -7912,6 +7975,15 @@ impl Application for BinampApp {
                     jeu,
                     NiveauPapier::Section,
                     self.reglages.grain_papier,
+                    d,
+                );
+                peindre_grain_ecriture_papier(
+                    image,
+                    rep,
+                    Zone::new(0.0, 0.0, w, 34.0),
+                    jeu,
+                    self.reglages.grain_papier,
+                    TextureEcriture::EncreImprimerie,
                     d,
                 );
             }
@@ -9692,6 +9764,11 @@ impl Application for BinampApp {
                     survol_contenu,
                     d,
                     sprites_hifi,
+                    if self.theme.style == StyleTheme::Papier {
+                        self.textures_papier
+                    } else {
+                        None
+                    },
                 );
                 false
             }
@@ -9860,6 +9937,7 @@ impl Application for BinampApp {
                 self.reglages.style_disque,
                 self.reglages.style_cassette,
                 self.reglages.style_lecteur_vertical,
+                self.reglages.style_carte,
                 &self.params_ui.decos_utilisateur,
                 self.reglages.deco_perso.as_ref().map(|d| d.nom.as_str()),
                 self.a_pochette_courante,

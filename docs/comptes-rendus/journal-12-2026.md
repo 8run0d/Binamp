@@ -3,6 +3,19 @@
 Les entrées les plus récentes sont en tête. La présentation vitrine et l'état des fonctionnalités sont dans
 [`LisezMoi.md`](../../LisezMoi.md).
 
+## 17/12/2026 — Refonte thème Papier (papeterie réaliste) et décoration Carte perforée en accordéon Z
+
+- **Nouvelle décoration `TypeDecoration::CartePerforee`** (`crates/binamp-visuel/src/carte_perforee.rs`, `deco.rs`, `transport.rs`, `nothing.rs`, `menus_contextuels.rs`, `panneau_parametres.rs`, `reglages.rs`) :
+  - bande musicale perforée vue de face avec 12 pistes de notes déterministes, trous d'entraînement latéraux, numéros de mesure et biseaux d'épaisseur carton ;
+  - cinématique continue $C^1$ de dépliage en accordéon « Z » (pile de 5 tranches en bas, trapèzes perspectifs montagne/vallée avec ombrage directionnel au milieu, mise à plat puis entrée dans une fente suggérée en sortie de cadre en haut avec ombre en 5 strates et micro-peigne 12 touches réactif au spectre audio) ;
+  - 3 finitions (`CartonIvoire`, `KraftAtelier`, `PapierNoirOr`), décoration par défaut du thème Papier.
+- **Refonte complète du thème Papier** (`crates/binamp-visuel/src/papier.rs`, `theme.rs`, `dessin.rs`, `transport.rs`, `rack_fx.rs`, `panneau_playlist.rs`, `themes/papier.binamptheme`) :
+  - conservation des textures pâte/vélin/toilé, suppression totale de tous les coins arrondis (`rayon_panneau = 0.0`, `rayon_bouton = 0.0`, feuilles massicotées à 90°, intercalaires et boutons tampons droits) ;
+  - ajout d'une micro-texture haute fréquence d'encre d'imprimerie et de crayon à papier (`peindre_grain_ecriture_papier`) posée sur le corps, la barre et les panneaux ;
+  - intégration de **deux vraies textures photographiques de Post-it** (`assets/postit-jaune.png`, `assets/postit-kraft.png`, détourées RGBA avec ombre réelle) pour l'encart Chrono et le bouton `+ Ajouter un rack FX` ;
+  - playlist en vraie feuille de **calepin ligné** (réglures horizontales fines + double marge verticale carmin + surligneur droit), forme d'onde sur **papier millimétré** et volume en **règle graduée** ;
+  - 92 sur 92 tests workspace verts, `catalogue.json` et captures vitrine (`docs/medias/theme-papier-jour.png` / `theme-papier-nuit.png`) mis à jour et contrôlés.
+
 ## 17/12/2026 — Version `0.2.9` : journal de démarrage et rapport de crash automatique sur le Bureau
 
 - **Diagnostic utilisateur sans console (`crates/binamp/src/diagnostic.rs`, `main.rs`)** :

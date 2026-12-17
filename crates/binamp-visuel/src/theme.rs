@@ -308,34 +308,34 @@ pub const INDEX_ACCENT_DEFAUT: usize = 0;
 /// Six couleurs d'accent du thème Papier (palette éditoriale chaude Timplanning, jaquettes 70s/80s).
 pub const ACCENTS_PAPIER: &[AccentPreset] = &[
     AccentPreset {
-        nom: "Vermillon",
-        sombre: [238, 82, 37],
-        clair: [196, 70, 43],
+        nom: "Vermillon Tampon",
+        sombre: [232, 88, 56],
+        clair: [188, 56, 36],
     },
     AccentPreset {
-        nom: "Vert Jaquette",
-        sombre: [156, 222, 61],
-        clair: [105, 168, 50],
+        nom: "Encre Plume",
+        sombre: [128, 166, 224],
+        clair: [42, 74, 122],
     },
     AccentPreset {
-        nom: "Bleu Ardoise",
-        sombre: [163, 187, 245],
-        clair: [69, 87, 124],
+        nom: "Vert Sapin",
+        sombre: [124, 198, 142],
+        clair: [44, 106, 68],
     },
     AccentPreset {
-        nom: "Jaune Soleil",
-        sombre: [249, 220, 41],
-        clair: [212, 162, 10],
+        nom: "Ocre Cahier",
+        sombre: [232, 188, 72],
+        clair: [176, 124, 22],
     },
     AccentPreset {
-        nom: "Rose Dragée",
-        sombre: [255, 162, 196],
-        clair: [198, 92, 130],
+        nom: "Carmin Buvard",
+        sombre: [226, 126, 152],
+        clair: [154, 52, 82],
     },
     AccentPreset {
-        nom: "Sarcelle 70s",
-        sombre: [79, 209, 193],
-        clair: [31, 138, 128],
+        nom: "Encre Ardoise",
+        sombre: [130, 182, 196],
+        clair: [58, 92, 106],
     },
 ];
 
@@ -1383,11 +1383,11 @@ impl ThemeBinamp {
         }
 
         if style == StyleTheme::Papier {
-            // Encre contrastée AA sur toute teinte d'accent (anthracite ou crème Timpanu, jamais noir/blanc cru)
+            // Encre contrastée AA sur toute teinte d'accent (encre anthracite ou craie crème)
             let texte_sur_accent = if luma_accent > 152.0 {
-                Couleur([49, 52, 59, 255])
+                Couleur([34, 31, 27, 255])
             } else {
-                Couleur([249, 245, 216, 255])
+                Couleur([248, 244, 232, 255])
             };
             return match mode {
                 ModeTheme::Clair => Self {
@@ -1396,26 +1396,26 @@ impl ThemeBinamp {
                     budget,
                     accent_sombre,
                     accent_clair,
-                    // Papier chaud crème & sable (palette Jour Timplanning L100)
-                    fond: Couleur([248, 244, 235, 255]),
-                    surface: Couleur([242, 236, 221, 255]),
-                    surface_haute: Couleur([254, 252, 248, 255]),
-                    surface_ecran: Couleur([239, 229, 206, 255]),
-                    bord: Couleur([210, 197, 170, 255]),
-                    bord_fort: Couleur([126, 120, 110, 255]),
-                    texte: Couleur([49, 52, 59, 255]),
-                    texte_secondaire: Couleur([92, 95, 102, 255]),
-                    texte_discret: Couleur([132, 126, 114, 255]),
+                    // Papeterie réaliste Jour : sous-main vergé chaud + feuilles de calepin ivoire coupées net à 90°
+                    fond: Couleur([236, 229, 213, 255]),
+                    surface: Couleur([247, 243, 233, 255]),
+                    surface_haute: Couleur([252, 249, 241, 255]),
+                    surface_ecran: Couleur([232, 223, 204, 255]),
+                    bord: Couleur([182, 169, 146, 255]),
+                    bord_fort: Couleur([92, 84, 72, 255]),
+                    texte: Couleur([34, 31, 27, 255]),
+                    texte_secondaire: Couleur([86, 79, 70, 255]),
+                    texte_discret: Couleur([126, 118, 104, 255]),
                     accent,
                     accent_vif,
-                    accent_sombre_fond: melanger(Couleur([254, 252, 248, 255]), accent, 0.22),
-                    bouton_fond: Couleur([254, 252, 248, 255]),
+                    accent_sombre_fond: melanger(Couleur([247, 243, 233, 255]), accent, 0.16),
+                    bouton_fond: Couleur([250, 246, 236, 255]),
                     bouton_survol: accent,
                     bouton_texte_survol: texte_sur_accent,
-                    grille: Couleur([224, 214, 194, 255]),
-                    ombre_encre: Couleur([49, 52, 59, 46]),
-                    rayon_panneau: 22.0,
-                    rayon_bouton: 18.0,
+                    grille: Couleur([208, 198, 178, 255]),
+                    ombre_encre: Couleur([34, 29, 22, 54]),
+                    rayon_panneau: 0.0,
+                    rayon_bouton: 0.0,
                     glow_accent: 0.0,
                     modules: ModulesTheme::complet_pour_style(style),
                     palette_full_theme: None,
@@ -1429,26 +1429,26 @@ impl ThemeBinamp {
                     budget,
                     accent_sombre,
                     accent_clair,
-                    // Carton anthracite & encre crème (palette Nuit Timplanning)
-                    fond: Couleur([46, 49, 56, 255]),
-                    surface: Couleur([32, 34, 39, 255]),
-                    surface_haute: Couleur([56, 59, 67, 255]),
-                    surface_ecran: Couleur([38, 41, 48, 255]),
-                    bord: Couleur([75, 79, 90, 255]),
-                    bord_fort: Couleur([126, 130, 142, 255]),
-                    texte: Couleur([249, 245, 216, 255]),
-                    texte_secondaire: Couleur([179, 176, 164, 255]),
-                    texte_discret: Couleur([134, 131, 121, 255]),
+                    // Papeterie réaliste Nuit : papier noir Canson mat + feuille carbone & craie/graphite clair
+                    fond: Couleur([28, 27, 25, 255]),
+                    surface: Couleur([38, 36, 33, 255]),
+                    surface_haute: Couleur([48, 46, 42, 255]),
+                    surface_ecran: Couleur([23, 22, 20, 255]),
+                    bord: Couleur([74, 70, 63, 255]),
+                    bord_fort: Couleur([138, 131, 118, 255]),
+                    texte: Couleur([242, 236, 218, 255]),
+                    texte_secondaire: Couleur([182, 175, 160, 255]),
+                    texte_discret: Couleur([128, 122, 110, 255]),
                     accent,
                     accent_vif,
-                    accent_sombre_fond: melanger(Couleur([46, 49, 56, 255]), accent, 0.26),
-                    bouton_fond: Couleur([56, 59, 67, 255]),
+                    accent_sombre_fond: melanger(Couleur([38, 36, 33, 255]), accent, 0.22),
+                    bouton_fond: Couleur([46, 44, 40, 255]),
                     bouton_survol: accent,
                     bouton_texte_survol: texte_sur_accent,
-                    grille: Couleur([62, 65, 74, 255]),
-                    ombre_encre: Couleur([12, 14, 18, 136]),
-                    rayon_panneau: 22.0,
-                    rayon_bouton: 18.0,
+                    grille: Couleur([56, 53, 48, 255]),
+                    ombre_encre: Couleur([8, 7, 6, 152]),
+                    rayon_panneau: 0.0,
+                    rayon_bouton: 0.0,
                     glow_accent: 0.0,
                     modules: ModulesTheme::complet_pour_style(style),
                     palette_full_theme: None,
@@ -1549,7 +1549,7 @@ impl ThemeBinamp {
     /// en `Papier`, boutons/onglets en pilule complète (façon Timplanning) et grands panneaux généreusement arrondis.
     #[inline]
     pub fn rayon_boite(&self, l: f32, h: f32, base: f32) -> f32 {
-        if self.style == StyleTheme::Classique || base <= 0.0 {
+        if matches!(self.style, StyleTheme::Classique | StyleTheme::Papier) || base <= 0.0 {
             return 0.0;
         }
         let min_dim = l.min(h).max(0.0);
@@ -2267,12 +2267,12 @@ impl FichierTheme {
                 vec!["minimalisme", "sombre", "technique", "disque"],
             ),
             StyleTheme::Papier => (
-                "Papier chaud éditorial aux coins arrondis organiques, encre mate et sans lueur.",
-                "03/12/2026",
-                "1.0",
+                "Papeterie réaliste à angles francs : feuilles vergées, réglures de calepin, Post-it photo, grain d'encre/crayon et carte perforée en accordéon.",
+                "17/12/2026",
+                "2.0",
                 "Intégré Binamp",
-                "Pensé pour l'écoute longue en pleine lumière comme en mode nuit : grain de papier coton réglable, rondeur éditoriale années 70 et platine cassette à deux bobines (Crème, Chrome, Coque fumée).",
-                vec!["papier", "éditorial", "cassette", "organique"],
+                "Ambiance de papeterie fine sans aucun bord arrondi : pâte coton et relief vélin/toilé, calepin ligné, encarts sur vrais Post-it photographiques, grain d'encre d'imprimerie et crayon à papier, et carte musicale perforée se dépliant en accordéon Z.",
+                vec!["papier", "papeterie", "calepin", "post-it", "carte-perforée"],
             ),
             StyleTheme::Hifi => (
                 "Hyper-réalisme matériel en aluminium brossé anodisé, visserie discrète, faders motorisés et écran OLED.",
@@ -2451,7 +2451,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn theme_papier_jour_et_nuit_sans_lueur_et_arrondi() {
+    fn theme_papier_jour_et_nuit_sans_lueur_et_angles_francs() {
         let p = StyleTheme::Papier.accent_defaut();
         let jour = ThemeBinamp::construire_avec_style(
             StyleTheme::Papier,
@@ -2463,16 +2463,18 @@ mod tests {
         .avec_glow(0.8);
         assert_eq!(jour.style, StyleTheme::Papier);
         assert_eq!(jour.glow_accent, 0.0);
-        assert!(jour.rayon_panneau >= 20.0);
-        assert!(jour.rayon_boite(16.0, 16.0, 18.0) <= 8.0);
-        assert_eq!(jour.fond, Couleur([248, 244, 235, 255]));
-        assert_eq!(jour.texte, Couleur([49, 52, 59, 255]));
+        assert_eq!(jour.rayon_panneau, 0.0);
+        assert_eq!(jour.rayon_bouton, 0.0);
+        assert_eq!(jour.rayon_boite(16.0, 16.0, 18.0), 0.0);
+        assert_eq!(jour.fond, Couleur([236, 229, 213, 255]));
+        assert_eq!(jour.texte, Couleur([34, 31, 27, 255]));
 
         let nuit = jour.avec_mode(ModeTheme::Sombre);
         assert_eq!(nuit.style, StyleTheme::Papier);
         assert_eq!(nuit.glow_accent, 0.0);
-        assert_eq!(nuit.fond, Couleur([46, 49, 56, 255]));
-        assert_eq!(nuit.texte, Couleur([249, 245, 216, 255]));
+        assert_eq!(nuit.rayon_panneau, 0.0);
+        assert_eq!(nuit.fond, Couleur([28, 27, 25, 255]));
+        assert_eq!(nuit.texte, Couleur([242, 236, 218, 255]));
     }
 
     #[test]
@@ -2493,9 +2495,9 @@ mod tests {
         assert_eq!(relu.accents.len(), 6);
         let (a_s, a_c) = relu.accent_defaut_rvb();
         let t = relu.construire_theme(ModeTheme::Clair, BudgetGraphique::Equilibre, a_s, a_c, 0.5);
-        assert_eq!(t.fond, Couleur([248, 244, 235, 255]));
+        assert_eq!(t.fond, Couleur([236, 229, 213, 255]));
         assert_eq!(t.glow_accent, 0.0);
-        assert_eq!(t.rayon_panneau, 22.0);
+        assert_eq!(t.rayon_panneau, 0.0);
     }
 
     #[test]

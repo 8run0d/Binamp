@@ -11,6 +11,7 @@ pub const MODULE_VISU_BADGE: &str = "Binamp";
 pub const MODULE_VISU_VERSION: u32 = 1;
 
 pub mod apercu_audio;
+pub mod carte_perforee;
 pub mod cassette;
 pub mod deco;
 pub mod dessin;
@@ -33,6 +34,10 @@ pub mod transport;
 pub mod visu;
 
 pub use apercu_audio::{ActionApercu, ApercuAudio, StyleApercu};
+pub use carte_perforee::{
+    peindre_carte_perforee, peindre_miniature_carte_perforee, EtatCartePerforee,
+    GeometrieCartePerforee, StyleCartePerforee,
+};
 pub use cassette::{peindre_cassette, GeometrieCassette, StyleCassette};
 pub use deco::{
     FichierDeco, PaletteDecoPerso, StyleLecteurVertical, TypeDecoration, EXTENSION_DECO,
@@ -83,9 +88,10 @@ pub use metal::{
     preparer_cadre_tele_uhd, preparer_cadre_visu_golden_hifi, JeuTexturesMetal, TAILLE_TUILE_METAL,
 };
 pub use papier::{
-    mettre_a_jour_textures_papier, peindre_lumiere_papier, peindre_pate_papier,
-    peindre_pate_papier_alpha, peindre_relief_papier, JeuTexturesPapier, NiveauPapier,
-    TAILLE_TUILE_PAPIER,
+    mettre_a_jour_textures_papier, peindre_grain_ecriture_papier, peindre_lumiere_papier,
+    peindre_papier_millimetre, peindre_pate_papier, peindre_pate_papier_alpha,
+    peindre_postit_photo, peindre_reglure_calepin, peindre_relief_papier, JeuTexturesPapier,
+    NiveauPapier, TextureEcriture, TAILLE_TUILE_PAPIER,
 };
 pub use paquet::{
     calcul_neuf_tranches, calcul_rect_et_uv_fond, deballer_paquet, decoder_image_rgba, ecrire_zip,
