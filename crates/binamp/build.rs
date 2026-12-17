@@ -1,53 +1,48 @@
-//! Embarque l'icône Windows (`.ico`) dans la ressource Win32 de l'exécutable.
+//! Embarque les ressources Windows conformes via `cibles` (BVue) :
+//! - icône `.ico` ;
+//! - manifeste `asInvoker`, compatibilité Windows 10/11 et `PerMonitorV2` ;
+//! - métadonnées PE `VS_VERSION_INFO` complètes.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn trouver_rc() -> Option<PathBuf> {
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let p = dir.join("rc.exe");
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
-    let mut versions: Vec<PathBuf> = std::fs::read_dir(kits)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join("x64").join("rc.exe"))
-        .filter(|p| p.is_file())
-        .collect();
-    versions.sort();
-    versions.pop()
-}
+use cibles::windows::{integrer_ressources_windows, OptionsRessourcesWindows};
+use cibles::{CibleOs, IdentiteApplication};
+use std::path::PathBuf;
 
 fn main() {
     let ico = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../outils/binamp.ico");
-    println!("cargo:rerun-if-changed={}", ico.display());
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") || !ico.is_file() {
-        return;
-    }
-    let Some(rc_exe) = trouver_rc() else { return };
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let ico_out = out.join("app.ico");
-    let rc_file = out.join("app.rc");
-    let res_file = out.join("app.res");
-    if std::fs::copy(&ico, &ico_out).is_err() {
-        return;
-    }
-    if std::fs::write(&rc_file, "1 ICON \"app.ico\"\n").is_err() {
-        return;
-    }
-    let ok = Command::new(rc_exe)
-        .current_dir(&out)
-        .args(["/nologo", "/fo"])
-        .arg(&res_file)
-        .arg(&rc_file)
-        .status()
-        .is_ok_and(|s| s.success());
-    if ok && res_file.is_file() {
-        println!("cargo:rustc-link-arg-bins={}", res_file.display());
-    }
+    let identite = IdentiteApplication {
+        identifiant: "net.brunod.binamp",
+        nom_technique: "binamp",
+        nom_affiche: "Binamp",
+        nom_binaire: "binamp",
+        editeur: "Binamp",
+        description: "Binamp — lecteur audio desktop natif",
+        version: env!("CARGO_PKG_VERSION"),
+        licence: "0BSD",
+        droits_auteur: "0BSD — Binamp",
+        categories_freedesktop: "AudioVideo;Audio;Player;",
+        types_mime: &[
+            "audio/flac",
+            "audio/mpeg",
+            "audio/ogg",
+            "audio/opus",
+            "audio/wav",
+            "audio/mp4",
+        ],
+        cibles: &[
+            CibleOs::Nix,
+            CibleOs::Debian,
+            CibleOs::Fedora,
+            CibleOs::Windows,
+            CibleOs::Apple,
+        ],
+    };
+
+    let _ = integrer_ressources_windows(
+        &identite,
+        &OptionsRessourcesWindows {
+            icone_ico: Some(&ico),
+            nom_assemblage: Some("net.brunod.binamp"),
+            nom_fichier_original: Some("binamp.exe"),
+        },
+    );
 }

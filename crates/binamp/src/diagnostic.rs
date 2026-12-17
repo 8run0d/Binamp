@@ -27,10 +27,15 @@ fn horodatage_s() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Emplacement du journal courant (`%APPDATA%\binamp\binamp.log` sous Windows, `~/.config/binamp/binamp.log` sous Linux).
+/// Emplacement du journal courant :
+/// - Windows : `%LOCALAPPDATA%\binamp\journaux\binamp.log` (séparation stricte données locales / roaming) ;
+/// - Linux : `$XDG_STATE_HOME/binamp/journaux/binamp.log` (défaut `~/.local/state/binamp/journaux/binamp.log`).
 pub fn chemin_journal_courant() -> Option<PathBuf> {
-    let base = dirs::config_dir()?;
-    Some(base.join("binamp").join("binamp.log"))
+    if let Some(dossiers) = cibles::DossiersApplication::courant("binamp", "net.brunod.binamp") {
+        return Some(dossiers.journaux.join("binamp.log"));
+    }
+    let base = dirs::data_local_dir().or_else(dirs::config_dir)?;
+    Some(base.join("binamp").join("journaux").join("binamp.log"))
 }
 
 /// Emplacement du rapport d'erreur facile à récupérer pour l'utilisateur (sur le Bureau).

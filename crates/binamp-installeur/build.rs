@@ -1,58 +1,13 @@
 //! Prépare le payload compressé de `binamp.exe` (si `BINAMP_PAYLOAD_EXE` est fourni)
 //! et embarque l'icône Windows + le manifeste Common-Controls v6 / PerMonitorV2.
 
+use cibles::windows::{integrer_ressources_windows, OptionsRessourcesWindows};
+use cibles::{CibleOs, IdentiteApplication};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-const MANIFESTE_GABARIT: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="__VER4__" processorArchitecture="*" name="bdp.Binamp.Setup" type="win32"/>
-  <description>Programme d'installation de Binamp</description>
-  <dependency>
-    <dependentAssembly>
-      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
-                        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
-    </dependentAssembly>
-  </dependency>
-  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
-    <security>
-      <requestedPrivileges>
-        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
-      </requestedPrivileges>
-    </security>
-  </trustInfo>
-  <application xmlns="urn:schemas-microsoft-com:asm.v3">
-    <windowsSettings>
-      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
-      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
-    </windowsSettings>
-  </application>
-</assembly>
-"#;
-
-fn trouver_rc() -> Option<PathBuf> {
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let p = dir.join("rc.exe");
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
-    let mut versions: Vec<PathBuf> = fs::read_dir(kits)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join("x64").join("rc.exe"))
-        .filter(|p| p.is_file())
-        .collect();
-    versions.sort();
-    versions.pop()
-}
 
 fn preparer_payload(out: &Path) {
     println!("cargo:rerun-if-env-changed=BINAMP_PAYLOAD_EXE");
@@ -144,77 +99,26 @@ fn main() {
     fs::write(out.join("packs_meta.rs"), meta).expect("écriture packs_meta.rs");
 
     let ico = racine_depot.join("outils/binamp.ico");
-    println!("cargo:rerun-if-changed={}", ico.display());
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
-    let Some(rc_exe) = trouver_rc() else { return };
-
-    let pkg_ver = env!("CARGO_PKG_VERSION");
-    let parts: Vec<u16> = pkg_ver
-        .split('.')
-        .map(|p| p.split('-').next().unwrap_or("0").parse::<u16>().unwrap_or(0))
-        .collect();
-    let v0 = parts.first().copied().unwrap_or(0);
-    let v1 = parts.get(1).copied().unwrap_or(0);
-    let v2 = parts.get(2).copied().unwrap_or(0);
-    let ver4 = format!("{v0}.{v1}.{v2}.0");
-    let manifeste = MANIFESTE_GABARIT.replace("__VER4__", &ver4);
-
-    let mut rc_contenu = String::new();
-    let manifest_out = out.join("app.manifest");
-    if fs::write(&manifest_out, manifeste).is_ok() {
-        rc_contenu.push_str("1 24 \"app.manifest\"\n");
-    }
-    if ico.is_file() {
-        let ico_out = out.join("app.ico");
-        if fs::copy(&ico, &ico_out).is_ok() {
-            rc_contenu.push_str("1 ICON \"app.ico\"\n");
-        }
-    }
-    rc_contenu.push_str(&format!(
-        "1 VERSIONINFO\n\
-         FILEVERSION {v0},{v1},{v2},0\n\
-         PRODUCTVERSION {v0},{v1},{v2},0\n\
-         FILEOS 0x40004L\n\
-         FILETYPE 0x1L\n\
-         BEGIN\n\
-           BLOCK \"StringFileInfo\"\n\
-           BEGIN\n\
-             BLOCK \"040C04B0\"\n\
-             BEGIN\n\
-               VALUE \"CompanyName\", \"Binamp\"\n\
-               VALUE \"FileDescription\", \"Programme d'installation de Binamp\"\n\
-               VALUE \"FileVersion\", \"{ver4}\"\n\
-               VALUE \"InternalName\", \"Binamp-Setup\"\n\
-               VALUE \"LegalCopyright\", \"0BSD\"\n\
-               VALUE \"OriginalFilename\", \"Binamp-Setup.exe\"\n\
-               VALUE \"ProductName\", \"Binamp\"\n\
-               VALUE \"ProductVersion\", \"{pkg_ver}\"\n\
-             END\n\
-           END\n\
-           BLOCK \"VarFileInfo\"\n\
-           BEGIN\n\
-             VALUE \"Translation\", 0x040C, 1200\n\
-           END\n\
-         END\n"
-    ));
-    if rc_contenu.is_empty() {
-        return;
-    }
-    let rc_file = out.join("setup.rc");
-    let res_file = out.join("setup.res");
-    if fs::write(&rc_file, &rc_contenu).is_err() {
-        return;
-    }
-    let ok = Command::new(rc_exe)
-        .current_dir(&out)
-        .args(["/nologo", "/fo"])
-        .arg(&res_file)
-        .arg(&rc_file)
-        .status()
-        .is_ok_and(|s| s.success());
-    if ok && res_file.is_file() {
-        println!("cargo:rustc-link-arg-bins={}", res_file.display());
-    }
+    let identite = IdentiteApplication {
+        identifiant: "net.brunod.binamp.setup",
+        nom_technique: "binamp",
+        nom_affiche: "Binamp",
+        nom_binaire: "Binamp-Setup",
+        editeur: "Binamp",
+        description: "Programme d'installation de Binamp",
+        version: env!("CARGO_PKG_VERSION"),
+        licence: "0BSD",
+        droits_auteur: "0BSD — Binamp",
+        categories_freedesktop: "AudioVideo;Audio;Player;",
+        types_mime: &[],
+        cibles: &[CibleOs::Windows],
+    };
+    let _ = integrer_ressources_windows(
+        &identite,
+        &OptionsRessourcesWindows {
+            icone_ico: Some(&ico),
+            nom_assemblage: Some("net.brunod.binamp.setup"),
+            nom_fichier_original: Some("Binamp-Setup.exe"),
+        },
+    );
 }

@@ -11,7 +11,7 @@ $Manifeste = Join-Path $Racine 'Cargo.toml'
 if (-not $env:CARGO_TARGET_DIR) {
     $env:CARGO_TARGET_DIR = Join-Path $Racine 'target-dist'
 }
-$env:RUSTFLAGS = '-C target-feature=+crt-static'
+$env:RUSTFLAGS = '-C target-feature=+crt-static -C control-flow-guard'
 
 Write-Host '1/2 Compilation autonome de binamp.exe (+crt-static)...'
 & cargo build --release --manifest-path $Manifeste -p binamp

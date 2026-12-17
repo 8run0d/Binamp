@@ -16,6 +16,7 @@ flate2 = "1.1"
 
 [build-dependencies]
 flate2 = "1.1"
+cibles = { path = "../../../BVue/crates/cibles" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
