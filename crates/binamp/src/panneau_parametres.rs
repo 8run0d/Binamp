@@ -193,6 +193,7 @@ pub struct GeometrieParametres {
     pub zone_liste_systeme: Zone,
     pub hauteur_totale_systeme: f32,
     pub boutons_playlist_demarrage: [(Zone, bool); 2],
+    pub boutons_mode_reduit: [(Zone, bool); 2],
     pub boutons_masquer_deco: [(Zone, bool); 2],
     pub boutons_declencheur_deco: [(Zone, DeclencheurDeco); 3],
     pub bouton_entete_codecs: Zone,
@@ -5183,7 +5184,40 @@ fn peindre_onglet_systeme(
     );
     geo.boutons_playlist_demarrage = [(zb_vide, false), (zb_cons, true)];
     geo.bouton_raz_panneaux = zb_raz;
-    cy += 36.0;
+    cy += 34.0;
+
+    // 1 a. Mode réduit (mini-barre compacte)
+    let w_mr = ((inner.l - 6.0) * 0.5).floor().max(110.0);
+    let zmr_comp = Zone::new(inner.x, cy, w_mr, 24.0);
+    let zmr_red = Zone::new(zmr_comp.droite() + 6.0, cy, inner.droite() - zmr_comp.droite() - 6.0, 24.0);
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        zmr_comp,
+        "LECTEUR COMPLET",
+        !reglages.mode_leger,
+        sur(zmr_comp),
+        true,
+        8.2,
+        densite,
+    );
+    bouton_texte(
+        toile,
+        img,
+        rep,
+        theme,
+        zmr_red,
+        "MODE RÉDUIT",
+        reglages.mode_leger,
+        sur(zmr_red),
+        true,
+        8.2,
+        densite,
+    );
+    geo.boutons_mode_reduit = [(zmr_comp, false), (zmr_red, true)];
+    cy += 34.0;
 
     // 1 bis. Décorations de fenêtre (affichées par défaut ; masquage optionnel avec déclencheurs)
     texte(

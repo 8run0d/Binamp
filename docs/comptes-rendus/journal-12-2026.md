@@ -11,7 +11,10 @@ Les entrées les plus récentes sont en tête. La présentation vitrine et l'ét
   - option **« Supprimer les anciens réglages utilisateur détectés »** sur la page Options (affichée uniquement si `%APPDATA%\binamp` existe, décochée par défaut ; drapeau CLI `--reinitialiser-reglages` / `--clean`) ;
   - auto-détection du mode désinstallation quand l'exécutable est lancé directement sous le nom `desinstaller.exe` (ne relance plus l'installeur), suppression complète du dossier (`rmdir /S /Q`) et proposition de supprimer également les réglages utilisateur ;
   - assistant Win32 : `AdjustWindowRectExForDpi` (zone client `600×456` nette à tout DPI), anti-rebond sur `Suivant >` / `< Précédent`, navigation clavier `IsDialogMessageW`, compteur d'étapes `1/5..5/5` et pré-remplissage du dossier d'une installation existante.
-- **Version `0.2.6`** : `Cargo.toml`, `Cargo.lock` et `AGENTS.md` alignés en `0.2.6`, 81 sur 81 tests verts, installeur Windows `Binamp-Setup.exe` (`0.2.6`) compilé et éprouvé sur `br0`.
+- **Version `0.2.6`** : `Cargo.toml`, `Cargo.lock` et `AGENTS.md` alignés en `0.2.6`, 81 sur 81 tests verts, installeur Windows `Binamp-Setup.exe` (`0.2.6`) compilé et éprouvé sur `br0` (`e184672`, puis nettoyage tolérant `readonly`/verrous `b76128d`).
+- **Ergonomie (17/12/2026)** :
+  - retrait du bouton `LÉGER` de la barre supérieure et ajout de la bascule `LECTEUR COMPLET` / `MODE RÉDUIT` dans `Paramètres › Système` (libellés alignés sur « Mode réduit ») ;
+  - **Paramètres en vraie fenêtre séparée flottant sur le bureau** (`PanneauId::Parametres` toujours en `EtatPanneau::Detache`, `580×560`, bouton `ÉPINGLER` + `×`, glisser de tous les sliders, apprentissage clavier/souris et champ dépôt GitHub opérationnels dans la fenêtre fille, sans jamais redimensionner ni bloquer le lecteur ; 83 sur 83 tests verts, 3 captures hors écran vérifiées).
 
 ## 16/12/2026 (soir) — Vitrine épurée et Catalogue en ligne GitHub configurable
 

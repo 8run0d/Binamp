@@ -114,7 +114,7 @@ impl PanneauId {
             Self::Visu => [680.0, 320.0],
             Self::Fx => [720.0, 380.0],
             Self::Playlist => [520.0, 480.0],
-            Self::Parametres => [540.0, 472.0],
+            Self::Parametres => [580.0, 560.0],
             Self::RackEq => [660.0, 310.0],
             Self::RackSpatial => [480.0, 230.0],
             Self::RackComp => [580.0, 260.0],
@@ -250,7 +250,13 @@ impl DispositionPanneaux {
     pub fn basculer_visibilite(&mut self, id: PanneauId) {
         let cur = self.etat(id);
         let next = match cur {
-            EtatPanneau::Masque => EtatPanneau::Ancre,
+            EtatPanneau::Masque => {
+                if id == PanneauId::Parametres {
+                    EtatPanneau::Detache
+                } else {
+                    EtatPanneau::Ancre
+                }
+            }
             EtatPanneau::Ancre | EtatPanneau::Detache => EtatPanneau::Masque,
         };
         self.definir(id, next);

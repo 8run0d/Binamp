@@ -83,7 +83,7 @@ impl ActionRaccourci {
             Self::BasculerCurseurVitesse => "Curseur vitesse",
             Self::Aleatoire => "Lecture aléatoire",
             Self::Repetition => "Répétition",
-            Self::ModeLeger => "Mode léger",
+            Self::ModeLeger => "Mode réduit",
             Self::VisuSuivante => "Visualisation suivante",
             Self::PaletteVisuSuivante => "Palette visu suivante",
             Self::PleinEcranVisu => "Plein écran visu",

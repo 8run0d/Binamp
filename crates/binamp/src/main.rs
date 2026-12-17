@@ -105,7 +105,7 @@ fn afficher_aide() {
            binamp --aide                     Affiche cette aide\n\n\
          Raccourcis clavier :\n\
            Espace : Lecture/Pause · ←/→ : ±5 s · ↑/↓ : Volume · N/P : Suivant/Précédent\n\
-           M : Muet · S : Aléatoire · R : Répétition · V : Visualisation · C : Palette visu · L : Mode léger\n\
+           M : Muet · S : Aléatoire · R : Répétition · V : Visualisation · C : Palette visu · L : Mode réduit\n\
            1/2/3/4 : Masquer/Afficher Visu, Rack FX, Playlist, Paramètres · Ctrl+F : Filtrer · Ctrl+O : Ouvrir"
     );
 }
@@ -134,6 +134,10 @@ fn main() {
             "--leger" => opts.forcer_leger = true,
             "--demo" => opts.mode_demo = true,
             "--params" => opts.ouvrir_parametres = true,
+            "--fenetre-params" => {
+                opts.ouvrir_parametres = true;
+                opts.mode_parametres_seul = true;
+            }
             "--params-controles" => {
                 opts.ouvrir_parametres = true;
                 opts.onglet_params_initial = 1;
@@ -428,7 +432,7 @@ fn main() {
     let [w_init, h_init] = reglages_init.taille_fenetre_ideale(
         reglages::ReglagesBinamp::LARGEUR_1COL_DEFAUT,
         reglages::ReglagesBinamp::LARGEUR_2COL_DEFAUT,
-        opts.ouvrir_parametres || reglages_init.panneaux.parametres == reglages::EtatPanneau::Ancre,
+        false,
         false,
     );
     let mode_decorations = if masquer_deco {

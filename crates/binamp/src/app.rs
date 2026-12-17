@@ -167,6 +167,7 @@ pub struct OptionsApp {
     pub mode_catalogue_themes_seul: bool,
     pub mode_catalogue_decos_seul: bool,
     pub mode_catalogue_en_ligne_seul: bool,
+    pub mode_parametres_seul: bool,
     pub mode_export_seul: bool,
     pub mode_apropos_seul: bool,
     pub ouvrir_menu_app: bool,
@@ -345,6 +346,8 @@ pub struct BinampApp {
     glisser_fille_effet: Option<(CurseurEffetActif, f32, f32)>,
     glisser_fille_budget: bool,
     glisser_fille_teinte: bool,
+    glisser_fille_glow: bool,
+    glisser_fille_grain: bool,
     selecteur_fx_ouvert: bool,
     selecteur_fx_fille_ouvert: bool,
     playlist_ui: EtatPlaylistUi,
@@ -413,6 +416,7 @@ pub struct BinampApp {
     mode_catalogue_themes_seul: bool,
     mode_catalogue_decos_seul: bool,
     mode_catalogue_en_ligne_seul: bool,
+    mode_parametres_seul: bool,
     mode_export_seul: bool,
     mode_apropos_seul: bool,
     rx_scan_catalogue: Option<Receiver<Result<ResultatScanCatalogue, String>>>,
@@ -576,11 +580,11 @@ impl BinampApp {
             reglages.eq.changer_mode_bandes(mb);
         }
         if opts.ouvrir_parametres {
-            reglages.panneaux.parametres = EtatPanneau::Ancre;
+            reglages.panneaux.parametres = EtatPanneau::Detache;
         }
-        // Paramètres est une fenêtre flottante déplaçable (jamais une fenêtre fille détachée)
-        if reglages.panneaux.parametres == EtatPanneau::Detache {
-            reglages.panneaux.parametres = EtatPanneau::Ancre;
+        // Paramètres s'ouvre toujours en vraie fenêtre séparée flottant sur le bureau
+        if reglages.panneaux.parametres == EtatPanneau::Ancre {
+            reglages.panneaux.parametres = EtatPanneau::Detache;
         }
         if let Some(mv) = opts.mode_visu_initial {
             reglages.mode_visu = mv;
@@ -787,6 +791,8 @@ impl BinampApp {
             glisser_fille_effet: None,
             glisser_fille_budget: false,
             glisser_fille_teinte: false,
+            glisser_fille_glow: false,
+            glisser_fille_grain: false,
             selecteur_fx_ouvert: opts.ouvrir_selecteur_fx,
             selecteur_fx_fille_ouvert: false,
             playlist_ui: EtatPlaylistUi::default(),
@@ -847,6 +853,7 @@ impl BinampApp {
             mode_catalogue_themes_seul: opts.mode_catalogue_themes_seul,
             mode_catalogue_decos_seul: opts.mode_catalogue_decos_seul,
             mode_catalogue_en_ligne_seul: opts.mode_catalogue_en_ligne_seul,
+            mode_parametres_seul: opts.mode_parametres_seul,
             mode_export_seul: opts.mode_export_seul,
             mode_apropos_seul: opts.mode_apropos_seul,
             rx_scan_catalogue: None,
@@ -2601,8 +2608,7 @@ impl BinampApp {
         self.menu_visu.ouvert
             || self.menu_ctx.est_ouvert()
             || self.modale_tags.ouverte
-            || self.params_ui.info_theme_ouvert.is_some()
-            || self.reglages.panneaux.parametres != EtatPanneau::Masque
+            || self.reglages.panneaux.parametres == EtatPanneau::Ancre
     }
 
     fn synchroniser_pochette(&mut self, toile: &mut Toile) {
@@ -3180,7 +3186,7 @@ impl BinampApp {
             ActionMenuContextuel::AppParametres => {
                 menu.fermer();
                 if self.reglages.panneaux.parametres == EtatPanneau::Masque {
-                    self.reglages.panneaux.parametres = EtatPanneau::Ancre;
+                    self.reglages.panneaux.parametres = EtatPanneau::Detache;
                     self.planifier_sauvegarde(false);
                 }
             }
@@ -4495,18 +4501,17 @@ impl BinampApp {
         }
 
         // À droite : contrôles fenêtre (—, □, ×) uniquement si l'OS n'affiche pas sa propre barre de titre,
-        // suivis de Mode Léger, Aide (?) et Paramètres (engrenage + LED MAJ)
+        // suivis du bouton Paramètres (engrenage + LED MAJ). Le mode réduit vit dans Paramètres › Système.
         let deco_os = fenetre_decoree();
-        let w_leger = if barre_compacte { 24.0 } else { 68.0 };
-        if deco_os {
-            gh.leger = Zone::new(w - (w_leger + 6.0), by, w_leger, bh);
+        let mut x_droite_barre = if deco_os {
+            w - 2.0
         } else {
             gh.fermer = Zone::new(w - 28.0, by, 22.0, bh);
             gh.agrandir = Zone::new(gh.fermer.x - 25.0, by, 22.0, bh);
             gh.reduire = Zone::new(gh.agrandir.x - 25.0, by, 22.0, bh);
-            gh.leger = Zone::new(gh.reduire.x - (w_leger + 6.0), by, w_leger, bh);
-        }
-        let mut x_droite_barre = gh.leger.x;
+            gh.reduire.x - 4.0
+        };
+        let _ = barre_compacte;
 
         let w_params = if x_droite_barre - 80.0 > bx + 8.0 {
             76.0
@@ -4601,59 +4606,6 @@ impl BinampApp {
                     lueur_rect(img, rep, &self.theme, z_led, c_led, 0.9);
                     rect(img, rep, z_led, c_led);
                 }
-            }
-        }
-
-        // Bouton Mode Léger : icône mini-lecteur compact (fenêtre repliée en barre supérieure) + texte LÉGER
-        {
-            let actif_l = self.reglages.mode_leger;
-            let surv_l = sur(gh.leger);
-            let fond_l = if actif_l {
-                self.theme.accent
-            } else if surv_l {
-                self.theme.bouton_survol
-            } else {
-                Couleur([0, 0, 0, 0])
-            };
-            let encre_l = if actif_l {
-                self.theme.bouton_texte_survol
-            } else if surv_l {
-                self.theme.bouton_texte_survol
-            } else {
-                self.theme.texte_secondaire
-            };
-            if actif_l {
-                lueur_rect(img, rep, &self.theme, gh.leger, self.theme.accent, 0.75);
-            }
-            if fond_l.0[3] > 0 {
-                rect_theme(img, rep, &self.theme, gh.leger, fond_l, self.theme.rayon_bouton);
-            }
-            // Icône vectorielle : petit cadre de fenêtre avec barre supérieure pleine + flèche de repli
-            let iw = 12.0;
-            let ih = 10.0;
-            let ix = if gh.leger.l > 36.0 {
-                gh.leger.x + 6.0
-            } else {
-                gh.leger.x + (gh.leger.l - iw) * 0.5
-            };
-            let iy = gh.leger.y + 6.0;
-            cadre(img, rep, Zone::new(ix, iy, iw, ih), Couleur([0, 0, 0, 0]), encre_l, 1.0);
-            rect(img, rep, Zone::new(ix + 1.0, iy + 1.0, iw - 2.0, 3.5), if actif_l { encre_l } else { self.theme.accent });
-            ligne(img, rep, ix + 3.5, iy + 7.5, ix + iw * 0.5, iy + 5.8, encre_l, 1.0);
-            ligne(img, rep, ix + iw * 0.5, iy + 5.8, ix + iw - 3.5, iy + 7.5, encre_l, 1.0);
-            if gh.leger.l > 36.0 {
-                texte_centre(
-                    toile,
-                    img,
-                    rep,
-                    "LÉGER",
-                    &self.theme.police_mono,
-                    9.0,
-                    700.0,
-                    Zone::new(gh.leger.x + 19.0, gh.leger.y, gh.leger.l - 21.0, gh.leger.h),
-                    encre_l,
-                    densite,
-                );
             }
         }
         if !deco_os {
@@ -6307,6 +6259,20 @@ impl BinampApp {
                 return true;
             }
         }
+        for (zmr, reduit) in geo.boutons_mode_reduit {
+            if zmr.l > 0.0 && zmr.contient(x, y) {
+                if self.reglages.mode_leger != reduit {
+                    self.reglages.mode_leger = reduit;
+                    self.planifier_sauvegarde(false);
+                    self.notifier_statut(if reduit {
+                        "MODE RÉDUIT ACTIVÉ"
+                    } else {
+                        "LECTEUR COMPLET"
+                    });
+                }
+                return true;
+            }
+        }
         for (zm, masquer) in geo.boutons_masquer_deco {
             if zm.contient(x, y) {
                 self.reglages.decorations.masquer_par_defaut = masquer;
@@ -6921,6 +6887,10 @@ impl Application for BinampApp {
             self.peindre_contenu_fenetre_en_ligne(toile, image, rep, w, h, d, self.survol, true);
             return self.params_ui.etat_catalogue_en_ligne.est_en_cours()
                 || self.params_ui.install_en_cours_chemin.is_some();
+        }
+        if self.mode_parametres_seul {
+            self.image_fille(PanneauId::Parametres.id_fille(), toile, image, taille);
+            return false;
         }
         if self.mode_export_seul {
             self.peindre_contenu_fenetre_export(toile, image, rep, w, h, d, self.survol, true);
@@ -9409,7 +9379,12 @@ impl Application for BinampApp {
             ModeDecorations::Adaptatif
         };
         let mut liste = Vec::new();
-        for pid in [PanneauId::Visu, PanneauId::Fx, PanneauId::Playlist] {
+        for pid in [
+            PanneauId::Visu,
+            PanneauId::Fx,
+            PanneauId::Playlist,
+            PanneauId::Parametres,
+        ] {
             if self.reglages.panneaux.etat(pid) == EtatPanneau::Detache {
                 let id_f = pid.id_fille();
                 liste.push(FilleDeclaree {
@@ -9948,23 +9923,43 @@ impl Application for BinampApp {
                 PanneauId::RackComp => ("FX", "[ COMPRESSEUR ]"),
                 PanneauId::RackTonalite => ("FX", "[ TONALITÉ ]"),
             };
-            let (z_ancrer, z_fermer) = entete_panneau(
-                toile,
-                image,
-                rep,
-                &self.theme,
-                z_ent,
-                code,
-                titre,
-                true,
-                survol,
-                d,
-            );
-            // Bouton ÉPINGLER au premier plan (choix explicite par fenêtre) juste à gauche de RATTACHER
+            let (z_ancrer, z_fermer) = if pid == PanneauId::Parametres {
+                let z_f = entete_modale(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ent,
+                    code,
+                    titre,
+                    survol,
+                    d,
+                );
+                (Zone::default(), z_f)
+            } else {
+                entete_panneau(
+                    toile,
+                    image,
+                    rep,
+                    &self.theme,
+                    z_ent,
+                    code,
+                    titre,
+                    true,
+                    survol,
+                    d,
+                )
+            };
+            // Bouton ÉPINGLER au premier plan (choix explicite par fenêtre)
             let epingle = self.reglages.est_fenetre_epinglee(pid);
             let w_pin = 64.0;
+            let ancre_pin_x = if z_ancrer.l > 0.0 {
+                z_ancrer.x
+            } else {
+                z_fermer.x
+            };
             let z_epingle = Zone::new(
-                (z_ancrer.x - w_pin - 6.0).max(80.0),
+                (ancre_pin_x - w_pin - 6.0).max(80.0),
                 z_ent.y + 4.0,
                 w_pin,
                 20.0,
@@ -10303,6 +10298,20 @@ impl Application for BinampApp {
                         self.reglages.appliquer_teinte_libre(part * 360.0);
                         self.rafraichir_theme();
                     }
+                } else if pid == PanneauId::Parametres && self.glisser_fille_glow {
+                    let zg = self.geo_fille_params.barre_glow;
+                    if zg.l > 1.0 {
+                        let part = ((*x - zg.x) / zg.l).clamp(0.0, 1.0);
+                        self.reglages.glow_accent = part;
+                        self.rafraichir_theme();
+                    }
+                } else if pid == PanneauId::Parametres && self.glisser_fille_grain {
+                    let zp = self.geo_fille_params.barre_grain_papier;
+                    if zp.l > 1.0 {
+                        let part = ((*x - zp.x) / zp.l).clamp(0.0, 1.0);
+                        self.reglages.grain_papier = part;
+                        self.rafraichir_theme();
+                    }
                 }
             }
             Evenement::Quitte => {
@@ -10321,6 +10330,8 @@ impl Application for BinampApp {
                     || self.glisser_fille_effet.is_some()
                     || self.glisser_fille_budget
                     || self.glisser_fille_teinte
+                    || self.glisser_fille_glow
+                    || self.glisser_fille_grain
                 {
                     self.planifier_sauvegarde(false);
                 }
@@ -10328,8 +10339,41 @@ impl Application for BinampApp {
                 self.glisser_fille_effet = None;
                 self.glisser_fille_budget = false;
                 self.glisser_fille_teinte = false;
+                self.glisser_fille_glow = false;
+                self.glisser_fille_grain = false;
+            }
+            Evenement::Appui {
+                bouton:
+                    bouton @ (Bouton::Milieu
+                    | Bouton::Arriere
+                    | Bouton::Avant
+                    | Bouton::Special(_)
+                    | Bouton::Autre),
+                ..
+            } if pid == PanneauId::Parametres => {
+                if let Some(bs) = BoutonSourisAssign::depuis_hote(*bouton) {
+                    if let Some(CibleApprentissage::Action(act)) = self.params_ui.apprentissage {
+                        let d = Declencheur::souris(bs, Modificateurs::default());
+                        let etiq = d.etiquette();
+                        self.reglages.assignations.assigner_action(act, d);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                    }
+                }
             }
             Evenement::Appui { x, y, bouton: Bouton::Droit } => {
+                if pid == PanneauId::Parametres {
+                    if let Some(CibleApprentissage::Action(act)) = self.params_ui.apprentissage {
+                        let d = Declencheur::souris(BoutonSourisAssign::Droit, Modificateurs::default());
+                        let etiq = d.etiquette();
+                        self.reglages.assignations.assigner_action(act, d);
+                        self.params_ui.apprentissage = None;
+                        self.planifier_sauvegarde(false);
+                        self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                        return;
+                    }
+                }
                 if let Some(&(z_ent, _, _, _)) = self.geo_fille_entete.get(id) {
                     if z_ent.contient(*x, *y) {
                         if let Some(pc) = PanneauContenu::depuis_id(pid) {
@@ -10497,6 +10541,12 @@ impl Application for BinampApp {
                                 self.glisser_fille_budget = true;
                             } else if geo.barre_teinte.contient(x, y) {
                                 self.glisser_fille_teinte = true;
+                            } else if geo.barre_glow.l > 0.0 && geo.barre_glow.contient(x, y) {
+                                self.glisser_fille_glow = true;
+                            } else if geo.barre_grain_papier.l > 0.0
+                                && geo.barre_grain_papier.contient(x, y)
+                            {
+                                self.glisser_fille_grain = true;
                             }
                         }
                     }
@@ -10612,9 +10662,40 @@ impl Application for BinampApp {
                 if nommee.is_some() || texte.is_some() {
                     self.decorations.autre_touche(mods.alt);
                 }
-                if pid == PanneauId::Parametres && *nommee == Some(Nommee::Echap) {
-                    if self.params_ui.info_theme_ouvert.is_some() {
-                        self.params_ui.info_theme_ouvert = None;
+                if pid == PanneauId::Parametres {
+                    if let Some(cible) = self.params_ui.apprentissage {
+                        if *nommee == Some(Nommee::Echap) {
+                            self.params_ui.apprentissage = None;
+                            return;
+                        }
+                        if let CibleApprentissage::Action(act) = cible {
+                            let touche_opt = nommee
+                                .and_then(canonique_nommee)
+                                .map(str::to_string)
+                                .or_else(|| texte.as_deref().and_then(canonique_texte));
+                            if let Some(t_can) = touche_opt {
+                                let d = Declencheur::clavier_mods(&t_can, *mods);
+                                let etiq = d.etiquette();
+                                self.reglages.assignations.assigner_action(act, d);
+                                self.params_ui.apprentissage = None;
+                                self.planifier_sauvegarde(false);
+                                self.notifier_statut(format!("{} → {etiq}", act.libelle()));
+                            }
+                        }
+                        return;
+                    }
+                    if self.params_ui.champ_depot_actif_systeme {
+                        if self.gerer_clavier_champ_depot(*nommee, texte.as_deref(), *mods, false) {
+                            return;
+                        }
+                    }
+                    if *nommee == Some(Nommee::Echap) {
+                        if self.params_ui.info_theme_ouvert.is_some() {
+                            self.params_ui.info_theme_ouvert = None;
+                            return;
+                        }
+                        self.reglages.panneaux.parametres = EtatPanneau::Masque;
+                        self.planifier_sauvegarde(false);
                         return;
                     }
                 }
@@ -10753,8 +10834,13 @@ impl Application for BinampApp {
             return;
         }
         if let Some(pid) = PanneauId::depuis_id_fille(id) {
-            // Fermer une fenêtre fille la réancre proprement dans la fenêtre mère
-            if let Some(rack) = pid.vers_rack() {
+            // Paramètres est toujours une fenêtre séparée : la fermer la masque (jamais réancrée dans le lecteur)
+            if pid == PanneauId::Parametres {
+                self.reglages.panneaux.parametres = EtatPanneau::Masque;
+                self.params_ui.info_theme_ouvert = None;
+                self.params_ui.champ_depot_actif_systeme = false;
+                self.params_ui.apprentissage = None;
+            } else if let Some(rack) = pid.vers_rack() {
                 self.reglages.racks_fx.definir_affichage(rack, AffichageRackFx::Visible);
                 if self.reglages.panneaux.fx == EtatPanneau::Masque {
                     self.reglages.panneaux.fx = EtatPanneau::Ancre;
@@ -11258,6 +11344,27 @@ mod tests {
         app.fermer_fille(ID_FENETRE_EN_LIGNE);
         assert!(!app.params_ui.modale_en_ligne_ouverte);
         assert!(!app.filles().iter().any(|f| f.id == ID_FENETRE_EN_LIGNE));
+    }
+
+    #[test]
+    fn fenetre_parametres_flotte_en_fille_et_mode_reduit_sans_bouton_barre_haute() {
+        let Some(mut app) = construire_app_test() else {
+            return;
+        };
+        // Plus aucun bouton « LÉGER » dans la barre supérieure
+        assert_eq!(app.geo_haut.leger.l, 0.0);
+
+        // Ouvrir Paramètres l'ouvre toujours comme vraie fenêtre séparée flottant sur le bureau
+        assert_eq!(app.reglages.panneaux.parametres, EtatPanneau::Masque);
+        assert!(!app.filles().iter().any(|f| f.id == PanneauId::Parametres.id_fille()));
+        app.reglages.panneaux.basculer_visibilite(PanneauId::Parametres);
+        assert_eq!(app.reglages.panneaux.parametres, EtatPanneau::Detache);
+        assert!(app.filles().iter().any(|f| f.id == PanneauId::Parametres.id_fille()));
+
+        // Fermer la fenêtre Paramètres la masque (sans la réancrer dans la fenêtre mère)
+        app.fermer_fille(PanneauId::Parametres.id_fille());
+        assert_eq!(app.reglages.panneaux.parametres, EtatPanneau::Masque);
+        assert!(!app.filles().iter().any(|f| f.id == PanneauId::Parametres.id_fille()));
     }
 
     #[test]

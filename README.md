@@ -74,7 +74,7 @@ Chaque thème conserve ses propres réglages (Sombre / Clair, accent, texture, p
 
 ## Interface modulable
 
-Ouverture sur le lecteur seul, redimensionnement automatique sans zone vide, panneaux (`VISU`, `FX`, `PLAYLIST`) réorganisables par glisser-déposer ou détachables en fenêtres indépendantes multi-écrans.
+Ouverture sur le lecteur seul, redimensionnement automatique sans zone vide, panneaux (`VISU`, `FX`, `PLAYLIST`) réorganisables par glisser-déposer ou détachables en fenêtres indépendantes multi-écrans, Paramètres en fenêtre flottante dédiée et **Mode réduit**.
 
 <table>
   <tr>
@@ -91,7 +91,7 @@ Ouverture sur le lecteur seul, redimensionnement automatique sans zone vide, pan
 
 <p align="center">
   <img src="./docs/medias/forme-mini-barre.png" alt="Mode Léger mini-barre compacte" width="700" /><br />
-  <strong>Mode Léger</strong> · <sub>Mini-barre compacte</sub>
+  <strong>Mode réduit</strong> · <sub>Mini-barre compacte (Paramètres › Système)</sub>
 </p>
 
 ---
